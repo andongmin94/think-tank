@@ -388,6 +388,13 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
             code_style.paragraph_format.first_line_indent = 0
             code_style.paragraph_format.space_before = Pt(4)
             code_style.paragraph_format.space_after = Pt(6)
+        # Print magazines run in greyscale: drop Pandoc's pale highlight
+        # colours and shading from its token styles, keeping bold and italic.
+        for style in document.styles:
+            if style.name.endswith("Tok") and style.element.rPr is not None:
+                for name in ("color", "shd", "highlight"):
+                    for child in style.element.rPr.findall(qn("w:" + name)):
+                        style.element.rPr.remove(child)
         base_points = 10.0
         for paragraph in paragraphs[body_index:]:
             if paragraph.style.name != "Source Code":
@@ -505,7 +512,7 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
                             "Oversized body images shrink proportionally to the publisher column width and printable page height",
                             "Figures marked {.wide}, and landscape figures that would lose over a third of their size in one column, span both columns",
                             "A paragraph beginning 'Figure N.' after an image is its caption; the image's alt text stays as its description only",
-                            "Code blocks use the publisher's Courier New code style, shrink to at most 8 pt, and span both columns when a line is still too long",
+                            "Code blocks use the publisher's Courier New code style in black (no highlight colours), shrink to at most 8 pt, and span both columns when a line is still too long",
                             "Publisher-specific native citation typography and numbered-period reference labels"],
             "citation_typography": citation_proof,
             "figures": {"full_width": wide_figures, "column": column_figures},

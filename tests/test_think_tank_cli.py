@@ -47,6 +47,11 @@ def test_new_check_and_docx_export_with_relative_paths(tmp_path):
     folders = [path for path in tmp_path.iterdir() if path.is_dir() and path.name.startswith("filled-ieee-software-")]
     assert len(folders) == 1 and (folders[0] / "manuscript-ieee-software.docx").is_file()
     assert "not rendered (--docx-only)" in exported.stdout
+    assert "Word substitutes similar fonts" in exported.stdout
+
+    as_json = run("export", manuscript.name, "--docx-only", "--json", "--out", "json-export", cwd=tmp_path)
+    assert as_json.returncode == 0, as_json.stdout + as_json.stderr
+    assert any("Word substitutes similar fonts" in note for note in json.loads(as_json.stdout)["notes"])
 
 
 def test_new_refuses_to_overwrite(tmp_path):

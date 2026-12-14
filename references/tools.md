@@ -43,7 +43,7 @@ Run a script's `--help` before using unfamiliar options. Replace `$python`, `$sk
 
 **Figure captions.** Write the caption as its own paragraph right after the image, starting `Figure N.` (or `Figure N:`). It gets the publisher's caption style, and the image's alt text stays only as its accessible description, so it is not printed twice. Without such a paragraph, the alt text becomes the caption.
 
-**Code excerpts.** Fenced code blocks use the publisher's Courier New code style. Each block stays in one column when its longest line fits at 8–10 pt, otherwise it spans both columns; the receipt's `code_blocks` records the size used and sets `lines_wrap` when even the full width cannot hold a line. Keep excerpts short and trim lines over about 90 characters.
+**Code excerpts.** Fenced code blocks use the publisher's Courier New code style, in black for greyscale print (keyword bold and comment italics stay). Each block stays in one column when its longest line fits at 8–10 pt, otherwise it spans both columns; the receipt's `code_blocks` records the size used and sets `lines_wrap` when even the full width cannot hold a line. Keep excerpts short and trim lines over about 90 characters.
 
 **Fonts.** The IEEE magazine templates name Helvetica-Light and Cheltenham-Book. Where they are not installed, Word substitutes similar fonts in the PDF. That is expected and not a format error; say so in the delivery note rather than trying to install fonts.
 

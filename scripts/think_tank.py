@@ -225,6 +225,8 @@ def _export(args, words: dict) -> int:
     output = _path(args.out) if args.out else _default_output(manuscript, args.venue)
     result = export(manuscript, args.venue, output, docx_only=args.docx_only)
     report = json.loads(Path(result["format_report"]).read_text(encoding="utf-8"))
+    if result.get("docx") and args.venue in {"ieee-software", "ieee-security-privacy"}:
+        result = {**result, "notes": [*result.get("notes", []), words["fonts"]]}
     if args.json:
         print(json.dumps(result, ensure_ascii=True, indent=2))
     else:

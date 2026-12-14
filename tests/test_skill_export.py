@@ -990,3 +990,7 @@ def test_native_export_figures_captions_and_code_follow_magazine_layout(tmp_path
     assert fonts == ["Courier New"]
     assert columns(code[0]) == 2 and columns(code[1]) == 1
     assert all(run.font.size is None or run.font.size.pt >= 8 for p in code for run in p.runs)
+    # Greyscale print: Pandoc's token styles keep no colour, shading or highlight.
+    for style in document.styles:
+        if style.name.endswith("Tok") and style.element.rPr is not None:
+            assert not style.element.rPr.xpath("./w:color | ./w:shd | ./w:highlight"), style.name
