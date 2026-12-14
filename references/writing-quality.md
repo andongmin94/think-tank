@@ -29,8 +29,12 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 
 - For each lesson or actionable insight, ask: could this sentence be pasted unchanged into an article about a different project? If yes, rewrite it until it names the concrete condition, mechanism or trade-off this work revealed.
 - A good lesson has three parts: the situation, the decision and the observed consequence or cost.
+- Give each actionable insight **one** action. If a bullet joins several imperatives, keep the one the evidence supports best and move the rest into the body. Mark advice the case did not show working (your own recommendation) as such.
 
 ## Disclose what a reviewer will check
+
+- Check every claim about another tool, library or service against its **current** official documentation, not only the project's own notes, README or comments. When they disagree, say so and give the version each describes ("the project's notes, written for Bun 1.3.14, say …; current Bun documentation describes …").
+- Copy each reference's title, authors and date from the page itself, not from memory or a search snippet; reviewers check titles.
 
 - Read commit trailers (`Co-Authored-By:`) and bot authors. If the studied code was written with an AI assistant, name it; if it is the same model family that drafts the article, say so, because the article then partly evaluates that model's own work.
 - Check whether the described behaviour is released: compare the code you read with the latest published version and the changelog's "Unreleased" section, and say which one the article describes.
@@ -52,5 +56,7 @@ Read the draft once as a reviewer and check:
 5. Does every lesson pass the "different project" test?
 6. Is every motive, causal story and date supported by a record, every quotation exact, and every "rule change" commit read in full?
 7. Are commit selection, AI co-authorship of the studied code and release status stated?
+8. Was every claim about another tool rechecked against its current documentation, and every reference title copied from the source?
+9. Does each actionable insight give one action, with untested advice marked as such?
 
 Revise the draft for any "no" that the evidence can fix. Report remaining gaps rather than filling them with generic prose.
