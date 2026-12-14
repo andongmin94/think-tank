@@ -39,7 +39,13 @@ Run a script's `--help` before using unfamiliar options. Replace `$python`, `$sk
 
 **Conversion failures.** Conversion warnings stop the export, including Pandoc replacing a missing figure with its description. Embedded common raster images are checked for readable structure. Repair the reported input in a new revision; a retained partial DOCX is a failed output. These checks prove neither visual fidelity nor every vector format: inspect all final pages ([exact-file verification](#exact-file-verification)).
 
-**Figure size.** Body figures shrink proportionally to the publisher's column width and printable page height; smaller ones are never enlarged. Bytes are kept, but labels may become unreadable: check final size during page review.
+**Figure size.** Body figures shrink proportionally to the publisher's column width and printable page height; smaller ones are never enlarged. A landscape figure (at least 3:2) that would lose over a third of its size in one column spans both columns automatically; mark any other figure that needs the full width with `{.wide}`: `![Alt text](figures/flow.png){.wide}`. Bytes are kept, but labels may still become unreadable: check final size during page review. The receipt's `figures` lists which figures went full width.
+
+**Figure captions.** Write the caption as its own paragraph right after the image, starting `Figure N.` (or `Figure N:`). It gets the publisher's caption style, and the image's alt text stays only as its accessible description, so it is not printed twice. Without such a paragraph, the alt text becomes the caption.
+
+**Code excerpts.** Fenced code blocks use the publisher's Courier New code style. Each block stays in one column when its longest line fits at 8–10 pt, otherwise it spans both columns; the receipt's `code_blocks` records the size used and sets `lines_wrap` when even the full width cannot hold a line. Keep excerpts short and trim lines over about 90 characters.
+
+**Fonts.** The IEEE magazine templates name Helvetica-Light and Cheltenham-Book. Where they are not installed, Word substitutes similar fonts in the PDF. That is expected and not a format error; say so in the delivery note rather than trying to install fonts.
 
 **Options.**
 

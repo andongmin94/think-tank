@@ -458,6 +458,13 @@ def prepare_bundle(plan, root, output_dir):
     if not isinstance(missing, list) or any(not isinstance(item, str) or not item.strip() for item in missing):
         raise ValueError("missing_evidence must be a list of explicit nonempty strings")
     missing = [_text(item, "missing evidence", required=True) for item in missing]
+    # Problems a page inspection found in the exported PDF (layout, legibility,
+    # wrapping). The format check measures rules, not appearance, so these are
+    # carried here as open items until the author fixes and re-exports.
+    page_findings = value.get("page_findings", [])
+    if not isinstance(page_findings, list) or any(not isinstance(item, str) or not item.strip() for item in page_findings):
+        raise ValueError("page_findings must be a list of explicit nonempty strings")
+    page_findings = [_text(item, "page finding", required=True) for item in page_findings]
     if not isinstance(value.get("files"), list) or not value["files"]:
         raise ValueError("Plan requires an explicit non-empty file allowlist")
     selections, names, roles = [], set(), set()
@@ -518,6 +525,7 @@ def prepare_bundle(plan, root, output_dir):
         pending.extend(["Human review of ethics requirements and whether approval is applicable",
                         "Human review of data/code availability, licences and research-software eligibility where applicable"])
     pending.extend("Missing evidence: " + item for item in missing)
+    pending.extend("Page inspection: " + item for item in page_findings)
     if "manuscript" not in roles:
         pending.append("Select the final manuscript file")
     if value["venue_id"] == "joss" and "bibliography" not in roles:
@@ -542,7 +550,7 @@ def prepare_bundle(plan, root, output_dir):
                      "ase": "Inspect the compiled sn-jnl PDF, its Statements and Declarations section and the complete LaTeX source",
                      "jstatsoft": "Inspect the compiled JSS-style PDF, the GPL-compatible licence and a clean run of the replication script"}.get(venue, "Inspect every final Word/PDF page and approve the exact files"),
                     "Complete any submission-specific declarations in the actual portal"])
-    recommendation = recommendation or ("conditional" if draft_status is not None or missing else "not_assessed")
+    recommendation = recommendation or ("conditional" if draft_status is not None or missing or page_findings else "not_assessed")
     folder = _new_output(output_dir)
     records = []
     for selected in selections:
@@ -559,7 +567,7 @@ def prepare_bundle(plan, root, output_dir):
               "title": title, "venue_id": value["venue_id"], "source_plan_sha256": plan_sha,
               "article_type": article_type or None, "draft_status": draft_status,
               "recommendation_status": recommendation,
-              "guidance_status": guidance_status, "missing_evidence": missing,
+              "guidance_status": guidance_status, "missing_evidence": missing, "page_findings": page_findings,
               "selected_files": records, "approval_files": approval_files, "supplied_declarations": declarations,
               "supplied_confirmations": confirmations, "declaration_status": declaration_status, "pending": pending,
               "submission_ready": False, "author_approval_inferred": False, "actual_submission_performed": False,

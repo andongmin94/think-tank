@@ -54,6 +54,31 @@ function Pandoc(document)
   end
   return pandoc.Pandoc(blocks, document.meta)
 end
+
+-- A figure whose next paragraph is the author's own numbered caption keeps
+-- its alt text only as the picture's description, not as a second caption.
+local function numbered_caption(block)
+  if not block or block.t ~= 'Para' then return false end
+  local text = pandoc.utils.stringify(block.content)
+  return text:match('^Figure%s+%d+[%.:]') ~= nil or text:match('^Fig%.%s*%d+[%.:]') ~= nil
+end
+
+function Blocks(blocks)
+  for index, block in ipairs(blocks) do
+    if block.t == 'Figure' and numbered_caption(blocks[index + 1]) then
+      block.caption = pandoc.Caption({})
+    end
+  end
+  return blocks
+end
+
+-- Word drops image classes; carry an explicit {.wide} request in the title.
+function Image(image)
+  if image.classes:includes('wide') then
+    image.title = 'think-tank:wide ' .. image.title
+  end
+  return image
+end
 """
 
 

@@ -404,7 +404,7 @@ def test_prepared_author_manuscript_exports_real_docx_with_explicit_resource_dir
         manuscript.write_text(manuscript.read_text(encoding="utf-8").replace(
             "Keywords: maintenance; configuration; ownership", ""), encoding="utf-8")
     figure = tmp_path / "figure.png"
-    Image.new("RGB", (480, 120), "navy").save(figure)
+    Image.new("RGB", (480, 360), "navy").save(figure)
     profile = tmp_path / "profile.json"
     profile.write_text(json.dumps({"authors": [{"id": "alice", "author": {
         "display_name": "Alice Research", "affiliation": "Lab A", "email": "alice@example.org",
@@ -459,7 +459,8 @@ def test_prepared_author_manuscript_exports_real_docx_with_explicit_resource_dir
     document = Document(docx)
     assert len(document.inline_shapes) == 1
     assert document.inline_shapes[0].width < 4 * 914400
-    assert document.inline_shapes[0].width == 4 * document.inline_shapes[0].height
+    shape = document.inline_shapes[0]
+    assert abs(shape.width * 360 - shape.height * 480) <= 480  # proportions kept
     assert "Alice Research | Lab A | alice@example.org" in [paragraph.text for paragraph in document.paragraphs]
     with zipfile.ZipFile(docx) as archive:
         images = [archive.read(name) for name in archive.namelist()
@@ -883,7 +884,12 @@ def test_body_images_fit_publisher_columns_without_changing_front_table_or_media
     gap = Twips(int(section._sectPr.find(qn("w:cols")).get(qn("w:space"))))
     column_width = (section.page_width - section.left_margin - section.right_margin - gap) // 2
     page_height = section.page_height - section.top_margin - section.bottom_margin
-    assert body.width <= column_width
+    full_width = checked.sections[0].page_width - checked.sections[0].left_margin - checked.sections[0].right_margin
+    if image_width_inches / image_height_inches >= 1.5 and Inches(image_width_inches) > column_width * 1.5:
+        # A landscape figure that would lose over a third in one column spans both.
+        assert column_width < body.width <= full_width
+    else:
+        assert body.width <= column_width
     assert body.height <= page_height
     assert abs(body.width - body.height * image_width_inches / image_height_inches) <= 2
     picture_only_paragraph = next(p for p in checked.paragraphs
@@ -893,7 +899,8 @@ def test_body_images_fit_publisher_columns_without_changing_front_table_or_media
     prose = next(p for p in checked.paragraphs if p.text.startswith("An inline image within prose"))
     assert prose.paragraph_format.first_line_indent == Inches(0.25)
     assert prose_image.width == Inches(1)
-    if before[1][0] <= column_width and before[1][1] <= page_height:
+    limit = full_width if body.width > column_width else column_width
+    if before[1][0] <= limit and before[1][1] <= page_height:
         assert (body.width, body.height) == before[1]
     else:
         assert body.width < before[1][0] and body.height < before[1][1]
@@ -924,3 +931,62 @@ def test_skill_copy_preflight_works_without_old_checkout(tmp_path):
     assert report["prefilter_passed"] and report["model_calls_made_by_tool"] == 0
     assert Path(report["official_template"]["path"]).is_relative_to(isolated)
     assert not (isolated / "desktop").exists() and not (isolated / "src").exists()
+
+
+@pytest.mark.parametrize("venue", ["ieee-software", "ieee-security-privacy"])
+def test_native_export_figures_captions_and_code_follow_magazine_layout(tmp_path, venue):
+    """Regression for the frontron end-to-end run: alt text was printed as a
+    second caption, wide diagrams were squeezed into one column, and code
+    blocks used the proportional body font and wrapped mid-identifier."""
+    from docx import Document
+    from docx.oxml.ns import qn
+    from PIL import Image
+    binary = _real_pandoc()
+    Image.new("RGB", (400, 400), "navy").save(tmp_path / "square.png")
+    Image.new("RGB", (400, 400), "teal").save(tmp_path / "requested.png")
+    short_code = "x = 1\ny = 2"
+    long_line = "throw new Error(`Recovery conflict: ${snapshot.path} changed after the write.`)"
+    body = ("Body prose introduces two figures.\n\n"
+            "![Alt words for the square](square.png)\n\n"
+            "Figure 1. The author's own numbered caption.\n\n"
+            "![Alt words for the requested figure](requested.png \"Kept title\"){.wide}\n\n"
+            "Figure 2: A figure the author asked to span both columns.\n\n"
+            "```ts\n" + short_code + "\n```\n\n"
+            "```ts\nfunction f() {\n  " + long_line + "\n}\n```\n\n")
+    source = tmp_path / "figures.md"
+    source.write_text(ARTICLE.replace("## Actionable insights", body + "## Actionable insights"), encoding="utf-8")
+    output = tmp_path / "figures.docx"
+    receipt = converter.convert_docx(source, output, venue_id=venue, pandoc=str(binary), resource_dir=tmp_path)
+    document = Document(output)
+    texts = [p.text for p in document.paragraphs]
+    assert not any("Alt words" in text for text in texts)
+    descriptions = document._element.xpath(".//wp:docPr/@descr")
+    assert "Alt words for the square" in descriptions and "Alt words for the requested figure" in descriptions
+    assert [title for title in document._element.xpath(".//wp:docPr/@title") if title] == ["Kept title"]
+    captions = {p.text.split(".")[0].split(":")[0]: p for p in document.paragraphs if p.text.startswith("Figure ")}
+    assert {name: p.style.name for name, p in captions.items()} == {"Figure 1": "FigureCaption", "Figure 2": "FigureCaption"}
+
+    def columns(paragraph):
+        """Column count of the section that contains this paragraph."""
+        element = paragraph._p
+        while element is not None:
+            properties = element.find(qn("w:pPr"))
+            section = properties.find(qn("w:sectPr")) if properties is not None else None
+            if section is not None:
+                return int(section.find(qn("w:cols")).get(qn("w:num"), "1"))
+            element = element.getnext()
+        return int(document.sections[-1]._sectPr.find(qn("w:cols")).get(qn("w:num"), "1"))
+
+    pictures = [p for p in document.paragraphs if p._p.xpath(".//wp:inline")]
+    assert [columns(p) for p in pictures] == [2, 1]
+    assert [columns(captions[name]) for name in ("Figure 1", "Figure 2")] == [2, 1]
+    figures = receipt["official_template"]["figures"]
+    assert len(figures["full_width"]) == 1 and figures["full_width"][0].startswith("Figure 2")
+
+    code = [p for p in document.paragraphs if p.style.name == "Source Code"]
+    assert [p.text for p in code] == [short_code, "function f() {\n  " + long_line + "\n}"]
+    assert code[0].style.base_style.name == "programCode_display"
+    fonts = code[0].style.base_style.element.xpath("./w:rPr/w:rFonts/@w:ascii")
+    assert fonts == ["Courier New"]
+    assert columns(code[0]) == 2 and columns(code[1]) == 1
+    assert all(run.font.size is None or run.font.size.pt >= 8 for p in code for run in p.runs)

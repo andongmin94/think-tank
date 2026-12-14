@@ -27,7 +27,7 @@ Use `assets/templates/CS-Mag-template.docx` through the export helper with venue
 
 The helper retains the reference's styles, sections and page furniture. The retained S&P citation convention uses bracketed references inside terminal punctuation with a numbered bibliography. Keep a separate `Keywords: term; term; term` paragraph after the abstract; three to eight distinct keywords is the skill's preparation convention rather than a claimed universal publisher rule. Preserve actual source metadata and truthfully disclose AI use and affected material.
 
-Inspect every page of the exact final PDF, including tables, references and any technical notation. Report font substitutions and output failures accurately. Static source reasoning is not an exploit, attack-resistance measurement, audit certification, or evidence about a deployed population.
+Inspect every page of the exact final PDF, including tables, references and any technical notation. Word substitutes the template's proprietary fonts where they are not installed; that is expected, so mention it in the delivery note, not as a defect. Report output failures accurately. Static source reasoning is not an exploit, attack-resistance measurement, audit certification, or evidence about a deployed population.
 
 ## Human preparation
 

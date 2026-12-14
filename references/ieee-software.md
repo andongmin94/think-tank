@@ -27,7 +27,7 @@ Use `assets/templates/CS_Mag_7_22.docx` through the export helper with venue ide
 
 The helper applies the reference's title, abstract, body, bibliography and column patterns. The retained Software citation convention is superscript citations outside punctuation, with a numbered bibliography. Separate numbered references with blank Markdown paragraphs so each becomes a distinct native bibliography entry. Keep a distinct `Keywords: term; term; term` paragraph after the abstract. Three to eight distinct keywords is this skill's preparation convention, not a claimed universal journal requirement. Use unnumbered headings, real prose paragraphs, and actual retained reference metadata.
 
-Retain truthful acknowledgment of the actual AI assistance and affected material. Report unavailable proprietary fonts and any native rendering problem. Inspect all final pages rather than relying on a passing structural report.
+Retain truthful acknowledgment of the actual AI assistance and affected material. Word substitutes the template's proprietary fonts (Helvetica-Light, Cheltenham-Book) where they are not installed; that is expected, so mention it in the delivery note, not as a defect. Report any other native rendering problem. Inspect all final pages rather than relying on a passing structural report.
 
 ## Human preparation
 

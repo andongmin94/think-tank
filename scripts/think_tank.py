@@ -45,6 +45,8 @@ TEXT = {
         "pdf": "PDF",
         "pdf_none": "not rendered (--docx-only)",
         "inspect": "Open the PDF and check every page yourself.",
+        "fonts": "Fonts: the IEEE template names Helvetica-Light and Cheltenham-Book. If they are not installed, Word substitutes similar fonts; this is expected, not a format error.",
+        "inspect_tool": "To read pages as images: python scripts/render_pages.py {pdf} --output-dir NEW_FOLDER. Put problems you find in the bundle plan's page_findings.",
         "doctor_title": "Environment check",
         "can_check": "Check manuscripts",
         "can_docx": "Export Word (DOCX)",
@@ -76,6 +78,8 @@ TEXT = {
         "pdf": "PDF",
         "pdf_none": "만들지 않음 (--docx-only)",
         "inspect": "PDF를 열어 모든 페이지를 직접 확인하세요.",
+        "fonts": "글꼴: IEEE 템플릿은 Helvetica-Light와 Cheltenham-Book을 지정해요. 설치돼 있지 않으면 Word가 비슷한 글꼴로 바꿔요. 정상이며 형식 오류가 아니에요.",
+        "inspect_tool": "페이지를 이미지로 보려면: python scripts/render_pages.py {pdf} --output-dir 새_폴더. 찾은 문제는 묶음 계획의 page_findings에 적으세요.",
         "doctor_title": "환경 점검",
         "can_check": "원고 검사",
         "can_docx": "Word(DOCX) 출력",
@@ -231,6 +235,9 @@ def _export(args, words: dict) -> int:
         print(f"  {words['pdf']}: {result['pdf'] or words['pdf_none']}")
         if result["pdf"]:
             print(words["inspect"])
+            print(words["inspect_tool"].format(pdf=result["pdf"]))
+        if result.get("docx") and args.venue in {"ieee-software", "ieee-security-privacy"}:
+            print(words["fonts"])
     passed = result.get("prefilter_passed") if args.docx_only else result.get("content_format_passed",
                                                                                result.get("source_package_passed"))
     return 0 if passed else 1

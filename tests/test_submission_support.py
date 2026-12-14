@@ -601,3 +601,21 @@ def test_malformed_docx_property_xml_is_reported_without_replacement(tmp_path):
     with pytest.raises(ValueError, match="malformed"):
         support.inspect_metadata(source, tmp_path / "new")
     assert not (tmp_path / "new").exists()
+
+
+def test_page_inspection_findings_become_open_checklist_items(tmp_path):
+    root = tmp_path / "source"
+    root.mkdir()
+    put(root / "article.md", "# Exported article\n")
+    findings = ["Page 2: Figure 1 labels are too small to read", "Page 3: code excerpt wraps mid-identifier"]
+    data = {"venue_id": "ieee-software", "title": "Test case", "page_findings": findings,
+            "files": [{"role": "manuscript", "path": "article.md"}]}
+    report = support.prepare_bundle(put(tmp_path / "plan.json", data), root, tmp_path / "package")
+    assert report["page_findings"] == findings
+    assert report["recommendation_status"] == "conditional" and not report["submission_ready"]
+    checklist = (tmp_path / "package/checklist.md").read_text(encoding="utf-8")
+    assert all("- [ ] Page inspection: " + item in checklist for item in findings)
+    for bad in ([""], "Page 2 is fine", [3]):
+        put(tmp_path / "bad.json", {**data, "page_findings": bad})
+        with pytest.raises(ValueError, match="page_findings"):
+            support.prepare_bundle(tmp_path / "bad.json", root, tmp_path / ("bad-" + str(len(str(bad)))))

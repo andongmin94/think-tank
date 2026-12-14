@@ -211,7 +211,7 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
     from docx.oxml.ns import qn
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shape import InlineShape
-    from docx.shared import Twips
+    from docx.shared import Pt, Twips
     from docx.text.paragraph import Paragraph
 
     document, reference = Document(output), Document(template)
@@ -303,17 +303,110 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
     column_width = int((body_section.page_width - body_section.left_margin - body_section.right_margin
                         - column_gap * (column_count - 1)) // column_count)
     page_height = int(body_section.page_height - body_section.top_margin - body_section.bottom_margin)
-    for paragraph in paragraphs[body_index:]:
+    full_width = int(reference.sections[0].page_width - reference.sections[0].left_margin
+                     - reference.sections[0].right_margin)
+
+    def span_full_width(first, last):
+        """Give first..last the template's one-column width, then resume two columns.
+
+        A sectPr ends the section containing its paragraph, so a hairline
+        paragraph before ``first`` closes the two-column text and one after
+        ``last`` closes the full-width section, keeping breaks off prose.
+        """
+        boundary = OxmlElement("w:p")
+        properties = boundary.get_or_add_pPr()
+        spacing = OxmlElement("w:spacing")
+        for name, value in (("before", "0"), ("after", "0"), ("line", "1"), ("lineRule", "exact")):
+            spacing.set(qn("w:" + name), value)
+        properties.append(spacing)
+        properties.append(deepcopy(body))
+        first.addprevious(boundary)
+        after = OxmlElement("w:p")
+        after.get_or_add_pPr().append(deepcopy(front))
+        last.addnext(after)
+
+    def numbered_figure_caption(paragraph):
+        return re.match(r"^(?:Figure|Fig\.)\s*\d+[.:]", paragraph.text.strip()) is not None
+
+    wide_figures, column_figures = [], []
+    for index, paragraph in enumerate(paragraphs[body_index:], start=body_index):
         inlines = paragraph._p.xpath(".//wp:inline")
-        if inlines and not paragraph.text.strip():
+        if not inlines:
+            continue
+        if not paragraph.text.strip():
             paragraph.paragraph_format.first_line_indent = 0
+        caption = next((p for p in paragraphs[index + 1:] if p.text.strip()), None)
+        if caption is not None and not numbered_figure_caption(caption):
+            caption = None
+        wide = False
         for inline in inlines:
             shape = InlineShape(inline)
-            scale = min(column_width / shape.width if shape.width > column_width else 1,
+            properties = inline.find(qn("wp:docPr"))
+            title = properties.get("title", "") if properties is not None else ""
+            requested = title.startswith("think-tank:wide")
+            if requested:
+                rest = title[len("think-tank:wide"):].strip()
+                if rest:
+                    properties.set("title", rest)
+                else:
+                    del properties.attrib["title"]
+            # A landscape diagram that would lose over a third of its size in one
+            # column is set across both columns, as magazine layouts do.
+            automatic = shape.height and shape.width / shape.height >= 1.5 and shape.width > column_width * 1.5
+            wide = wide or requested or bool(automatic)
+        target = full_width if wide else column_width
+        for inline in inlines:
+            shape = InlineShape(inline)
+            scale = min(target / shape.width if shape.width > target else 1,
                         page_height / shape.height if shape.height > page_height else 1)
             if scale < 1:
                 width, height = round(shape.width * scale), round(shape.height * scale)
                 shape.width, shape.height = width, height
+        if caption is not None:
+            caption.style = document.styles["FigureCaption"]
+            caption.alignment = WD_ALIGN_PARAGRAPH.LEFT
+            caption.paragraph_format.first_line_indent = 0
+            caption.paragraph_format.keep_together = True
+            paragraph.paragraph_format.keep_with_next = True
+        label = caption.text.strip()[:40] if caption is not None else f"image paragraph {index}"
+        if wide:
+            paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            span_full_width(paragraph._p, (caption or paragraph)._p)
+            wide_figures.append(label)
+        else:
+            column_figures.append(label)
+
+    # Pandoc's "Source Code" paragraphs carry no font of their own in this
+    # template. Base them on the publisher's programCode_display (Courier New),
+    # and keep each line on one line: shrink to at most 8 pt in a column, else
+    # set the block across the full width.
+    code_blocks = []
+    if "programCode_display" in [style.name for style in document.styles]:
+        code_style = document.styles["Source Code"] if "Source Code" in [s.name for s in document.styles] else None
+        if code_style is not None:
+            code_style.base_style = document.styles["programCode_display"]
+            code_style.paragraph_format.first_line_indent = 0
+            code_style.paragraph_format.space_before = Pt(4)
+            code_style.paragraph_format.space_after = Pt(6)
+        base_points = 10.0
+        for paragraph in paragraphs[body_index:]:
+            if paragraph.style.name != "Source Code":
+                continue
+            longest = max((len(line) for line in paragraph.text.splitlines()), default=0)
+            if not longest:
+                continue
+            # Courier New advances 0.6 em per character.
+            fits = [(points, room) for room in (column_width, full_width) for points in (base_points, 9.0, 8.0)
+                    if longest * 0.6 * points * 12700 <= room]
+            points, room = fits[0] if fits else (8.0, full_width)
+            if points != base_points:
+                for run in paragraph.runs:
+                    run.font.size = Pt(points)
+            if room == full_width:
+                span_full_width(paragraph._p, paragraph._p)
+            code_blocks.append({"longest_line": longest, "points": points,
+                                "width": "full" if room == full_width else "column",
+                                "lines_wrap": not fits})
 
     # Tables need the full printable width. Retain exact content and surround
     # them with the template's own one-column section, then return to its body.
@@ -359,18 +452,8 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
             anchor = table._tbl
         # Keep the section break off scientific prose. Word can otherwise
         # distribute the last line of a justified paragraph before the table.
-        boundary = OxmlElement("w:p")
-        properties = boundary.get_or_add_pPr()
-        spacing = OxmlElement("w:spacing")
-        for name, value in (("before", "0"), ("after", "0"), ("line", "1"), ("lineRule", "exact")):
-            spacing.set(qn("w:" + name), value)
-        properties.append(spacing)
-        properties.append(deepcopy(body))
-        anchor.addprevious(boundary)
-        after = OxmlElement("w:p")
-        after.get_or_add_pPr().append(deepcopy(front))
-        table._tbl.addnext(after)
-        width = int(reference.sections[0].page_width - reference.sections[0].left_margin - reference.sections[0].right_margin)
+        span_full_width(anchor, table._tbl)
+        width = full_width
         for column in table.columns:
             column.width = width // len(table.columns)
         for index, row in enumerate(table.rows):
@@ -398,6 +481,13 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
             for child in list(header._element):
                 header._element.remove(child)
             header.add_paragraph("Feature Article", style="Header")
+    # A {.wide} request outside the body leaves no marker in the picture title.
+    for properties in document._element.xpath(".//wp:docPr[starts-with(@title, 'think-tank:wide')]"):
+        rest = properties.get("title")[len("think-tank:wide"):].strip()
+        if rest:
+            properties.set("title", rest)
+        else:
+            del properties.attrib["title"]
     citation_proof = _citation_typography(document, reference, software=citation_style == "superscript_outside_punctuation")
     document.save(output)
     checked = Document(output)
@@ -413,8 +503,13 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
                             "Following table captions retain exact content above the table; section boundaries do not modify prose paragraphs",
                             "Abstract text aligned left to avoid distributed final-line spacing",
                             "Oversized body images shrink proportionally to the publisher column width and printable page height",
+                            "Figures marked {.wide}, and landscape figures that would lose over a third of their size in one column, span both columns",
+                            "A paragraph beginning 'Figure N.' after an image is its caption; the image's alt text stays as its description only",
+                            "Code blocks use the publisher's Courier New code style, shrink to at most 8 pt, and span both columns when a line is still too long",
                             "Publisher-specific native citation typography and numbered-period reference labels"],
             "citation_typography": citation_proof,
+            "figures": {"full_width": wide_figures, "column": column_figures},
+            "code_blocks": code_blocks,
             "font_policy": "Official font names retained; Microsoft Word substitutes locally unavailable fonts. Exact proprietary font fidelity is not attested."}
 
 
