@@ -36,8 +36,8 @@ FIX_HINTS = {
         "example": "[1] <Authors>, \"<Title>,\" <Venue>, <Year>, doi:<DOI if it exists>.",
     },
     "actionable_insights": {
-        "how_to_fix": "Add exactly one block labelled 'Actionable insights:' (or a heading containing 'Actionable insights') followed directly by exactly three '-' bullets.",
-        "example": "Actionable insights:\n\n- <First decision a practitioner can act on.>\n- <Second decision.>\n- <Third decision.>",
+        "how_to_fix": "Add exactly one '## Actionable insights' section (a plain 'Actionable insights:' label also works) followed directly by exactly three '-' bullets.",
+        "example": "## Actionable insights\n\n- <First decision a practitioner can act on.>\n- <Second decision.>\n- <Third decision.>",
     },
     "ai_disclosure": {
         "how_to_fix": "In an Acknowledgments section, name the AI tools actually used, what they did (drafting, editing, analysis) and which parts they affected.",

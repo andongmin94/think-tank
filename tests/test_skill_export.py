@@ -994,3 +994,20 @@ def test_native_export_figures_captions_and_code_follow_magazine_layout(tmp_path
     for style in document.styles:
         if style.name.endswith("Tok") and style.element.rPr is not None:
             assert not style.element.rPr.xpath("./w:color | ./w:shd | ./w:highlight"), style.name
+
+
+def test_plain_actionable_insights_label_prints_as_bold_run_in(tmp_path):
+    from docx import Document
+    binary = _real_pandoc()
+    source = tmp_path / "label.md"
+    source.write_text(ARTICLE.replace("## Actionable insights\n", "Actionable insights:\n"), encoding="utf-8")
+    output = tmp_path / "label.docx"
+    converter.convert_docx(source, output, venue_id="ieee-software", pandoc=str(binary))
+    label = next(p for p in Document(output).paragraphs if p.text.strip() == "Actionable insights:")
+    assert label.runs and all(run.bold for run in label.runs)
+    assert label.paragraph_format.keep_with_next
+
+
+def test_skeleton_uses_an_actionable_insights_heading():
+    skeleton = (Path(__file__).resolve().parents[1] / "assets/examples/ieee-software-skeleton.md").read_text(encoding="utf-8")
+    assert "\n## Actionable insights\n" in skeleton and "\nActionable insights:\n" not in skeleton

@@ -264,6 +264,13 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
             paragraph.paragraph_format.keep_with_next = True
         elif name in {"Normal", "Body Text", "First Paragraph", "Compact"}:
             paragraph.style = document.styles[section_style]
+            if re.fullmatch(r"(?:three\s+)?actionable\s+insights(?:\s+follow)?\s*:", paragraph.text.strip(), re.I):
+                # A plain label paragraph reads as body text in print; set it
+                # as a bold run-in label that stays with its bullets.
+                paragraph.paragraph_format.first_line_indent = 0
+                paragraph.paragraph_format.keep_with_next = True
+                for run in paragraph.runs:
+                    run.bold = True
         elif name in {"Table Caption", "Image Caption", "Figure Caption"}:
             paragraph.style = document.styles["TableCaption" if "Table" in name else "FigureCaption"]
 

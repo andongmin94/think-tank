@@ -22,7 +22,7 @@ Keywords: <term one>; <term two>; <term three>
 
 <Conditions under which the lesson does not hold.>
 
-Actionable insights:
+## Actionable insights
 
 - <First decision a practitioner can act on.>
 - <Second decision.>

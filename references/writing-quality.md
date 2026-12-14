@@ -12,11 +12,15 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 
 - Read the commit log, changelog, issues and design documents for **decisions that changed**: reverts, rewrites, removed features, fixes after incidents, abandoned approaches. Why something was undone is often the most useful lesson for practitioners.
 - Tell that story only from what the records show. Verify order from the commit graph (`git log --topo-order`, merge parents, tags), not commit timestamps alone, which can be rewritten. Quote commit titles exactly; mark translations as translations.
+- Before calling a commit a rule change, read its whole message and diff. A refactor whose message says behaviour is unchanged is not a change of rule; find the commit that actually introduced the rule, or narrow the claim.
+- Say how you chose the commits and files you discuss (search terms, paths, what counted as a rule change), and look for counterexamples too: reverts, simplifications and commits that weakened the rule.
 - Do not supply motives, user reactions or timelines the records do not state. Write "the commit message says" or "the change removed", not "the team realised".
 - When a commit's size illustrates a design change, exclude lockfiles, generated and vendored files (`git diff --stat -- . ':!package-lock.json'` and similar), and report net rather than gross line changes, or label which one you use.
 
 ## Compare real alternatives
 
+- Start from the **job**, not the product category: list the closest prior answers to the article's exact question, including tools from other ecosystems and older practice (package managers, template-update tools, migration tooling, standard algorithms). Reviewers reject comparisons that omit the strongest precedent.
+- For each main decision, name its closest precedent and state in one sentence what is new here and what is not.
 - Name two or three alternatives practitioners actually use for the same problem (competing tools, frameworks, built-in features or manual practice). Compare them on the same few criteria in one table or paragraph: what each costs, what it guarantees, when it is the better choice.
 - Say when the described approach is the wrong choice. A counterexample makes the recommendation credible.
 - A table of documentation-only cells ("not described") is weak. When execution is authorized, run at least one alternative on the same input as described in [measurement.md](measurement.md); otherwise say plainly that the comparison is from documentation.
@@ -25,6 +29,11 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 
 - For each lesson or actionable insight, ask: could this sentence be pasted unchanged into an article about a different project? If yes, rewrite it until it names the concrete condition, mechanism or trade-off this work revealed.
 - A good lesson has three parts: the situation, the decision and the observed consequence or cost.
+
+## Disclose what a reviewer will check
+
+- Read commit trailers (`Co-Authored-By:`) and bot authors. If the studied code was written with an AI assistant, name it; if it is the same model family that drafts the article, say so, because the article then partly evaluates that model's own work.
+- Check whether the described behaviour is released: compare the code you read with the latest published version and the changelog's "Unreleased" section, and say which one the article describes.
 
 ## Shape
 
@@ -39,8 +48,9 @@ Read the draft once as a reviewer and check:
 1. Does each main section contain at least one concrete artefact with a precise source?
 2. Is there a figure or excerpt that shows the mechanism?
 3. Does the article use at least one verified change or failure from the project's history?
-4. Are alternatives compared on the same criteria, including when not to use this approach?
+4. Are the closest precedents for the same job compared on the same criteria, including when not to use this approach, and is what is new stated against them?
 5. Does every lesson pass the "different project" test?
-6. Is every motive, causal story and date supported by a record, and is every quotation exact?
+6. Is every motive, causal story and date supported by a record, every quotation exact, and every "rule change" commit read in full?
+7. Are commit selection, AI co-authorship of the studied code and release status stated?
 
 Revise the draft for any "no" that the evidence can fix. Report remaining gaps rather than filling them with generic prose.

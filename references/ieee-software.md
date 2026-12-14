@@ -17,7 +17,7 @@ The retained preparation limits were checked on October 18, 2026; a complete Sof
 | Abstract | At most 150 words, one paragraph without reference citations |
 | References | At most 15 |
 | Body visuals | Count 250 words per table or figure |
-| Actionable insights | One explicitly labeled block of exactly three insights |
+| Actionable insights | One `## Actionable insights` section of exactly three bullets (a plain `Actionable insights:` label also passes, but prints as a bold run-in label, not a heading) |
 
 For native Word measurement, the retained calculation is body words minus body table-text words plus 250 for each body table/figure. Markdown counts are estimates. Do not pad the article to meet a preferred length. Current verified rules take precedence over numeric instructions in an older template sample.
 
