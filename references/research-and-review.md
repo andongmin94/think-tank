@@ -58,6 +58,8 @@ Give a separate reviewer the complete frozen article, relevant raw sources and p
 - Review argument and reader comprehension directly; never ask the critic to make the article seem human-written.
 - Name a specific second model only when its actual use is established.
 
+Save the single assessment as `review/review.json` (a `review.md` rendering is optional), with `reviewed_file`, `reviewed_sha256`, `publication_recommendation`, `as_written_publication_target_met`, `no_major_revision_target_met`, `recommendation`, `recommendation_reason`, `criteria` (one object per criterion), `essential_defects` and `localized_corrections`. Later comparisons read these fields.
+
 The single assessment:
 
 - covers all nine criteria with uncertainty, short literal article anchors, evidence-based reasons and consequential remaining improvements;

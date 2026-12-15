@@ -466,6 +466,24 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str,
             code_style.paragraph_format.first_line_indent = 0
             code_style.paragraph_format.space_before = Pt(4)
             code_style.paragraph_format.space_after = Pt(6)
+        # Pandoc marks inline code (and every code token) with the character
+        # style Verbatim Char but leaves it undefined against this template, so
+        # inline code printed in the body font. Define it with the publisher's
+        # code font only; sizes stay with the paragraph and the fitting below.
+        verbatim = next((style for style in document.styles if style.style_id == "VerbatimChar"), None)
+        if verbatim is None:
+            from docx.enum.style import WD_STYLE_TYPE
+            verbatim = document.styles.add_style("Verbatim Char", WD_STYLE_TYPE.CHARACTER)
+            verbatim.element.set(qn("w:styleId"), "VerbatimChar")
+        code_fonts = document.styles["programCode_display"].element.xpath("./w:rPr/w:rFonts")
+        if code_fonts:
+            properties = verbatim.element.get_or_add_rPr()
+            for old in properties.findall(qn("w:rFonts")):
+                properties.remove(old)
+            fonts = OxmlElement("w:rFonts")
+            for name in ("ascii", "hAnsi"):
+                fonts.set(qn("w:" + name), code_fonts[0].get(qn("w:" + name)) or "Courier New")
+            properties.insert(0, fonts)
         # Print magazines run in greyscale: drop Pandoc's pale highlight
         # colours and shading from its token styles, keeping bold and italic.
         for style in document.styles:

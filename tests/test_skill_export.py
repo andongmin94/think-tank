@@ -954,7 +954,7 @@ def test_native_export_figures_captions_and_code_follow_magazine_layout(tmp_path
     Image.new("RGB", (400, 400), "teal").save(tmp_path / "requested.png")
     short_code = "x = 1\ny = 2"
     long_line = "throw new Error(`Recovery conflict: ${snapshot.path} changed after the write.`)"
-    body = ("Body prose introduces two figures.\n\n"
+    body = ("Body prose introduces two figures and `inline_code()`.\n\n"
             "![Alt words for the square](square.png)\n\n"
             "Figure 1. The author's own numbered caption.\n\n"
             "![Alt words for the requested figure](requested.png \"Kept title\"){.wide}\n\n"
@@ -1009,6 +1009,12 @@ def test_native_export_figures_captions_and_code_follow_magazine_layout(tmp_path
     for style in document.styles:
         if style.name.endswith("Tok") and style.element.rPr is not None:
             assert not style.element.rPr.xpath("./w:color | ./w:shd | ./w:highlight"), style.name
+    # Inline code prints in the publisher's code font, not the body font.
+    prose = next(p for p in document.paragraphs if p.text.startswith("Body prose introduces"))
+    inline = [run for run in prose.runs if run.text == "inline_code()"]
+    assert inline and inline[0].style.style_id == "VerbatimChar"
+    assert inline[0].style.element.xpath("./w:rPr/w:rFonts/@w:ascii") == ["Courier New"]
+    assert inline[0].style.element.xpath("./w:rPr/w:sz") == []
 
 
 def test_plain_actionable_insights_label_prints_as_bold_run_in(tmp_path):
