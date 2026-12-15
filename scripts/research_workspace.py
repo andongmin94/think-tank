@@ -171,18 +171,19 @@ HARD_MARKERS = re.compile(r"`[^`]*[./(:=@>][^`]*`|\b[0-9a-f]{7,40}\b|\d")
 # Any inline code, a citation, or a word that claims an order, an extreme or a whole set.
 FACT_MARKERS = re.compile(
     HARD_MARKERS.pattern + r"|`|\b(?:always|every|never|only|no|none|nothing|all|first|earliest|original|"
-    r"oldest|newest|latest|most|least)\b", re.IGNORECASE)
+    r"oldest|newest|latest|most|least|neither|nor|both|same)\b", re.IGNORECASE)
+AI_WORK = re.compile(r"\bAI\b")  # who or what did the work is a fact about the authors' process
 CITATION = re.compile(r"\[\d+\](?:[,–-]\s*\[?\d+\]?)*|\[\d+(?:[,–-]\s*\d+)*\]|\^\d+")
 QUOTE_SHARE = 0.5
 
 
-def factual_sentences(text: str) -> list[str]:
+def factual_sentences(text: str, everything: bool = False) -> list[str]:
     """Sentences and table rows that look like checkable facts.
 
     A heuristic: the sentence cites a source, names a tool or product, or
     contains inline code, a commit-like hash, a number or a scope or order word
     ("every", "only", "first"). Plain prose without any of these is not
-    listed; the author must still look for facts there. Front
+    listed unless everything is set. Front
     matter, headings, code blocks, image lines, captions' figure numbers and
     the reference list are skipped.
     """
@@ -207,7 +208,7 @@ def factual_sentences(text: str) -> list[str]:
         for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z\"(`\[])", flat):
             plain = re.sub(r"^(?:Figure|Table)\s+\d+[.:]", "", sentence)
             plain = re.sub(r"^(?:First|Second|Third|Last),", "", plain)
-            if (CITATION.search(plain) or FACT_MARKERS.search(CITATION.sub("", plain))
+            if (everything or AI_WORK.search(plain) or CITATION.search(plain) or FACT_MARKERS.search(CITATION.sub("", plain))
                     or named and named.search(plain)):
                 found.append(sentence.strip())
     return found
@@ -232,9 +233,93 @@ def _covered(sentence: str, anchors: list[str]) -> bool:
     return (words - len(re.findall(r"\w+", left)) >= max(1, QUOTE_SHARE * words)) and not HARD_MARKERS.search(left)
 
 
+def _plain_sentences(text: str, quotes: list[str]) -> list[str]:
+    """Prose sentences that carry no fact marker and that no quote covers."""
+    anchors = [q.strip() for q in quotes if q and q.strip()]
+    marked = set(factual_sentences(text))
+    return [s for s in factual_sentences(text, everything=True)
+            if s not in marked and not s.startswith(("|", "Keywords", "**Keywords")) and len(s.split()) > 3
+            and not s.endswith("?") and not _covered(s, anchors)]
+
+
 def _unbound(text: str, quotes: list[str]) -> list[str]:
     anchors = [q.strip() for q in quotes if q and q.strip()]
     return [s for s in factual_sentences(text) if not _covered(s, anchors)]
+
+
+def _dismissal_problem(sentence: str, reason: str, identifiers: set) -> str | None:
+    """Why a not_factual entry may not skip verification, or None.
+
+    A dismissal names its category. A recommendation that also says why
+    something is so, or cites a source, states a fact next to the advice.
+    """
+    category = re.match(r"\s*(pointer|question|recommendation|example|summary|author statement)\b", reason, re.IGNORECASE)
+    if not category:
+        return ("start the reason with pointer, question, recommendation, example, summary (naming the claim ids it "
+                "sums up) or author statement; anything else needs a claim")
+    kind = category.group(1).lower()
+    if kind == "question" and not re.search(r"\?[\"')\]]*$", sentence):
+        return "not a question"
+    if kind == "pointer" and not re.search(r"\b(?:Figure|Fig\.|Table|Section|Listing|Appendix)\b", sentence):
+        return "points to no figure, table, listing or section"
+    if kind == "recommendation" and (CITATION.search(sentence) or re.search(
+            r"\b(?:because|since)\b|, (?:as|which)\b", sentence, re.IGNORECASE)):
+        return "gives a reason or a source next to the advice; split the sentence or bind that part as a claim"
+    if kind == "summary" and not set(re.findall(r"[\w.-]*\w", reason)) & {i for i in identifiers if isinstance(i, str)}:
+        return "a summary must name the ids of the claims it sums up"
+    return None
+
+
+# Openings that mean nothing to a verifier who cannot see the sentence before.
+DANGLING = re.compile(
+    r"^(?:and |but |so |then |yet |also,? )?(?:it|its|they|them|their|this|that|these|those|he|she|both|neither|each of|"
+    r"the (?:former|latter|same|other|second|third|fourth|last|result|outcome|reason)|one of (?:them|these|those)|"
+    r"none of (?:them|these|those)|here|there)\b", re.IGNORECASE)
+CLAIM_WORDS = 35
+
+
+def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None = None,
+                 earlier: list[Path] | tuple = ()) -> dict:
+    """Problems in claims-to-verify files that would waste a verifier pass or hollow it out."""
+    from submission_support import ASSUMED
+    text = _absolute(manuscript).read_text(encoding="utf-8-sig")
+    problems, quotes, seen = [], [], set()
+    for path in [*earlier, *lists]:
+        entries = json.loads(_absolute(path).read_text(encoding="utf-8-sig"))
+        if not isinstance(entries, list) or not entries:
+            raise ValueError(f"{path.name} must be a nonempty list of claims")
+        for entry in entries:
+            if not isinstance(entry, dict) or any(not isinstance(entry.get(k), str) or not entry[k].strip()
+                                                  for k in ("id", "claim", "manuscript_quote")):
+                raise ValueError(f"{path.name}: every claim needs id, claim and manuscript_quote")
+            found, claim, quote = [], entry["claim"].strip(), entry["manuscript_quote"].strip()
+            if entry["id"] in seen:
+                found.append("id used twice")
+            seen.add(entry["id"])
+            if path in earlier:
+                quotes.append(quote)  # Already verified; its sentence may have changed since.
+                continue
+            if quote not in text:
+                found.append("manuscript_quote is not in the manuscript")
+            else:
+                quotes.append(quote)
+            if any(isinstance(entry.get(k), str) and ASSUMED.search(entry[k]) for k in ("claim", "where")):
+                found.append("tells the verifier to accept or assume something")
+            if DANGLING.match(claim):
+                found.append("opens with a word that refers to text the verifier does not see; name the thing")
+            if len(claim.split()) > CLAIM_WORDS:
+                found.append(f"over {CLAIM_WORDS} words; split it into one fact per claim")
+            if found:
+                problems.append({"id": entry["id"], "claim": claim[:120], "problems": found})
+    uncovered = _unbound(text, quotes)
+    if ledger_path:
+        ledger = json.loads(_absolute(ledger_path).read_text(encoding="utf-8-sig"))
+        identifiers = {c.get("id") for c in ledger.get("claims", []) if isinstance(c, dict)}
+        dismissed = {row["sentence"].strip() for row in ledger.get("not_factual", [])
+                     if _dismissal_problem(row["sentence"].strip(), row["reason"], identifiers) is None}
+        uncovered = [s for s in uncovered if s not in dismissed]
+    return {"claims": len(seen), "verified": not problems and not uncovered, "problems": problems,
+            "uncovered_sentences": uncovered}
 
 
 def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
@@ -256,7 +341,14 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
         raise ValueError("not_factual must list objects with a sentence and a reason")
     unbound = _unbound(text, [c.get("manuscript_quote") for c in claims if isinstance(c, dict)
                               and isinstance(c.get("manuscript_quote"), str)])
-    reasons = {row["sentence"].strip(): row["reason"] for row in dismissed}
+    identifiers = {c.get("id") for c in claims if isinstance(c, dict)}
+    reasons, refused = {}, []
+    for row in dismissed:
+        sentence, problem = row["sentence"].strip(), _dismissal_problem(row["sentence"].strip(), row["reason"], identifiers)
+        if problem is None:
+            reasons[sentence] = row["reason"]
+        elif sentence in unbound:
+            refused.append({"sentence": sentence, "reason": row["reason"], "problem": problem})
     output, identifiers, snapshots = [], set(), {}
     for claim in claims:
         if not isinstance(claim, dict) or not isinstance(claim.get("id"), str) or not claim["id"] or claim["id"] in identifiers:
@@ -315,6 +407,9 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
               # dismissal matches the whole sentence, so an edit reopens it.
               "unbound_factual_sentences": [s for s in unbound if s not in reasons],
               "not_factual": [{"sentence": s, "reason": reasons[s]} for s in unbound if s in reasons],
+              "refused_dismissals": refused,
+              # What the markers miss. Not a gate: read each once for a checkable fact.
+              "plain_sentences": _plain_sentences(text, [c["manuscript_quote"] for c in claims]),
               "scope": "Literal location/hash checks only. Matching witnesses do not establish claim truth, novelty, runtime observation or scientific entailment."}
     _write(folder / "evidence.json", report)
     prose = ["# Claim and source bindings", "", report["scope"], "",
@@ -331,11 +426,19 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
     if report["not_factual"]:
         prose += ["", "## Dismissed as not factual by the author", ""]
         prose += [f"- {row['sentence']} ({row['reason']})" for row in report["not_factual"]]
+    if refused:
+        prose += ["", "## Dismissals refused", ""]
+        prose += [f"- {row['sentence']} ({row['problem']})" for row in refused]
+    prose += ["", "## Plain sentences with no claim", "",
+              "Nothing in these marks a fact, so they block nothing. Read each once: add a claim for any that says what "
+              "the code, a tool, a person or a run does or did.", ""]
+    prose += ["- " + sentence for sentence in report["plain_sentences"]] or ["None found."]
     with (folder / "evidence.md").open("x", encoding="utf-8", newline="\n") as stream:
         stream.write("\n".join(prose) + "\n")
     _manifest(folder)
     return {"output_dir": str(folder), "bindings_match": report["bindings_match"], "claim_count": len(output),
-            "unbound_factual_sentences": len(report["unbound_factual_sentences"])}
+            "unbound_factual_sentences": len(report["unbound_factual_sentences"]),
+            "refused_dismissals": len(refused), "plain_sentences": len(report["plain_sentences"])}
 
 
 def _structure(text: str) -> dict:
@@ -598,6 +701,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--root", type=Path, required=True)
     c.add_argument("--ledger", type=Path, required=True)
     c.add_argument("--output-dir", type=Path, required=True)
+    c = commands.add_parser("check-claims", help="Check claims-to-verify files before a verifier sees them")
+    c.add_argument("--manuscript", type=Path, required=True)
+    c.add_argument("--claims", type=Path, nargs="+", required=True, help="The claims-to-verify file(s) about to be sent")
+    c.add_argument("--earlier", type=Path, nargs="*", default=[], help="Lists verified before; they count for coverage only")
+    c.add_argument("--ledger", type=Path, help="Claim ledger whose not_factual entries excuse uncovered sentences")
     c = commands.add_parser("compare")
     c.add_argument("--before", type=Path, required=True)
     c.add_argument("--after", type=Path, required=True)
@@ -627,6 +735,8 @@ def main(argv: list[str] | None = None) -> int:
             result = resume(args.checkpoint)
         elif args.command == "evidence":
             result = evidence(args.root, args.ledger, args.output_dir)
+        elif args.command == "check-claims":
+            result = check_claims(args.manuscript, args.claims, args.ledger, args.earlier)
         elif args.command == "status":
             result = status(args.root, args.state, args.output_dir)
         elif args.command == "impact":

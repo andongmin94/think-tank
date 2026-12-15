@@ -51,6 +51,7 @@ def prepared(tmp_path):
         ("author_photo", "photo.jpg"), ("claim_ledger", "claims.json"), ("source", "observation.txt"),
         ("evidence", "evidence/evidence.json"),
     )]
+    next(row for row in rows if row["role"] == "source")["rights"] = "author"  # the authors' own observation
     approval = [{"path": "files/" + row["path"], "sha256": sha(raw / row["path"])} for row in rows]
     cover = "Synthetic fixture cover letter."
     approval.append({"path": "cover-letter.md", "sha256": hashlib.sha256((cover + "\n").encode()).hexdigest()})

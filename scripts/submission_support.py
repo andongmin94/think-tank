@@ -452,6 +452,9 @@ def _evidence_gaps(selections):
     return list(dict.fromkeys(gaps))
 
 
+THIRD_PARTY_QUOTE_WORDS = 100
+AUTHORED_ROLES = {"manuscript", "bibliography", "venue_selection", "guidance", "evidence", "claim_ledger", "figure",
+                  "self_review", "claim_verification", "review", "notes", "editable_docx", "review_pdf"}
 VERDICTS = {"correct", "partly", "wrong", "unverifiable"}
 # An order to the verifier ("...; accept it.", "assume X"), not a claim such as "Both commands accept --force".
 ASSUMED = re.compile(r"(?:^|[.;(]\s*)(?:please\s+)?(?:(?:assume|presume)\b|accept\s+(?:it|this|that|these|them|as|"
@@ -525,6 +528,54 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
     return {"open": open_items, "counts": counts}
 
 
+def _witness_kinds(selections):
+    """Kinds of the claims that bind each witness path in the selected evidence reports."""
+    kinds = {}
+    for row in selections:
+        if row["role"] != "evidence" or row["source"].suffix.casefold() != ".json":
+            continue
+        try:
+            claims = _json(row["source"]).get("claims")
+        except ValueError:
+            continue  # _evidence_gaps reports the unreadable file.
+        for claim in claims if isinstance(claims, list) else []:
+            sources = claim.get("sources") if isinstance(claim, dict) else None
+            for source in sources if isinstance(sources, list) else []:
+                if isinstance(source, dict) and isinstance(source.get("path"), str):
+                    kinds.setdefault(source["path"], set()).add(claim.get("kind"))
+    return kinds
+
+
+def _is_own_material(source, root):
+    """Whether a witness file comes from a snapshot or history this skill captured."""
+    folder = source.parent
+    while folder != root and folder.is_relative_to(root):
+        if any((folder / name).is_file() for name in ("repository.json", "history.json")):
+            return True
+        folder = folder.parent
+    return False
+
+
+def _long_third_party_quotes(selections):
+    """Claims whose witness quotes more of a third-party text than a citation needs."""
+    outside = {row["path"] for row in selections if not row["copied"]}
+    found = set()
+    for row in selections:
+        if row["role"] != "evidence" or row["source"].suffix.casefold() != ".json":
+            continue
+        try:
+            claims = _json(row["source"]).get("claims")
+        except ValueError:
+            continue  # _evidence_gaps reports the unreadable file.
+        for claim in claims if isinstance(claims, list) else []:
+            sources = claim.get("sources") if isinstance(claim, dict) else None
+            for source in sources if isinstance(sources, list) else []:
+                if (isinstance(source, dict) and source.get("path") in outside
+                        and len(str(source.get("quote", "")).split()) > THIRD_PARTY_QUOTE_WORDS):
+                    found.add(str(claim.get("id")))
+    return sorted(found)
+
+
 def prepare_bundle(plan, root, output_dir):
     ensure_unlinked(plan)
     ensure_unlinked(root)
@@ -570,8 +621,23 @@ def prepare_bundle(plan, root, output_dir):
             raise ValueError("Duplicate selected file destination")
         names.add(name.casefold())
         roles.add(role)
-        selections.append({"role": role, "path": name, "source": source,
+        rights = entry.get("rights")
+        if rights not in (None, "author", "third_party"):
+            raise ValueError("rights must be author or third_party")
+        selections.append({"role": role, "path": name, "source": source, "rights": rights,
                            "bytes": source.stat().st_size, "sha256": digest_file(source)})
+    # Saved papers and web pages are other people's text: record which bytes were
+    # read, but do not hand out copies. A witness is taken to be theirs unless this
+    # skill captured it from the subject, it holds the authors' own measurements or
+    # statements, or the plan says otherwise.
+    kinds = _witness_kinds(selections)
+    for row in selections:
+        rights = row.pop("rights")
+        bound = kinds.get(row["path"], set())
+        row["copied"] = rights == "author" or not (
+            rights == "third_party" or row["role"] == "third_party"
+            or (row["role"] == "evidence_witness" or bound) and row["role"] not in AUTHORED_ROLES
+            and not bound & {"measured", "author_stated"} and not _is_own_material(row["source"], root))
     declarations = value.get("declarations", {})
     if not isinstance(declarations, dict) or set(declarations) - set(DECLARATIONS) or any(v is not None and not isinstance(v, str) for v in declarations.values()):
         raise ValueError("Declarations must map supported names to supplied text or null; use separate confirmations for human records")
@@ -584,7 +650,7 @@ def prepare_bundle(plan, root, output_dir):
             raise ValueError("cover_letter must contain supplied text")
         cover_text = _text(cover.get("text"), "cover letter text", required=True)
     approval_files = [{"role": row["role"], "path": "files/" + row["path"],
-                       "bytes": row["bytes"], "sha256": row["sha256"]} for row in selections]
+                       "bytes": row["bytes"], "sha256": row["sha256"]} for row in selections if row["copied"]]
     if cover_text:
         if "cover_letter" in roles:
             raise ValueError("Select one supplied cover-letter file or generated cover_letter.text, not both")
@@ -629,6 +695,14 @@ def prepare_bundle(plan, root, output_dir):
     # Only the authors can confirm what they did; no source and no verifier can.
     pending.extend("Author confirmation: " + sentence for sentence, reason in dismissed.items()
                    if re.match(r"\s*author statement\b", reason, re.IGNORECASE))
+    outside = [row["path"] for row in selections if not row["copied"]]
+    if outside:
+        pending.append(f"{len(outside)} third-party source(s) recorded by hash, not copied; give readers the citation: "
+                       + ", ".join(outside))
+    long_quotes = _long_third_party_quotes(selections)
+    if long_quotes:
+        pending.append(f"Shorten third-party quotes over {THIRD_PARTY_QUOTE_WORDS} words in the claim ledger before "
+                       "sharing it: " + ", ".join(long_quotes))
     if "manuscript" not in roles:
         pending.append("Select the final manuscript file")
     if value["venue_id"] == "joss" and "bibliography" not in roles:
@@ -657,6 +731,11 @@ def prepare_bundle(plan, root, output_dir):
     folder = _new_output(output_dir)
     records = []
     for selected in selections:
+        if not selected["copied"]:
+            if digest_file(selected["source"]) != selected["sha256"]:
+                raise ValueError("Selected file changed during bundle preparation")
+            records.append({k: v for k, v in selected.items() if k != "source"})
+            continue
         target = folder / "files" / selected["path"]
         target.parent.mkdir(parents=True, exist_ok=True)
         with selected["source"].open("rb") as source, target.open("xb") as output:

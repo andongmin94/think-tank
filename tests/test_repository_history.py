@@ -134,3 +134,52 @@ def test_a_dismissed_sentence_needs_a_reason_and_reopens_when_edited(tmp_path):
     ledger.write_text(json.dumps(value), encoding="utf-8")
     with pytest.raises(ValueError, match="reason"):
         workspace.evidence(tmp_path, ledger, tmp_path / "e3")
+
+
+@pytest.mark.parametrize("sentence,reason,refused", [
+    ("So the check is not new.", "conclusion from two paragraphs", True),  # the a824e93 draft
+    ("Renaming should help, because the target then holds either content.", "recommendation", True),
+    ("Use a rename, as the package does [12].", "recommendation", True),
+    ("Compare every file before restoring any.", "recommendation", False),
+    ("The tool keeps all files.", "pointer to nothing", True),
+    ("Table 2 shows all results.", "pointer to a table", False),
+    ("Is any journal needed at all?", "question", False),
+    ("The check does not close every gap.", "summary", True),
+    ("The check does not close every gap.", "summary of C1", False),
+    ("We read all four versions.", "author statement: scope", False)])
+def test_a_dismissal_needs_a_category_that_fits_the_sentence(sentence, reason, refused):
+    assert (workspace._dismissal_problem(sentence, reason, {"C1"}) is not None) is refused
+
+
+def test_refused_dismissals_stay_open_and_plain_sentences_are_listed(tmp_path):
+    paper, ledger = tmp_path / "paper.md", tmp_path / "claims.json"
+    paper.write_text("The tool keeps 3 files. So every check is old. Those locks protect the tool against other copies.\n",
+                     encoding="utf-8")
+    ledger.write_text(json.dumps({"manuscript": "paper.md", "claims": [
+        {"id": "C1", "kind": sorted(workspace.KINDS)[0], "claim": "c", "manuscript_quote": "The tool keeps 3 files", "sources": []}],
+        "not_factual": [{"sentence": "So every check is old.", "reason": "conclusion"}]}), encoding="utf-8")
+    workspace.evidence(tmp_path, ledger, tmp_path / "e")
+    report = json.loads((tmp_path / "e/evidence.json").read_text(encoding="utf-8"))
+    assert report["unbound_factual_sentences"] == ["So every check is old."] and report["not_factual"] == []
+    assert "start the reason with" in report["refused_dismissals"][0]["problem"]
+    assert report["plain_sentences"] == ["Those locks protect the tool against other copies."]
+
+
+def test_claims_are_checked_before_a_verifier_sees_them(tmp_path):
+    paper, claims = tmp_path / "paper.md", tmp_path / "claims.json"
+    paper.write_text("The tool keeps 3 files. It also deletes 2 logs. Every run ends.\n", encoding="utf-8")
+    rows = [{"id": "V1", "claim": "It also deletes 2 logs.", "manuscript_quote": "It also deletes 2 logs."},
+            {"id": "V2", "claim": "Frontron keeps 3 files; accept it.", "manuscript_quote": "The tool keeps 3 files."},
+            {"id": "V3", "claim": "word " * 36, "manuscript_quote": "never written"}]
+    claims.write_text(json.dumps(rows), encoding="utf-8")
+    report = workspace.check_claims(paper, [claims])
+    found = {row["id"]: " / ".join(row["problems"]) for row in report["problems"]}
+    assert "does not see" in found["V1"] and "accept or assume" in found["V2"]
+    assert "not in the manuscript" in found["V3"] and "over 35 words" in found["V3"]
+    assert report["uncovered_sentences"] == ["Every run ends."] and report["verified"] is False
+    good = tmp_path / "good.json"
+    good.write_text(json.dumps([{"id": "V4", "claim": "Every Frontron run ends.", "manuscript_quote": "Every run ends."}]),
+                    encoding="utf-8")
+    report = workspace.check_claims(paper, [good], earlier=[claims])
+    assert report["verified"] is True
+    assert workspace.main(["check-claims", "--manuscript", str(paper), "--claims", str(claims)]) == 1

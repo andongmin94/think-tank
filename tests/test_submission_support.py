@@ -720,3 +720,35 @@ def test_author_statements_reach_the_checklist_for_confirmation(tmp_path):
     checklist = (tmp_path / "package/checklist.md").read_text(encoding="utf-8")
     assert "- [ ] Author confirmation: We did not run the tool." in checklist
     assert "Author confirmation: Figure 1" not in checklist
+
+
+def test_third_party_witnesses_are_recorded_by_hash_and_not_copied(tmp_path):
+    """Regression for the a824e93 bundle, which held the full text of two papers."""
+    root = tmp_path / "source"
+    for name in ("docs/paper.txt", "docs/unlabelled.txt", "snapshot/sources/a.py", "run/log.txt", "run/script.py"):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text(name, encoding="utf-8")
+    (root / "snapshot/repository.json").write_text("{}", encoding="utf-8")
+    put(root / "article.md", "# Article\n")
+    witness = lambda path, quote="q": {"path": path, "quote": quote}  # noqa: E731
+    put(root / "evidence.json", {"claims": [
+        {"id": "C1", "kind": "source_declared", "sources": [witness("docs/paper.txt", "word " * 101)]},
+        {"id": "C2", "kind": "source_declared", "sources": [witness("docs/unlabelled.txt"), witness("snapshot/sources/a.py")]},
+        {"id": "C3", "kind": "measured", "sources": [witness("run/log.txt")]}]})
+    files = [{"role": "manuscript", "path": "article.md"}, {"role": "evidence", "path": "evidence.json"},
+             {"role": "evidence_witness", "path": "docs/paper.txt"}, {"role": "page", "path": "docs/unlabelled.txt"},
+             {"role": "evidence_witness", "path": "snapshot/sources/a.py"},
+             {"role": "evidence_witness", "path": "run/log.txt"},
+             {"role": "evidence_witness", "path": "run/script.py", "rights": "author"}]
+    data = {"venue_id": "ieee-software", "title": "Test case", "files": files}
+    report = support.prepare_bundle(put(tmp_path / "plan.json", data), root, tmp_path / "package")
+    kept = {row["path"]: row["copied"] for row in report["selected_files"]}
+    assert [path for path, copied in kept.items() if not copied] == ["docs/paper.txt", "docs/unlabelled.txt"]
+    assert not (tmp_path / "package/files/docs").exists() and (tmp_path / "package/files/run/log.txt").is_file()
+    assert all(row["sha256"] for row in report["selected_files"])
+    assert not any("docs/" in row["path"] for row in report["approval_files"])
+    assert any("2 third-party source(s)" in item for item in report["pending"])
+    assert any("over 100 words" in item and item.endswith("C1") for item in report["pending"])
+    files[2]["rights"] = "mine"
+    with pytest.raises(ValueError, match="rights"):
+        support.prepare_bundle(put(tmp_path / "bad.json", data), root, tmp_path / "bad")

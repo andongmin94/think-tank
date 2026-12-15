@@ -131,7 +131,7 @@ def test_bundle_matches_selected_sources_and_ledgers_to_their_actual_reports(tmp
     (root / "unselected.txt").unlink()
     files.extend([{"role": "case_record", "path": "claims.json"},
                   {"role": "claim_ledger", "path": "copied-ledger.json"},
-                  {"role": "observation", "path": "observation.txt"}])
+                  {"role": "observation", "path": "observation.txt", "rights": "author"}])
     if changed:
         path = root / changed
         if changed == "observation.txt":

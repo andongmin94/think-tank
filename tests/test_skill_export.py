@@ -1053,6 +1053,7 @@ def test_export_rerenders_a_full_width_figure_that_left_a_page_part_empty(manusc
     monkeypatch.setattr(exporter, "wide_figure_gaps", lambda pdf, labels: {
         1: {"label": labels[0], "page": 3, "gap": next(gaps), "chars_per_page": 5000}})
     monkeypatch.setattr(exporter, "stranded_headings", lambda pdf, text: [])
+    monkeypatch.setattr(exporter, "short_columns", lambda pdf: [])
     output = tmp_path / "new"
     exporter.export(manuscript, "ieee-software", output)
     assert fills[0] is None and fills[1] == {1: round(0.416 * 5000 * 1.15) + 150} and len(fills) == 2
@@ -1072,6 +1073,51 @@ def test_export_rerenders_a_full_width_figure_that_left_a_page_part_empty(manusc
     assert len(fills) == 2 and fills[1][1] > 150
     receipts = json.loads((tmp_path / "stranded/conversion-receipts.json").read_text(encoding="utf-8"))
     assert receipts["docx"]["full_width_figure_placement"]["stranded_headings"][0]["heading"] == "Elsewhere"
+
+    # One short column on the page before rerenders although the page itself looks full (the a824e93 draft).
+    fills.clear()
+    gaps = iter([0.0, 0.0])
+    columns = iter([[{"page": 2, "column": "right", "gap": 0.2}], [{"page": 4, "column": "left", "gap": 0.3}]])
+    monkeypatch.setattr(exporter, "stranded_headings", lambda pdf, text: [])
+    monkeypatch.setattr(exporter, "short_columns", lambda pdf: next(columns))
+    exporter.export(manuscript, "ieee-software", tmp_path / "column")
+    assert len(fills) == 2 and fills[1] == {1: round(0.1 * 1.15 * 5000) + 150}
+    receipts = json.loads((tmp_path / "column/conversion-receipts.json").read_text(encoding="utf-8"))
+    assert receipts["docx"]["short_columns"] == [{"page": 4, "column": "left", "gap": 0.3}]
+
+    # A float on page 1 prints above the title.
+    fills.clear()
+    page = iter([1, 2])
+    monkeypatch.setattr(exporter, "short_columns", lambda pdf: [])
+    monkeypatch.setattr(exporter, "wide_figure_gaps", lambda pdf, labels: {
+        1: {"label": labels[0], "page": next(page), "gap": 0.0, "chars_per_page": 5000}})
+    exporter.export(manuscript, "ieee-software", tmp_path / "title")
+    assert len(fills) == 2 and fills[1] == {1: 2650}
+
+
+def test_short_columns_skip_the_last_page(tmp_path):
+    import pypdfium2
+    pages = [[(50, 700, "a"), (50, 80, "b"), (350, 700, "c"), (350, 300, "d")],
+             [(50, 700, "a"), (50, 80, "b"), (350, 700, "c"), (350, 80, "d")], [(50, 700, "end")]]
+    objects = ["<< /Type /Catalog /Pages 2 0 R >>",
+               "<< /Type /Pages /Count 3 /Kids [%s] >>" % " ".join(f"{4 + 2 * i} 0 R" for i in range(3)),
+               "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    for index, marks in enumerate(pages):
+        stream = "BT /F1 10 Tf " + " ".join(f"1 0 0 1 {x} {y} Tm ({t}) Tj" for x, y, t in marks) + " ET"
+        objects += [f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents {5 + 2 * index} 0 R "
+                    "/Resources << /Font << /F1 3 0 R >> >> >>", f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"]
+    data, offsets = "%PDF-1.4\n", []
+    for number, body in enumerate(objects, 1):
+        offsets.append(len(data))
+        data += f"{number} 0 obj\n{body}\nendobj\n"
+    table = "".join(f"{o:010d} 00000 n \n" for o in offsets)
+    data += (f"xref\n0 {len(objects) + 1}\n0000000000 65535 f \n{table}trailer << /Size {len(objects) + 1} /Root 1 0 R >>"
+             f"\nstartxref\n{len(data)}\n%%EOF")
+    path = tmp_path / "columns.pdf"
+    path.write_bytes(data.encode())
+    assert len(pypdfium2.PdfDocument(str(path))) == 3
+    found = exporter.short_columns(path)
+    assert [(row["page"], row["column"]) for row in found] == [(1, "right")] and found[0]["gap"] > 0.3
 
 
 def test_stranded_headings_reads_the_last_line_of_each_column(tmp_path):

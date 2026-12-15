@@ -20,7 +20,15 @@ Write `checks/claims-to-verify.json`: a list of atomic claims, each one checkabl
 - Never tell the verifier to accept, assume or skip anything. If a claim holds only under a condition, state the condition in the claim, and in the article too. What only the authors can know (what they read, did or did not run, how AI was used) is not a claim for the verifier: list it under `not_factual` with a reason starting `author statement:`, and the bundle asks the human author to confirm it. If a saved record shows it, cite that record as a claim instead.
 - `manuscript_quote` is the exact sentence, or the part of it, that states the claim. Use no more of it than the claim covers: a sentence with three facts needs three entries. Together the quotes must cover the sentence: at least half of its words, and every number, hash and code path in it.
 - A label is a claim too. "The first version had 2,775 lines" needs one entry for the count and one for "first".
-- Restate each claim plainly, one fact per entry. `where` names the file, commit or document to start from; it is a hint, not the evidence.
+- Restate each claim so that it makes sense to someone who has not seen the article: name the tool, the version and the commit instead of "it", "both edits" or "the fourth". Do not paste the sentence when it leans on the one before. One fact per entry. `where` names the file, commit or document to start from; it is a hint, not the evidence.
+
+Check every list before you send it, recheck and revision lists included:
+
+```sh
+python /path/to/think-tank/scripts/research_workspace.py check-claims --manuscript /work/repo-article/paper.md --ledger /work/repo-article/claims.json --claims /work/repo-article/checks/claims-to-verify.json
+```
+
+It reports claims that lean on unseen text, hold too much for one entry, tell the verifier what to accept or quote text that is not in the manuscript, and factual sentences no claim covers. Fix them and rerun; exit 1 means something is left. For a later list, name the lists already verified with `--earlier`, so their quotes count as coverage.
 
 ## 2. Run the verifier blind
 

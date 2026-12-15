@@ -150,6 +150,41 @@ def stranded_headings(pdf: Path, text: str) -> list[dict]:
     return found
 
 
+def short_columns(pdf: Path) -> list[dict]:
+    """Text columns that end well above the foot of their page, except on the last page.
+
+    A column counts when it stops more than FLOAT_GAP of the text height above
+    the lowest line of the fullest pages. Returns {page, column, gap}.
+    """
+    import pypdfium2
+    document = pypdfium2.PdfDocument(str(pdf))
+    bottoms, tops = [], []
+    try:
+        for page in document:
+            width, height = page.get_size()
+            content = page.get_textpage()
+            boxes = [content.get_charbox(i) for i in range(content.count_chars())]
+            boxes = [b for b in boxes if 0.08 * height < b[1] and b[3] < 0.94 * height and b[3] > b[1]]
+            sides = ([b for b in boxes if (b[0] + b[2]) / 2 < width / 2], [b for b in boxes if (b[0] + b[2]) / 2 >= width / 2])
+            bottoms.append([min((b[1] for b in side), default=None) for side in sides])
+            tops.extend(b[3] for b in boxes)
+            content.close()
+            page.close()
+    finally:
+        document.close()
+    lines = [value for page in bottoms for value in page if value is not None]
+    if len(bottoms) < 2 or not lines:
+        return []
+    floor, ceiling = min(lines), max(tops)
+    found = []
+    for number, page in enumerate(bottoms[:-1], start=1):
+        for side, bottom in zip(("left", "right"), page, strict=True):
+            gap = round(((ceiling if bottom is None else bottom) - floor) / (ceiling - floor), 3)
+            if gap > FLOAT_GAP:
+                found.append({"page": number, "column": side, "gap": gap})
+    return found
+
+
 def _write_json(path: Path, value: dict) -> None:
     with path.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
@@ -207,6 +242,7 @@ def export(manuscript: Path, venue_id: str, output_dir: Path, *,
     # the anchor sits low on a page, Word moves both to the next page and leaves
     # the rest empty. Measure the rendered PDF and, for such a figure, anchor it
     # after enough following text to fill that page, then render again.
+    import pypdfium2
     fill, placements = {}, []
     for attempt in range(FLOAT_ATTEMPTS):
         if attempt:
@@ -217,27 +253,43 @@ def export(manuscript: Path, venue_id: str, output_dir: Path, *,
         if docx_only:
             break
         rendered = word_pdf(docx, pdf, venue_id=venue_id)
+        try:
+            short = short_columns(pdf)
+        except pypdfium2.PdfiumError:
+            short = None  # Not measured; rendering the pages reports the unreadable file.
         labels = docx_receipt["official_template"].get("figures", {}).get("full_width", [])
         if not labels:
             break
         gaps = wide_figure_gaps(pdf, labels)
         stranded = stranded_headings(pdf, text)
         placements.append({"float_fill_chars": dict(fill), "figures": list(gaps.values()),
-                           "stranded_headings": stranded})
+                           "stranded_headings": stranded, "short_columns": short})
         # A heading left alone at the foot of the page before the figure needs
         # the same remedy as a gap: text that follows it, before the anchor.
+        # So does one short column there, and a figure on page 1, where a float
+        # goes to the top of the page: above the title.
         pages = {row["page"] for row in stranded}
+        empty = {}
+        for row in short or []:
+            empty[row["page"]] = empty.get(row["page"], 0) + row["gap"] / 2
+        for row in gaps.values():
+            row["gap"] = max(row["gap"], round(empty.get(row["page"] - 1, 0), 3))
+            row["above_title"] = row["page"] == 1
+        uneven = set(empty)
         open_gaps = {order: row for order, row in gaps.items()
-                     if row["gap"] > FLOAT_GAP or row["page"] - 1 in pages}
+                     if row["gap"] > FLOAT_GAP or row["above_title"] or row["page"] - 1 in pages | uneven}
         if not open_gaps or attempt == FLOAT_ATTEMPTS - 1:
             break
         for order, row in open_gaps.items():
-            fill[order] = fill.get(order, 0) + round(row["gap"] * row["chars_per_page"] * 1.15) + 150
+            share = 0.5 if row["above_title"] else row["gap"] * 1.15
+            fill[order] = fill.get(order, 0) + round(share * row["chars_per_page"]) + 150
     if placements:
         docx_receipt["full_width_figure_placement"] = {
             "attempts": placements, "gap_threshold": FLOAT_GAP,
-            "unresolved": [row for row in placements[-1]["figures"] if row["gap"] > FLOAT_GAP],
+            "unresolved": [row for row in placements[-1]["figures"] if row["gap"] > FLOAT_GAP or row["above_title"]],
             "stranded_headings": placements[-1]["stranded_headings"]}
+    if not docx_only:
+        docx_receipt["short_columns"] = short
     receipts = {"docx": docx_receipt}
     if not docx_only:
         receipts["pdf"] = {"engine": "Microsoft Word PDF of the exact saved official-template DOCX",
