@@ -381,16 +381,17 @@ def _declaration_status(declarations, confirmations, selections):
 
 
 def _dismissed_sentences(selections):
-    """Sentences the selected evidence report records as not factual."""
-    found = set()
+    """Sentences the selected evidence report records as not factual, with the reason."""
+    found = {}
     for row in selections:
         if row["role"] == "evidence" and row["source"].suffix.casefold() == ".json":
             try:
                 listed = _json(row["source"]).get("not_factual")
             except ValueError:
                 continue  # _evidence_gaps reports the unreadable file.
-            found.update(item["sentence"] for item in (listed if isinstance(listed, list) else [])
-                         if isinstance(item, dict) and isinstance(item.get("sentence"), str))
+            found.update({item["sentence"]: str(item.get("reason", "")) for item in
+                          (listed if isinstance(listed, list) else [])
+                          if isinstance(item, dict) and isinstance(item.get("sentence"), str)})
     return found
 
 
@@ -452,6 +453,9 @@ def _evidence_gaps(selections):
 
 
 VERDICTS = {"correct", "partly", "wrong", "unverifiable"}
+# An order to the verifier ("...; accept it.", "assume X"), not a claim such as "Both commands accept --force".
+ASSUMED = re.compile(r"(?:^|[.;(]\s*)(?:please\s+)?(?:(?:assume|presume)\b|accept\s+(?:it|this|that|these|them|as|"
+                     r"the\s+authors?)\b|(?:take|treat)\s+(?:it|this|that|these|them)\s+as\b)", re.IGNORECASE)
 
 
 def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismissed: set[str] = frozenset()) -> dict:
@@ -459,7 +463,9 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
 
     A finding other than `correct` closes when the claim was cut, or when a
     later entry that `rechecks` it came back correct: the author's own "fixed"
-    or "kept" does not close it. Factual sentences of the final Markdown
+    or "kept" does not close it. A `correct` verdict on an entry that told the
+    verifier to accept or assume something is not a check, so it stays open too.
+    Factual sentences of the final Markdown
     manuscript that no closed entry quotes were edited or added afterwards.
     """
     entries, open_items, counts = {}, [], {verdict: 0 for verdict in VERDICTS}
@@ -486,11 +492,13 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
             if entry["rechecks"] not in entries or entry["rechecks"] == entry["id"]:
                 raise ValueError(f"claim_verification: {entry['id']} rechecks an unknown entry")
             rechecked_by.setdefault(entry["rechecks"], []).append(entry["id"])
+    assumed = {identifier for identifier, entry in entries.items() if entry["verdict"] == "correct" and any(
+        isinstance(entry.get(key), str) and ASSUMED.search(entry[key]) for key in ("claim", "where"))}
 
     def closed(identifier, visited=()):
         entry = entries[identifier]
         resolution = entry.get("resolution")
-        if entry["verdict"] == "correct" or (
+        if (entry["verdict"] == "correct" and identifier not in assumed) or (
                 isinstance(resolution, str) and re.match(r"\s*cut\b", resolution, re.IGNORECASE)):
             return True
         return any(closed(later, (*visited, identifier)) for later in rechecked_by.get(identifier, [])
@@ -499,10 +507,11 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
     for identifier, entry in entries.items():
         if not closed(identifier):
             resolution = entry.get("resolution")
-            state = ("not rechecked" if isinstance(resolution, str) and resolution.strip() else "unresolved")
+            state = ("told the verifier to accept or assume part of it" if identifier in assumed else
+                     "not rechecked" if isinstance(resolution, str) and resolution.strip() else "unresolved")
             open_items.append(f"Claim verification: {identifier} ({entry['verdict']}) {state}: " + entry["claim"][:160])
-    quotes = [entry["manuscript_quote"] for entry in entries.values()
-              if entry["verdict"] == "correct" and isinstance(entry.get("manuscript_quote"), str)]
+    quotes = [entry["manuscript_quote"] for identifier, entry in entries.items()
+              if entry["verdict"] == "correct" and identifier not in assumed and isinstance(entry.get("manuscript_quote"), str)]
     if entries:
         from research_workspace import _unbound
         for row in manuscripts:
@@ -511,7 +520,7 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
             unchecked = [s for s in _unbound(row["source"].read_text(encoding="utf-8-sig"), quotes) if s not in dismissed]
             if unchecked:
                 open_items.append(f"Claim verification: {len(unchecked)} factual sentence(s) of the final manuscript "
-                                  "match no verified claim (edited or added after verification): "
+                                  "are not covered by verified claims (edited or added after verification, or only partly checked): "
                                   + " | ".join(s[:100] for s in unchecked[:10]))
     return {"open": open_items, "counts": counts}
 
@@ -585,9 +594,9 @@ def prepare_bundle(plan, root, output_dir):
     declaration_status = _declaration_status(declarations, confirmations, approval_files)
     missing.extend(_evidence_gaps(selections))
     # Unresolved findings of the blind claim verifier keep the draft incomplete.
+    dismissed = _dismissed_sentences(selections)
     verification = _verification_findings([row for row in selections if row["role"] == "claim_verification"],
-                                          [row for row in selections if row["role"] == "manuscript"],
-                                          _dismissed_sentences(selections))
+                                          [row for row in selections if row["role"] == "manuscript"], dismissed)
     missing.extend(verification["open"])
     venue = value["venue_id"]
     if venue in PREPARED_MANUSCRIPTS:
@@ -617,6 +626,9 @@ def prepare_bundle(plan, root, output_dir):
                         "Human review of data/code availability, licences and research-software eligibility where applicable"])
     pending.extend("Missing evidence: " + item for item in missing)
     pending.extend("Page inspection: " + item for item in page_findings)
+    # Only the authors can confirm what they did; no source and no verifier can.
+    pending.extend("Author confirmation: " + sentence for sentence, reason in dismissed.items()
+                   if re.match(r"\s*author statement\b", reason, re.IGNORECASE))
     if "manuscript" not in roles:
         pending.append("Select the final manuscript file")
     if value["venue_id"] == "joss" and "bibliography" not in roles:

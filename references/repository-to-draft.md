@@ -43,11 +43,11 @@ python /path/to/think-tank/scripts/editorial_checks.py check --manuscript /work/
 python /path/to/think-tank/scripts/export_manuscript.py preflight --manuscript /work/repo-article/paper.md --venue SELECTED_ID
 ```
 
-The evidence report lists **factual sentences without a claim** (sentences and table rows naming code, commits or numbers that no ledger quote covers): bind each, cut it, or record it under the ledger's `not_factual` with the reason it states nothing checkable. Any left over keep the bundle `incomplete`. Treat each `insight_*` editorial suggestion as a self-review question. Then do the self-review in [writing-quality.md](writing-quality.md#self-review-before-verification) and record it in `checks/self-review.md`.
+The evidence report lists **factual sentences without a claim** (sentences that cite, name a tool, code, commit or number, or claim an order or a whole set, and that the ledger quotes do not cover): bind each, cut it, or record it under the ledger's `not_factual` with the reason it states nothing checkable (a recommendation, a pointer to a figure, `author statement: …`). Any left over keep the bundle `incomplete`. Treat each `insight_*` editorial suggestion as a self-review question. Then do the self-review in [writing-quality.md](writing-quality.md#self-review-before-verification) and record it in `checks/self-review.md`.
 
 ## 4. Verify claims blind, then freeze
 
-Follow [claim-verification.md](claim-verification.md): list the checkable claims, have a fresh-context verifier re-derive each from the sources without the draft, and resolve every `partly`, `wrong` or `unverifiable` finding: cut it, or fix it and have the verifier recheck it. The author's own "fixed" or "kept" does not close a finding. Rerun the evidence check, then freeze the draft.
+Follow [claim-verification.md](claim-verification.md): list the checkable claims, have a fresh-context verifier re-derive each from the sources without the draft, and resolve every `partly`, `wrong` or `unverifiable` finding: cut it, or fix it and have the verifier recheck it. The author's own "fixed" or "kept" does not close a finding. Rerun the evidence check. Freeze the draft only after the last verifier has finished and its findings are closed.
 
 ## 5. Review once, revise once
 

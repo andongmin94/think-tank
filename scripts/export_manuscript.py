@@ -62,7 +62,7 @@ def preflight(manuscript: Path, venue_id: str, *, profile: Path | None = None,
 
 # A page that ends this much short of the text area before a full-width figure
 # counts as a placement gap (a share of the text height).
-FLOAT_GAP = 0.2
+FLOAT_GAP = 0.1
 FLOAT_ATTEMPTS = 4
 
 

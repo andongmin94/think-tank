@@ -95,6 +95,29 @@ def test_factual_sentences_without_a_claim_are_reported():
     assert workspace._unbound(text, ["Commit abc1234 removed the lock"]) == found[1:]
 
 
+@pytest.mark.parametrize("sentence,listed", [
+    ("The first version was the most elaborate.", True),  # the d677bb8 error: no digit, hash or path
+    ("None of the ingredients is new.", True),
+    ("Some tools respect the deletion [2], [3].", True),
+    ("Then `clean` removes it.", True),
+    ("Copier refuses to start.", True),  # named in mid-sentence elsewhere
+    ("First, the developer reruns the tool.", False),
+    ("Letters stand for file contents.", False)])
+def test_facts_without_a_digit_hash_or_path_are_listed(sentence, listed):
+    text = f"# T\n\nWe compare it with Copier and others.\n\n{sentence}\n"
+    assert (sentence in workspace.factual_sentences(text)) is listed
+
+
+def test_a_fragment_quote_does_not_cover_its_sentence():
+    sentence = "Third, an assistant wrote part of it: 15 commits name a co-author, the same model that wrote this article."
+    assert workspace._unbound(sentence, ["15 commits name a co-author"]) == [sentence]
+    assert workspace._unbound(sentence, ["an assistant wrote part of it", "15 commits name a co-author",
+                                         "the same model that wrote this article"]) == []
+    # Most words quoted, but the number left out still needs its own claim.
+    counted = "The lock file was removed from the module in that commit, which left 537 lines."
+    assert workspace._unbound(counted, ["The lock file was removed from the module in that commit"]) == [counted]
+
+
 def test_a_dismissed_sentence_needs_a_reason_and_reopens_when_edited(tmp_path):
     paper, ledger = tmp_path / "paper.md", tmp_path / "claims.json"
     paper.write_text("The tool keeps 3 files. Figure 1 shows the order.\n", encoding="utf-8")

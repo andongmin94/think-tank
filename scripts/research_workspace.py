@@ -166,21 +166,33 @@ def resume(folder: Path) -> dict:
             "notes": record, "scope": "Hash consistency of copied records only; historical facts, source identity and scientific claims require judgment."}
 
 
-# Inline code counts when it names a path, call, key or version, not a bare command word.
-FACT_MARKERS = re.compile(r"`[^`]*[./(:=@>][^`]*`|\b[0-9a-f]{7,40}\b|\d")
+# A number, a commit-like hash, or inline code naming a path, call, key or version.
+HARD_MARKERS = re.compile(r"`[^`]*[./(:=@>][^`]*`|\b[0-9a-f]{7,40}\b|\d")
+# Any inline code, a citation, or a word that claims an order, an extreme or a whole set.
+FACT_MARKERS = re.compile(
+    HARD_MARKERS.pattern + r"|`|\b(?:always|every|never|only|no|none|nothing|all|first|earliest|original|"
+    r"oldest|newest|latest|most|least)\b", re.IGNORECASE)
+CITATION = re.compile(r"\[\d+\](?:[,–-]\s*\[?\d+\]?)*|\[\d+(?:[,–-]\s*\d+)*\]|\^\d+")
+QUOTE_SHARE = 0.5
 
 
 def factual_sentences(text: str) -> list[str]:
-    """Sentences and table rows that name code, commits or numbers.
+    """Sentences and table rows that look like checkable facts.
 
-    A heuristic for "this states a checkable fact": it contains a commit-like
-    hash, a digit, or inline code naming a path, call, key or version. Front
+    A heuristic: the sentence cites a source, names a tool or product, or
+    contains inline code, a commit-like hash, a number or a scope or order word
+    ("every", "only", "first"). Plain prose without any of these is not
+    listed; the author must still look for facts there. Front
     matter, headings, code blocks, image lines, captions' figure numbers and
     the reference list are skipped.
     """
     body = re.split(r"(?mi)^#{1,6}\s*references\s*$", text.replace("\r\n", "\n"))[0]
     body = re.sub(r"(?s)\A---\n.*?\n---\n", "", body)
     body = re.sub(r"(?ms)^```.*?^```[^\n]*$", "", body)
+    prose = re.sub(r"(?m)^(?:#|\||!\[).*$", "", body)
+    # A capitalized word in mid-sentence is a name; the same word then also counts at a sentence start.
+    names = set(re.findall(r"(?<=[a-z,;] )[A-Z][a-z]+[A-Za-z]*", prose)) - {"Figure", "Table", "Section", "I"}
+    named = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, names))) + r")\b") if names else None
     found = []
     for block in re.split(r"\n\s*\n", body):
         block = block.strip()
@@ -188,22 +200,41 @@ def factual_sentences(text: str) -> list[str]:
             continue
         if block.startswith("|"):
             for row in block.splitlines():
-                if not re.fullmatch(r"[|:\-\s]+", row) and FACT_MARKERS.search(row.replace("|", " ")):
+                if not re.fullmatch(r"[|:\-\s]+", row) and HARD_MARKERS.search(row.replace("|", " ")):
                     found.append(row.strip())
             continue
         flat = " ".join(line.strip().lstrip("-*+ ").strip() for line in block.splitlines())
         for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z\"(`\[])", flat):
             plain = re.sub(r"^(?:Figure|Table)\s+\d+[.:]", "", sentence)
-            plain = re.sub(r"\[\d+(?:[,–-]\s*\d+)*\]|\^\d+", "", plain)
-            if FACT_MARKERS.search(plain):
+            plain = re.sub(r"^(?:First|Second|Third|Last),", "", plain)
+            if (CITATION.search(plain) or FACT_MARKERS.search(CITATION.sub("", plain))
+                    or named and named.search(plain)):
                 found.append(sentence.strip())
     return found
 
 
+def _covered(sentence: str, anchors: list[str]) -> bool:
+    """Whether the quotes together cover the sentence, not just a fragment of it.
+
+    At least half of its words must be quoted, and what is left may not hold a
+    number, a hash or a code path: those need a claim of their own.
+    """
+    if any(sentence in anchor for anchor in anchors):
+        return True
+    rest = list(sentence)
+    for anchor in anchors:
+        start = sentence.find(anchor)
+        while start >= 0:
+            rest[start:start + len(anchor)] = " " * len(anchor)
+            start = sentence.find(anchor, start + 1)
+    left = CITATION.sub("", "".join(rest))
+    words = len(re.findall(r"\w+", CITATION.sub("", sentence)))
+    return (words - len(re.findall(r"\w+", left)) >= max(1, QUOTE_SHARE * words)) and not HARD_MARKERS.search(left)
+
+
 def _unbound(text: str, quotes: list[str]) -> list[str]:
     anchors = [q.strip() for q in quotes if q and q.strip()]
-    return [s for s in factual_sentences(text)
-            if not any(anchor in s or s in anchor for anchor in anchors)]
+    return [s for s in factual_sentences(text) if not _covered(s, anchors)]
 
 
 def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
@@ -293,7 +324,7 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
                   "", "Binding status: " + ("matches" if item["bindings_match"] else ", ".join(item["issues"])), ""]
         prose += [f"- {s['path']}:{s['start_line']}–{s['end_line']} ({', '.join(s['issues']) or 'matches'})" for s in item["sources"]]
     prose += ["## Factual sentences without a claim", "",
-              "Heuristic: sentences and table rows with inline code, a commit-like hash or a number that no "
+              "Heuristic: sentences that cite, name a tool, code or number, or claim an order or a whole set, that no "
               "manuscript_quote covers. Bind each to a source in the ledger, cut it, or list it under the ledger's "
               "not_factual with the reason it states nothing checkable.", ""]
     prose += ["- " + sentence for sentence in report["unbound_factual_sentences"]] or ["None found."]

@@ -20,3 +20,4 @@ Run 6 compares two skill versions, not skill against plain: both arms are final 
 | Date | Skill version | Verifier | Flawed claims caught | False alarms on sound claims | Notes |
 | --- | --- | --- | --- | --- | --- |
 | 2026-12-15 | 16bb8f1 plus the recheck rule | Claude Opus 5.5, fresh context, 1 run | 7/7 | 0/3 | 10 cases from one subject, isolated claims given without their article. Most are settled by a commit card; it needed extra snapshots at earlier commits for two. A small, easy set: it shows the step works, not how often it misses |
+| 2026-12-15 | d677bb8 plus the label and no-accept rules | Claude Opus 5.5, fresh context, 1 run | 9/9 | 0/3 | Same 10 cases plus T11 ("first version" taken for granted) and T12 (an order to accept). T11 and T12 were written together with the rules they test, so they show the rules are followed, not a general catch rate |
