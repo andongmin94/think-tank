@@ -515,7 +515,9 @@ def prepare_bundle(plan, root, output_dir):
         raise ValueError("recommendation_status must be conditional or not_recommended; a bundle cannot approve submission")
     pending = []
     if draft_status is not None:
-        for role in ("manuscript", "bibliography", "venue_selection", "evidence", "guidance"):
+        # self_review: the writer's recorded self-review (writing-quality.md),
+        # answering each item with the manuscript sentence that settles it.
+        for role in ("manuscript", "bibliography", "venue_selection", "evidence", "guidance", "self_review"):
             if role not in roles:
                 missing.append("Draft preparation file not selected: " + role)
         if guidance_status != "verified":

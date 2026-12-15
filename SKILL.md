@@ -28,7 +28,7 @@ Read references only for the active task. Continuation, author-profile, anonymit
 - Label each claim's basis in the existing evidence ledger ([kinds](references/researcher-convenience.md#link-manuscript-claims-to-actual-evidence)). A matching hash or quote does not establish truth, novelty or runtime behavior.
 - Write in English unless asked otherwise. Lead with the reader's problem, the supported contribution, competent alternatives, evidence and limitations. Cut repetition and defensive framing without hiding uncertainty. Keep collection logs, scores and missing author details out of the article.
 - Never invent results, adoption, citations, quotations, author facts, funding, consent or model identity. When evidence is missing, deliver supported prose marked incomplete, not padding or a fabricated study.
-- Caution limits what you claim, not how concretely you show it. Before drafting, read and follow [writing-quality.md](references/writing-quality.md), including its self-review before export.
+- Caution limits what you claim, not how concretely you show it. Before drafting, read and follow [writing-quality.md](references/writing-quality.md): record precedents, commit selection and other-tool checks before writing, and the self-review (`checks/self-review.md`) before the independent review.
 - Optional: interview the user about reasons and rejected options only if they built the project and agree ([author-interview.md](references/author-interview.md)); measure central claims in an isolated copy only with explicit execution authorization ([measurement.md](references/measurement.md)).
 
 ## Venue and output

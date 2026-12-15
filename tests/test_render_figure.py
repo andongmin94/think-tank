@@ -63,3 +63,28 @@ def test_real_render_when_a_browser_is_installed(tmp_path):
         assert image.size == (400, 200)
         assert image.getpixel((5, 5))[:3] == (255, 255, 255)
     assert result["size_px"] == [400, 200]
+
+
+def test_text_sizes_report_printed_points_and_warn_below_eight(tmp_path):
+    """Regression for the frontron figure: 18 px text in a 1400 px drawing
+    printed at about 6.5 pt across the page, too small to read."""
+    small = svg_file(tmp_path, body='<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="700">'
+                     '<g font-size="24"><text x="0" y="30">Title</text>'
+                     '<text x="0" y="60" style="fill:#333;font-size:18px">detail</text></g></svg>')
+    result = render_figure.text_sizes(small)
+    assert result["smallest_text_px"] == 18
+    assert result["printed_points"] == {"column": 3.1, "full_width": 6.5}
+    assert len(result["warnings"]) == 1 and "22 px" in result["warnings"][0]
+
+    column = tmp_path / "column.svg"
+    column.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="600" height="300">'
+                      '<text x="0" y="30" font-size="12">label</text></svg>', encoding="utf-8")
+    result = render_figure.text_sizes(column)
+    assert result["printed_points"]["full_width"] >= 8 > result["printed_points"]["column"]
+    assert "{.wide}" in result["warnings"][0]
+
+    readable = tmp_path / "readable.svg"
+    readable.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200">'
+                        '<text x="0" y="30">default size</text></svg>', encoding="utf-8")
+    result = render_figure.text_sizes(readable)
+    assert result["smallest_text_px"] == 16 and not result["warnings"]

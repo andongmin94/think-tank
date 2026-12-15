@@ -422,3 +422,32 @@ def test_cli_has_no_checkout_or_app_requirement(tmp_path):
                             cwd=tmp_path, capture_output=True, text=True, timeout=20)
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["structural_findings"] == 0
+
+
+@pytest.mark.parametrize("heading", ["## Actionable insights", "Actionable insights:"])
+def test_actionable_insights_flag_joined_actions_and_unstated_basis(heading):
+    """Regression for the frontron review: an insight joined two imperatives
+    with a semicolon, and none said that the advice was untested."""
+    result = editorial.check_manuscript(f"""# Article
+
+Body text.
+
+{heading}
+
+- Record the value you displaced, not only the file you wrote (our recommendation; not tested here).
+- Let a validated record decide what may be overwritten; keep `--force` for
+  approving replacement of items the record owns.
+- Restore a file only if it matches a recorded state. Preserve anything else.
+
+## Limits
+
+Unrelated; sentence. Another one.
+""")
+    found = [(x["code"], x["insight"]) for x in result["manual_review_suggestions"] if x["code"].startswith("insight_")]
+    assert found == [("insight_several_actions", 2), ("insight_basis_unstated", 2),
+                     ("insight_several_actions", 3), ("insight_basis_unstated", 3)]
+
+
+def test_manuscript_without_actionable_insights_gets_no_insight_suggestion():
+    result = editorial.check_manuscript("# Article\n\nBody; with a semicolon.\n\n- A list item; elsewhere.\n")
+    assert not [x for x in result["manual_review_suggestions"] if x["code"].startswith("insight_")]

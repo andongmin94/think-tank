@@ -885,15 +885,23 @@ def test_body_images_fit_publisher_columns_without_changing_front_table_or_media
     column_width = (section.page_width - section.left_margin - section.right_margin - gap) // 2
     page_height = section.page_height - section.top_margin - section.bottom_margin
     full_width = checked.sections[0].page_width - checked.sections[0].left_margin - checked.sections[0].right_margin
-    if image_width_inches / image_height_inches >= 1.5 and Inches(image_width_inches) > column_width * 1.5:
-        # A landscape figure that would lose over a third in one column spans both.
+    wide = image_width_inches / image_height_inches >= 1.5 and Inches(image_width_inches) > column_width * 1.5
+    floats = checked.element.body.xpath(".//wp:anchor[wp:wrapTopAndBottom]")
+    if wide:
+        # A landscape figure that would lose over a third in one column spans
+        # both, floated to the top of a page in a full-width text box.
         assert column_width < body.width <= full_width
+        assert len(floats) == 1 and int(floats[0].find(qn("wp:extent")).get("cx")) == full_width
+        assert floats[0].find(qn("wp:positionV")).findtext(qn("wp:align")) == "top"
+        assert body._inline in floats[0].iter(qn("wp:inline"))
     else:
         assert body.width <= column_width
+        assert not floats
     assert body.height <= page_height
     assert abs(body.width - body.height * image_width_inches / image_height_inches) <= 2
-    picture_only_paragraph = next(p for p in checked.paragraphs
-                                  if not p.text.strip() and p._p.xpath(".//wp:inline")
+    from docx.text.paragraph import Paragraph
+    picture_only_paragraph = next(p for p in (Paragraph(e, checked) for e in checked.element.body.iter(qn("w:p")))
+                                  if not p.text.strip() and p._p.xpath("./w:r/w:drawing/wp:inline")
                                   and p.style.name == "Para")
     assert picture_only_paragraph.paragraph_format.first_line_indent == 0
     prose = next(p for p in checked.paragraphs if p.text.startswith("An inline image within prose"))
@@ -963,7 +971,9 @@ def test_native_export_figures_captions_and_code_follow_magazine_layout(tmp_path
     descriptions = document._element.xpath(".//wp:docPr/@descr")
     assert "Alt words for the square" in descriptions and "Alt words for the requested figure" in descriptions
     assert [title for title in document._element.xpath(".//wp:docPr/@title") if title] == ["Kept title"]
-    captions = {p.text.split(".")[0].split(":")[0]: p for p in document.paragraphs if p.text.startswith("Figure ")}
+    from docx.text.paragraph import Paragraph
+    every = [Paragraph(e, document) for e in document.element.body.iter(qn("w:p"))]  # text boxes too
+    captions = {p.text.split(".")[0].split(":")[0]: p for p in every if p.text.startswith("Figure ")}
     assert {name: p.style.name for name, p in captions.items()} == {"Figure 1": "FigureCaption", "Figure 2": "FigureCaption"}
 
     def columns(paragraph):
@@ -977,9 +987,14 @@ def test_native_export_figures_captions_and_code_follow_magazine_layout(tmp_path
             element = element.getnext()
         return int(document.sections[-1]._sectPr.find(qn("w:cols")).get(qn("w:num"), "1"))
 
-    pictures = [p for p in document.paragraphs if p._p.xpath(".//wp:inline")]
-    assert [columns(p) for p in pictures] == [2, 1]
-    assert [columns(captions[name]) for name in ("Figure 1", "Figure 2")] == [2, 1]
+    pictures = [p for p in every if p._p.xpath("./w:r/w:drawing/wp:inline")]
+    assert len(pictures) == 2 and columns(pictures[0]) == 2 and columns(captions["Figure 1"]) == 2
+    # The wide figure and its caption float together in one full-width text
+    # box at the top of a page, so no section break leaves a page part empty.
+    box = pictures[1]._p.xpath("ancestor::wp:anchor")
+    assert box and box[0] is captions["Figure 2"]._p.xpath("ancestor::wp:anchor")[0]
+    assert box[0].find(qn("wp:positionV")).findtext(qn("wp:align")) == "top"
+    assert box[0].find(qn("wp:wrapTopAndBottom")) is not None
     figures = receipt["official_template"]["figures"]
     assert len(figures["full_width"]) == 1 and figures["full_width"][0].startswith("Figure 2")
 

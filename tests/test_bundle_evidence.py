@@ -40,6 +40,7 @@ def prepare_case(tmp_path, variant):
         "paper.bib": b"% Synthetic fixture, not a verified citation\n",
         "selection.md": b"Synthetic selection only\n",
         "guidance.md": b"Synthetic guidance record only\n",
+        "self-review.md": b"Synthetic self-review only\n",
         "evidence.json": json.dumps(report, ensure_ascii=False).encode("utf-8"),
     }
     if variant == "malformed":
@@ -52,7 +53,8 @@ def prepare_case(tmp_path, variant):
         "missing_evidence": [],
         "files": [{"role": role, "path": path} for role, path in [
             ("manuscript", "paper.md"), ("bibliography", "paper.bib"),
-            ("venue_selection", "selection.md"), ("guidance", "guidance.md"), ("evidence", "evidence.json")]],
+            ("venue_selection", "selection.md"), ("guidance", "guidance.md"), ("evidence", "evidence.json"),
+            ("self_review", "self-review.md")]],
     }
     return root, contents, plan
 

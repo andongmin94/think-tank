@@ -130,6 +130,52 @@ def _findings_for_duplicates(values: list[tuple[int, str]], code: str, label: st
             for value, ids in sorted(groups.items()) if len(ids) > 1]
 
 
+UNTESTED_MARKER = re.compile(r"(?i)\b(?:untested|unevaluated|unmeasured|not (?:yet )?(?:tested|evaluated|measured|observed|shown)"
+                             r"|(?:we|the case|this case|this study) did not (?:test|measure|evaluate|observe|show)"
+                             r"|our (?:own )?recommendation|(?:observed|measured|shown) in (?:this|the) case)\b")
+
+
+def _insight_suggestions(text: str) -> list[dict]:
+    """Heuristics for the actionable-insight bullets (writing-quality.md):
+    one action per bullet, and a stated basis for each recommendation."""
+    lines = text.split("\n")
+    start = next((i for i, line in enumerate(lines)
+                  if re.match(r"(?i)^\s*(?:#{1,6}\s*)?(?:\*\*)?(?:three\s+)?actionable\s+insights(?:\s+follow)?\s*:?(?:\*\*)?\s*:?\s*$",
+                              line)), None)
+    if start is None:
+        return []
+    bullets, current = [], None
+    for line in lines[start + 1:]:
+        if re.match(r"^\s*#{1,6}\s", line) or (current is not None and not line.strip() and bullets):
+            if current is not None:
+                bullets.append(current)
+                current = None
+            if re.match(r"^\s*#{1,6}\s", line):
+                break
+            continue
+        bullet = re.match(r"^\s*[-*+]\s+(.*)$", line)
+        if bullet:
+            if current is not None:
+                bullets.append(current)
+            current = bullet[1].strip()
+        elif current is not None and line.strip():
+            current += " " + line.strip()
+    if current is not None:
+        bullets.append(current)
+    found = []
+    for number, bullet in enumerate(bullets, start=1):
+        # Code spans and parenthetical notes (such as the untested marker) are not actions.
+        plain = re.sub(r"\([^)]*\)", "", re.sub(r"`[^`]*`", "CODE", bullet))
+        sentences = [x for x in re.split(r"(?<=[.!?])\s+(?=[A-Z])", plain.strip()) if x.strip()]
+        if ";" in plain or len(sentences) > 1:
+            found.append({"code": "insight_several_actions", "insight": number,
+                          "detail": "This insight joins several clauses or sentences; keep the one action the evidence supports best and move the rest to the body."})
+        if not UNTESTED_MARKER.search(bullet):
+            found.append({"code": "insight_basis_unstated", "insight": number,
+                          "detail": "The insight does not say whether the case showed this action working; mark advice the case did not test, e.g. '(our recommendation; not tested here)'."})
+    return found
+
+
 def check_manuscript(text: str, references: list[dict] | None = None) -> dict:
     """Check actual text and optional supplied metadata without external lookup.
 
@@ -192,6 +238,7 @@ def check_manuscript(text: str, references: list[dict] | None = None) -> dict:
             findings.append({"code": "duplicate_caption", "detail": f"Caption {kind} {number} occurs {count} times."})
         if (kind, number) not in callouts:
             suggestions.append({"code": "caption_not_called_out", "detail": f"Caption {kind} {number} has no recognized body callout; inspect image/alternative notation manually."})
+    suggestions.extend(_insight_suggestions(scan))
     if references is not None:
         supplied_ids = set()
         titles, supplied_dois = [], []

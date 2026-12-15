@@ -405,7 +405,8 @@ def test_draft_bundle_preserves_evidence_gaps_and_never_infers_human_approval(tm
     contents = {"manuscript": "# Authored test draft\n", "bibliography": "@misc{source,title={Retained source}}\n",
                 "venue_selection": "Three candidates compared from retained evidence.\n",
                 "evidence": "Literal source bindings do not establish claim truth.\n",
-                "guidance": "Current source access and template version recorded separately.\n"}
+                "guidance": "Current source access and template version recorded separately.\n",
+                "self_review": "1. yes: the excerpt in the second section.\n"}
     files = []
     for role, content in contents.items():
         (root / (role + ".txt")).write_bytes(content.encode("utf-8"))
@@ -438,6 +439,7 @@ def test_draft_without_bibliography_or_fit_record_stays_incomplete(tmp_path):
     assert report["draft_status"] == "incomplete"
     assert "Draft preparation file not selected: bibliography" in report["missing_evidence"]
     assert "Draft preparation file not selected: venue_selection" in report["missing_evidence"]
+    assert "Draft preparation file not selected: self_review" in report["missing_evidence"]
     data["draft_status"] = "submission_ready"
     put(plan, data)
     with pytest.raises(ValueError, match="draft_status"):

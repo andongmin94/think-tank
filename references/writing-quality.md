@@ -5,7 +5,7 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 ## Make every main point concrete
 
 - Back each main claim with a concrete, verified artefact the reader can see: a short code excerpt (5–15 lines, trimmed with `…`), a data structure, a command and its output, a configuration diff, a number, or a commit. Cite its exact file and line or commit.
-- Include **at least one figure or excerpt** that shows the central mechanism (an architecture or sequence diagram, a state machine, or the key code path). Draw diagrams from the inspected code, not from intuition, as SVG with explicit `width` and `height`, and render them with `scripts/render_figure.py figure.svg figure.png` (uses an installed Chrome or Edge). Keep text in figures short and large enough to read at column width. Count each figure against the venue's visual allowance.
+- Include **at least one figure or excerpt** that shows the central mechanism (an architecture or sequence diagram, a state machine, or the key code path). Draw diagrams from the inspected code, not from intuition, as SVG with explicit `width` and `height`, and render them with `scripts/render_figure.py figure.svg figure.png` (uses an installed Chrome or Edge). Keep text in figures short and at least 8 pt as printed: `render_figure.py` reports the printed size and warns. A 1400 px-wide drawing printed across the page needs text of at least 22 px. Count each figure against the venue's visual allowance.
 - Prefer one worked example followed end to end (an input, what the system does, the result) over several abstract descriptions.
 
 ## Mine the history, carefully
@@ -29,11 +29,11 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 
 - For each lesson or actionable insight, ask: could this sentence be pasted unchanged into an article about a different project? If yes, rewrite it until it names the concrete condition, mechanism or trade-off this work revealed.
 - A good lesson has three parts: the situation, the decision and the observed consequence or cost.
-- Give each actionable insight **one** action. If a bullet joins several imperatives, keep the one the evidence supports best and move the rest into the body. Mark advice the case did not show working (your own recommendation) as such.
+- Give each actionable insight **one** action. If a bullet joins several imperatives, keep the one the evidence supports best and move the rest into the body. Mark advice the case did not show working in the bullet itself, for example "(our recommendation; not tested here)"; a general limitation elsewhere does not count.
 
 ## Disclose what a reviewer will check
 
-- Check every claim about another tool, library or service against its **current** official documentation, not only the project's own notes, README or comments. When they disagree, say so and give the version each describes ("the project's notes, written for Bun 1.3.14, say …; current Bun documentation describes …").
+- Check every claim about another tool, library or service against its **current** official documentation, not only the project's own notes, README or comments, and bind it in the claim ledger to the saved documentation page, not to the project's notes. When they disagree, say so and give the version each describes ("the project's notes, written for Bun 1.3.14, say …; current Bun documentation describes …").
 - Copy each reference's title, authors and date from the page itself, not from memory or a search snippet; reviewers check titles.
 
 - Read commit trailers (`Co-Authored-By:`) and bot authors. If the studied code was written with an AI assistant, name it; if it is the same model family that drafts the article, say so, because the article then partly evaluates that model's own work.
@@ -47,7 +47,7 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 
 ## Self-review before export
 
-Read the draft once as a reviewer and check:
+Read the draft once as a reviewer, before the independent review, and record each answer with the sentence that settles it in `checks/self-review.md` ([how](repository-to-draft.md#3-write-and-check)). Check:
 
 1. Does each main section contain at least one concrete artefact with a precise source?
 2. Is there a figure or excerpt that shows the mechanism?

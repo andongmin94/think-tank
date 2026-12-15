@@ -207,8 +207,8 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
     copy those section masters explicitly, removing sample headers and artwork.
     """
     from docx import Document
-    from docx.oxml import OxmlElement
-    from docx.oxml.ns import qn
+    from docx.oxml import OxmlElement, parse_xml
+    from docx.oxml.ns import nsdecls, qn
     from docx.enum.text import WD_ALIGN_PARAGRAPH
     from docx.shape import InlineShape
     from docx.shared import Pt, Twips
@@ -335,7 +335,47 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
     def numbered_figure_caption(paragraph):
         return re.match(r"^(?:Figure|Fig\.)\s*\d+[.:]", paragraph.text.strip()) is not None
 
-    wide_figures, column_figures = [], []
+    def float_full_width(paragraph, caption, inlines, number):
+        image_height = max(int(inline.find(qn("wp:extent")).get("cy")) for inline in inlines)
+        # Caption at 9 pt, about 120 characters a line at full width, 11 pt leading.
+        lines = 0 if caption is None else max(1, -(-len(caption.text.strip()) // 120))
+        height = image_height + Pt(6) + Pt(11) * lines + Pt(4)
+        identifier = 9000 + number
+        anchor = parse_xml(
+            '<w:r %s><w:drawing>'
+            '<wp:anchor distT="0" distB="%d" distL="0" distR="0" simplePos="0" relativeHeight="%d" behindDoc="0"'
+            ' locked="0" layoutInCell="1" allowOverlap="0">'
+            '<wp:simplePos x="0" y="0"/>'
+            '<wp:positionH relativeFrom="margin"><wp:align>center</wp:align></wp:positionH>'
+            '<wp:positionV relativeFrom="margin"><wp:align>top</wp:align></wp:positionV>'
+            '<wp:extent cx="%d" cy="%d"/><wp:effectExtent l="0" t="0" r="0" b="0"/><wp:wrapTopAndBottom/>'
+            '<wp:docPr id="%d" name="Full-width figure %d"/><wp:cNvGraphicFramePr/>'
+            '<a:graphic><a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">'
+            '<wps:wsp><wps:cNvSpPr txBox="1"/>'
+            '<wps:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="%d" cy="%d"/></a:xfrm>'
+            '<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/><a:ln><a:noFill/></a:ln></wps:spPr>'
+            '<wps:txbx><w:txbxContent/></wps:txbx>'
+            '<wps:bodyPr rot="0" vert="horz" wrap="square" lIns="0" tIns="0" rIns="0" bIns="0" anchor="t" anchorCtr="0">'
+            '<a:noAutofit/></wps:bodyPr></wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r>'
+            % (nsdecls("w", "wp", "a") + ' xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"',
+               Pt(8), 251658240 + number, full_width, height, identifier, number, full_width, height))
+        content = anchor.find(".//" + qn("w:txbxContent"))
+        host = paragraph._p.getprevious()
+        while host is not None and (host.tag != qn("w:p") or not "".join(host.itertext()).strip()
+                                    or host.xpath(".//w:sectPr | .//w:drawing")):
+            host = host.getprevious()
+        content.append(paragraph._p)
+        if caption is not None:
+            content.append(caption._p)
+        if host is None:
+            raise ValueError("A full-width figure needs a preceding paragraph to anchor it")
+        properties = host.find(qn("w:pPr"))
+        if properties is not None:
+            properties.addnext(anchor)
+        else:
+            host.insert(0, anchor)
+
+    wide_figures, column_figures, wide_jobs = [], [], []
     for index, paragraph in enumerate(paragraphs[body_index:], start=body_index):
         inlines = paragraph._p.xpath(".//wp:inline")
         if not inlines:
@@ -378,10 +418,19 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
         label = caption.text.strip()[:40] if caption is not None else f"image paragraph {index}"
         if wide:
             paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            span_full_width(paragraph._p, (caption or paragraph)._p)
+            wide_jobs.append((paragraph, caption, inlines))
             wide_figures.append(label)
         else:
             column_figures.append(label)
+
+    # A full-width figure placed in the text flow needs a section break, and
+    # when it does not fit under the text above it, Word moves it to the next
+    # page and leaves the rest of the page empty. Magazines float such figures
+    # to the top of a page instead: put the figure and its caption in a
+    # borderless text box across both columns, anchored to the top margin of
+    # the page where the preceding paragraph starts, with text above and below.
+    for number, (paragraph, caption, inlines) in enumerate(wide_jobs, start=1):
+        float_full_width(paragraph, caption, inlines, number)
 
     # Pandoc's "Source Code" paragraphs carry no font of their own in this
     # template. Base them on the publisher's programCode_display (Courier New),

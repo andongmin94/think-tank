@@ -4,7 +4,9 @@
 
 Uses a headless browser that is already installed (no download), a temporary
 profile that is deleted afterwards, and never overwrites an existing PNG.
-The PNG is checked to have the SVG's size times the scale.
+The PNG is checked to have the SVG's size times the scale. The report gives
+the smallest text size as it will print at one-column and full page width in
+the IEEE magazine layout, with a warning when it falls below 8 pt.
 """
 import argparse
 import json
@@ -77,6 +79,55 @@ def svg_size(svg: Path) -> tuple[int, int]:
     return round(width), round(height)
 
 
+# Printed text width of the IEEE magazine templates (CS_Mag_7_22.docx), in points.
+COLUMN_POINTS = 3.4 * 72
+FULL_WIDTH_POINTS = 7.0 * 72
+MINIMUM_POINTS = 8.0
+
+
+def _font_size(element) -> float | None:
+    style = element.get("style") or ""
+    match = re.search(r"font-size\s*:\s*([^;]+)", style)
+    return _length(match[1] if match else element.get("font-size"))
+
+
+def text_sizes(svg: Path) -> dict:
+    """Smallest SVG text size and what it prints at in a column or across the page.
+
+    Sizes are read from font-size attributes and inline styles, inherited from
+    ancestors, with the browser default of 16 px. CSS classes are not resolved.
+    """
+    root = ET.parse(svg).getroot()
+    width, _ = svg_size(svg)
+    box = (root.get("viewBox") or "").replace(",", " ").split()
+    units = float(box[2]) if len(box) == 4 and float(box[2]) > 0 else width
+    parents = {child: parent for parent in root.iter() for child in parent}
+    sizes = []
+    for element in root.iter():
+        if not element.tag.endswith(("}text", "}tspan")) or not "".join(element.itertext()).strip():
+            continue
+        node, size = element, None
+        while node is not None and size is None:
+            size = _font_size(node)
+            node = parents.get(node)
+        sizes.append(size or 16.0)
+    if not sizes:
+        return {"smallest_text_px": None, "printed_points": None, "warnings": []}
+    smallest = min(sizes)
+    column = round(smallest * COLUMN_POINTS / units, 1)
+    full = round(smallest * FULL_WIDTH_POINTS / units, 1)
+    warnings = []
+    if full < MINIMUM_POINTS:
+        needed = round(MINIMUM_POINTS * units / FULL_WIDTH_POINTS)
+        warnings.append(f"The smallest text ({smallest:g} px) prints at {full} pt even across both columns; "
+                        f"make it at least {needed} px or narrow the drawing")
+    elif column < MINIMUM_POINTS:
+        warnings.append(f"The smallest text prints at {column} pt in one column; set the figure {{.wide}} "
+                        f"(it prints at {full} pt across both columns) or enlarge the text")
+    return {"smallest_text_px": smallest, "printed_points": {"column": column, "full_width": full},
+            "warnings": warnings}
+
+
 def render(svg: Path, png: Path, *, scale: float = 2.0, browser: str | None = None) -> dict:
     svg, png = svg.absolute(), png.absolute()
     ensure_unlinked(svg)
@@ -114,7 +165,7 @@ def render(svg: Path, png: Path, *, scale: float = 2.0, browser: str | None = No
             raise ValueError(f"Rendered size {actual} does not match the SVG size {expected}")
         shutil.copyfile(shot, png)
     return {"svg": str(svg), "png": str(png), "size_px": list(actual), "scale": scale,
-            "browser": str(binary), "svg_size": [width, height]}
+            "browser": str(binary), "svg_size": [width, height], "text": text_sizes(svg)}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -130,6 +181,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"error": str(exc)}, ensure_ascii=True), file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=True, indent=2))
+    for warning in result["text"]["warnings"]:
+        print("warning: " + warning, file=sys.stderr)
     return 0
 
 
