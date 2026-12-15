@@ -71,3 +71,22 @@ def test_prepare_refuses_existing_folder_and_unknown_arm(tmp_path, subject):
 def test_config_pins_a_full_commit():
     config = json.loads((ROOT / "dev" / "benchmark" / "config.json").read_text(encoding="utf-8"))
     assert len(config["commit"]) == 40 and set(config["default_arms"]) <= set(config["arms"])
+
+
+def test_verifier_cases_prepare_without_answers_and_score_catch_rate(tmp_path):
+    run = tmp_path / "verifier-run"
+    result = bench.verifier_prepare(run)
+    claims = json.loads((run / "claims-to-verify.json").read_text(encoding="utf-8"))
+    assert result["claims"] == len(claims) >= 10
+    # The verifier never sees the expected verdicts or answers.
+    assert all(set(claim) == {"id", "claim", "type", "where"} for claim in claims)
+    assert "claim-verification.md" in (run / "verifier-prompt.md").read_text(encoding="utf-8")
+    cases = json.loads(bench.CASES.read_text(encoding="utf-8"))["cases"]
+    verdicts = [{"id": c["id"], "verdict": "correct"} for c in cases]
+    (run / "claim-verification.json").write_text(json.dumps(verdicts), encoding="utf-8")
+    score = bench.verifier_score(run)
+    assert score["caught"] == 0 and score["catch_rate"] == 0 and not score["false_alarms"]
+    verdicts = [{"id": c["id"], "verdict": "wrong"} for c in cases]
+    (run / "claim-verification.json").write_text(json.dumps(verdicts), encoding="utf-8")
+    score = bench.verifier_score(run)
+    assert score["catch_rate"] == 1 and len(score["false_alarms"]) == score["sound"]

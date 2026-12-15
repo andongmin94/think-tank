@@ -406,7 +406,8 @@ def test_draft_bundle_preserves_evidence_gaps_and_never_infers_human_approval(tm
                 "venue_selection": "Three candidates compared from retained evidence.\n",
                 "evidence": "Literal source bindings do not establish claim truth.\n",
                 "guidance": "Current source access and template version recorded separately.\n",
-                "self_review": "1. yes: the excerpt in the second section.\n"}
+                "self_review": "1. yes: the excerpt in the second section.\n",
+                "claim_verification": '[{"id": "V01", "claim": "A checked claim.", "verdict": "correct"}]\n'}
     files = []
     for role, content in contents.items():
         (root / (role + ".txt")).write_bytes(content.encode("utf-8"))
@@ -440,6 +441,7 @@ def test_draft_without_bibliography_or_fit_record_stays_incomplete(tmp_path):
     assert "Draft preparation file not selected: bibliography" in report["missing_evidence"]
     assert "Draft preparation file not selected: venue_selection" in report["missing_evidence"]
     assert "Draft preparation file not selected: self_review" in report["missing_evidence"]
+    assert "Draft preparation file not selected: claim_verification" in report["missing_evidence"]
     data["draft_status"] = "submission_ready"
     put(plan, data)
     with pytest.raises(ValueError, match="draft_status"):
@@ -621,3 +623,31 @@ def test_page_inspection_findings_become_open_checklist_items(tmp_path):
         put(tmp_path / "bad.json", {**data, "page_findings": bad})
         with pytest.raises(ValueError, match="page_findings"):
             support.prepare_bundle(tmp_path / "bad.json", root, tmp_path / ("bad-" + str(len(str(bad)))))
+
+
+def test_unresolved_claim_verification_keeps_the_draft_incomplete(tmp_path):
+    """Blind verification findings stay open until the author records a resolution."""
+    root = tmp_path / "research"
+    root.mkdir()
+    files = []
+    for role, content in {"manuscript": "# Draft\n", "bibliography": "@misc{a,title={A}}\n",
+                          "venue_selection": "Three venues.\n", "evidence": "Bindings.\n",
+                          "guidance": "Guidance.\n", "self_review": "1. yes\n"}.items():
+        (root / (role + ".txt")).write_text(content, encoding="utf-8")
+        files.append({"role": role, "path": role + ".txt"})
+    verdicts = [{"id": "V01", "claim": "Recovery checks every file first.", "verdict": "correct"},
+                {"id": "V02", "claim": "The first version had two gaps.", "verdict": "wrong", "resolution": ""},
+                {"id": "V03", "claim": "Bun supports nested overrides.", "verdict": "partly",
+                 "resolution": "fixed: one parent level, direct dependencies only"}]
+    put(root / "claim-verification.json", json.dumps(verdicts))
+    files.append({"role": "claim_verification", "path": "claim-verification.json"})
+    plan = put(tmp_path / "plan.json", {"venue_id": "ieee-software", "title": "Test case",
+               "article_type": "Feature Article", "draft_status": "draft", "guidance_status": "verified",
+               "missing_evidence": [], "files": files})
+    report = support.prepare_bundle(plan, root, tmp_path / "package")
+    assert report["draft_status"] == "incomplete"
+    assert report["claim_verification"] == {"correct": 1, "partly": 1, "wrong": 1, "unverifiable": 0}
+    assert report["missing_evidence"] == ["Claim verification: V02 (wrong) unresolved: The first version had two gaps."]
+    put(root / "claim-verification.json", json.dumps([{"id": "V01", "claim": "x", "verdict": "maybe"}]))
+    with pytest.raises(ValueError, match="verdict"):
+        support.prepare_bundle(plan, root, tmp_path / "package-2")

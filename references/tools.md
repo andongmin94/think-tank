@@ -105,7 +105,7 @@ Read `scripts/lookup_orcid.py --help`, then give an ORCID identifier or accepted
 
 ## Research and submission files
 
-[researcher-convenience.md](researcher-convenience.md) covers the environment diagnostic, status/continuation snapshots, literature cards, evidence links, `research_workspace.py impact`, comparisons, editorial reports, coauthor/anonymous drafts, reviewer responses, submission bundles and `finalize_submission.py check` (Word exports only; separate from uploading or acceptance). Apply the selected venue's policy before preparing responses (JOSS: [no AI-written editor/reviewer conversations](joss.md#limits-and-human-decisions)).
+[researcher-convenience.md](researcher-convenience.md) covers the environment diagnostic, status/continuation snapshots, literature cards, evidence links, `research_workspace.py history` (commit cards and per-file history) and `impact`, comparisons, editorial reports, coauthor/anonymous drafts, reviewer responses, submission bundles and `finalize_submission.py check` (Word exports only; separate from uploading or acceptance). Apply the selected venue's policy before preparing responses (JOSS: [no AI-written editor/reviewer conversations](joss.md#limits-and-human-decisions)).
 
 ## Exact-file verification
 

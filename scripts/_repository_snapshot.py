@@ -42,7 +42,7 @@ def _paths(paths: list[str]) -> list[str]:
     return paths
 
 
-def _git(arguments: list[str], *, cwd: Path, hooks: Path) -> bytes:
+def _git(arguments: list[str], *, cwd: Path, hooks: Path, timeout: int = 60) -> bytes:
     environment = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "Never"}
     # A caller's repository paths must not redirect this isolated capture.
     # Keep GIT_CONFIG_* overrides and authentication, proxy and CA settings.
@@ -54,7 +54,7 @@ def _git(arguments: list[str], *, cwd: Path, hooks: Path) -> bytes:
                "-c", "submodule.recurse=false", *arguments]
     try:
         result = subprocess.run(command, cwd=cwd, env=environment, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise ValueError(f"Git {arguments[0]} timed out; no repository capture was completed") from exc
     if result.returncode:

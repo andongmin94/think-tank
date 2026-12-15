@@ -13,8 +13,8 @@ Works in Claude Code, Claude.ai or any Agent Skills host, with no provider API k
 
 ## Choose the requested path
 
-- **New repository to draft:** follow [repository-to-draft.md](references/repository-to-draft.md): read actual sources, compare three supported venue/article-type candidates by evidence fit, write, take one independent review, make **one revision**, package. Use [contribution-selection.md](references/contribution-selection.md) only when the research question is unclear.
-- **Continue or revise:** start from retained material and the requested change; revisit only changed sources and affected claims. Preserve prior versions and review hashes.
+- **New repository to draft:** follow [repository-to-draft.md](references/repository-to-draft.md): capture sources and history, find the closest precedents and the evidence ceiling, choose among three supported venues, write, have the claims verified blind, take one independent review, make **one revision** (verified again), export and package. Use [contribution-selection.md](references/contribution-selection.md) only when the research question is unclear.
+- **Continue or revise:** start from retained material and the requested change; revisit only changed sources and affected claims, send only changed claims to the verifier, and rerun the deterministic checks in full (they are cheap). Preserve prior versions and review hashes.
 - **Review:** follow [research-and-review.md](references/research-and-review.md): at most one independent review, on the exact manuscript and relevant evidence. Preserve unfavorable findings; never automatically redraft or rerate.
 - **Prepare files only:** run the relevant command from [tools.md](references/tools.md) or [researcher-convenience.md](references/researcher-convenience.md). Never restart venue selection, research or full review for an export, bibliography import or bundle.
 
@@ -28,8 +28,8 @@ Read references only for the active task. Continuation, author-profile, anonymit
 - Label each claim's basis in the existing evidence ledger ([kinds](references/researcher-convenience.md#link-manuscript-claims-to-actual-evidence)). A matching hash or quote does not establish truth, novelty or runtime behavior.
 - Write in English unless asked otherwise. Lead with the reader's problem, the supported contribution, competent alternatives, evidence and limitations. Cut repetition and defensive framing without hiding uncertainty. Keep collection logs, scores and missing author details out of the article.
 - Never invent results, adoption, citations, quotations, author facts, funding, consent or model identity. When evidence is missing, deliver supported prose marked incomplete, not padding or a fabricated study.
-- Caution limits what you claim, not how concretely you show it. Before drafting, read and follow [writing-quality.md](references/writing-quality.md): record precedents, commit selection and other-tool checks before writing, and the self-review (`checks/self-review.md`) before the independent review.
-- Optional: interview the user about reasons and rejected options only if they built the project and agree ([author-interview.md](references/author-interview.md)); measure central claims in an isolated copy only with explicit execution authorization ([measurement.md](references/measurement.md)).
+- Caution limits what you claim, not how concretely you show it. Before drafting, read and follow [writing-quality.md](references/writing-quality.md). Factual claims are checked by a fresh-context verifier before review ([claim-verification.md](references/claim-verification.md)); the author's self-review covers judgment, not facts.
+- When the evidence ceiling is low (static reading, unreleased, no users, a strong precedent), ask the user once, at venue selection, whether to authorize measurement in an isolated copy ([measurement.md](references/measurement.md)) or an interview, if they built the project ([author-interview.md](references/author-interview.md)). Do neither without that agreement.
 
 ## Venue and output
 
@@ -55,7 +55,7 @@ Read references only for the active task. Continuation, author-profile, anonymit
 ## Preserve and deliver
 
 - Keep original data, manuscripts, reviews, failures and historical counts unchanged. Work in a new output directory outside the installed skill. Never modify or execute the input repository without authorization.
-- Use one fixed folder per stage in the work directory (for example `source-snapshot/`, `evidence/`, `checks/`, `review/`, `exported/`). Take the source snapshot once unless the repository itself changed. Tools refuse existing output folders: when a rerun replaces an earlier result you produced, remove the superseded folder first and note why in the change log, instead of piling up `-2`, `-final`, `-final2`. Select only the current snapshot and reports in the bundle plan.
+- Use one fixed folder per stage in the work directory (for example `source-snapshot/`, `history/`, `evidence/`, `checks/`, `review/`, `exported/`). Take the source snapshot once unless the repository itself changed. Tools refuse existing output folders: when a rerun replaces an earlier result you produced, remove the superseded folder first and note why in the change log, instead of piling up `-2`, `-final`, `-final2`. Select only the current snapshot and reports in the bundle plan.
 - Reuse the existing evidence and preparation reports; no parallel catalogs, controllers or repeated status documents. Rerun checks only for changed inputs, a new failure or a concrete unresolved concern.
 - Deliver editable source, bibliography, needed figures and a checklist (source revision, actual checks, unresolved evidence). Include exports only when actually produced. Record real AI assistance and review scope.
 - Hash consistency, scientific assessment, format checks, visual inspection and human approval are separate; none substitutes for another. Inspect every page of a final PDF ([how](references/tools.md#exact-file-verification)); unavailable Word/Inara rendering stays unverified. The native Word finalizer applies only to the two IEEE magazine venues with retained official templates.

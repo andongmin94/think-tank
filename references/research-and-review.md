@@ -6,7 +6,7 @@
 - If angles compete, use the worked example in [contribution-selection.md](contribution-selection.md). Reuse retained reading and witnesses to drop unsupported or low-value questions before writing.
 - Test the contribution against the closest existing method at its strongest (guarantees, assumptions), applied fairly to the same cases. Say what it already establishes, what the article adds, and whether that changes a decision. Agreement with established guidance is a result; never weaken a baseline to manufacture novelty.
 - State the supported result and the reader's decision plainly before committing to a full article. A narrow case justifies an integration lesson only if it differs from a polished restatement of familiar advice. If value stays unclear, narrow or reconsider; accurate citations and a filled template are not a submission recommendation.
-- Separate source-declared behavior, static and executed observations, interpretation and hypothetical applications. A recorded expectation does not establish runtime harm; a worked policy is not an implemented, safe or effective fix. Missing external evidence or an inaccessible paper is a research limitation, not the project's demonstrated ceiling; reviewers must keep the two apart too.
+- Separate source-declared behavior, static and executed observations, interpretation and hypothetical applications. A recorded expectation does not establish runtime harm; a worked policy is not an implemented, safe or effective fix. Keep two ceilings apart: what the project could support with more evidence (a measurement, users, an interview), and what this run's evidence supports. Missing external evidence or an inaccessible paper limits this run, not the project; but when this run's evidence caps the verdict, say so early ([evidence ceiling](repository-to-draft.md#2-precedents-ceiling-and-venue)) instead of discovering it in review.
 
 Revisions should fix real inference or adoption problems: a missing premise, unfair comparison, unexplained state transition, ambiguous result, needed failure condition, or unlocatable evidence. A new study (execution, another independent case, measurements, a maintainer response) is different. More prose, checks or a higher rating are not new evidence.
 
@@ -14,7 +14,7 @@ Revisions should fix real inference or adoption problems: a missing premise, unf
 
 Abstract: the problem, what was actually done, the supported result, why it changes a decision. Call a static study static; do not turn the conclusion into a catalogue of unclaimed discoveries. Introduce concrete actors, state changes and consequences before abstractions (e.g., membership, restoration authority). Use technical terms for precision; word lists and AI-detection scores establish neither authorship nor quality.
 
-One author editorial pass, then freeze for independent review:
+Add these reader-facing questions to the one self-review ([writing-quality.md](writing-quality.md#self-review-before-verification)); then verify claims blind ([claim-verification.md](claim-verification.md)) and freeze for independent review:
 
 - Can the venue's intended reader restate the problem, principal result, added value over existing work and practical consequence?
 - Lead with source findings and the conditions under which they hold; cut openings that defend an interpretation before its evidence.
@@ -47,12 +47,12 @@ Judge the strongest useful manuscript the inspected project and primary evidence
 | `practical_value` | Usable decisions, worked cases, costs, failure conditions and residual risks for the intended practitioner. |
 | `logic` | Evidence supports the argument and conclusions; no unsupported generalization or hidden premise. |
 | `presentation` | The intended reader can restate the central problem, result and practical consequence; prose and visuals are precise and economical, not obscured by repetitive caveats or conclusions. |
-| `venue_fit` | A compelling feature article for the selected magazine's audience, scope and applicable article requirements. |
+| `venue_fit` | A compelling article of the selected type for the venue's audience, scope and applicable article requirements. |
 | `limitations` | Specific, consequential limits and alternatives integrated into claims and advice. |
 
 ## One independent review
 
-Give a separate reviewer the complete frozen article, relevant raw sources and primary bodies, exact exported files when available, and this rubric. Withhold prior ratings, desired scores and preferred winners unless the user asked for a comparison needing them. The reviewer checks the claims, not just the author's evidence summary.
+Give a separate reviewer, in a fresh context (a new subagent, not this conversation), the complete frozen article, the source snapshot, the history folder, saved documentation pages and primary bodies, exact exported files when layout is in question, and this rubric. Withhold the author's research notes, self-review, claim ledger, verification results, prior reviews, ratings, desired scores and preferred winners unless the user asked for a comparison needing them. The reviewer checks the claims against the sources, not the author's account of them. Record the reviewer's model; when it is the same model family as the author (and, if so, as the studied code's AI co-author), say so in the review record.
 
 - One bounded pass of complementary scrutiny: no automatic model-to-model revision loop; two agreeing models do not establish research validity.
 - Review argument and reader comprehension directly; never ask the critic to make the article seem human-written.
@@ -79,7 +79,7 @@ The single assessment:
 - No label is a publisher decision, first-round acceptance prediction or probability.
 - Older reviews without these judgments stay unassessed against the stronger target; never relabel a legacy `consider_submission` or passing format/final-preparation report as meeting it.
 
-Scores are optional (when useful or requested): integers 0–10 on all nine criteria, with uncertainty and evidence. They never set readiness by threshold or override an essential defect. A displayed mean uses all nine unrounded scores, no favorable subset. Keep the original assessment and reviewed article/output hashes, scored or not. One-pass reviewers are not a controlled paired comparison; a score change proves neither improvement nor deterioration. Never call a replacement reviewer for a preferred result.
+Scores are optional (when useful or requested): integers 0–10 on all nine criteria, with uncertainty and evidence. They never set readiness by threshold or override an essential defect. A displayed mean uses all nine unrounded scores, no favorable subset. Keep the original assessment and reviewed article/output hashes, scored or not. One-pass reviewers are not a controlled paired comparison; a score change proves neither improvement nor deterioration, and score trends across runs are not the measure of a skill change (use the verifier test set in `dev/benchmark/` for factual accuracy). Never call a replacement reviewer for a preferred result.
 
 Agent review is separate from human author approval and publisher peer review. If it is unavailable or interrupted, report its actual status; never invent an assessment or pass off self-review as independent. Keep outcomes separate ([delivery record](#evidence-and-delivery-record)). After the one review, deliver and stop rewriting or rating, except the single revision below for drafting requests.
 
@@ -92,7 +92,8 @@ When the user asked for a draft, make exactly one revision after the review, the
 - When the review says a claim about another tool or a commit is wrong or out of date, recheck its source (current official page, the commit's diff) in the revision; leave it open only if the source cannot be retrieved, and say so.
 - Never add unsupported claims to satisfy a reviewer. A change needing new evidence (measurement, interview answer, unreadable source) stays an explicit open item.
 - Log each finding with the change made or why it stays open.
-- Rerun deterministic checks (preflight, editorial checks, evidence ledger) on the revision. No second review or self-rerating; report the revision as unreviewed unless the user asks for another review.
+- Send the revision's added or changed claims to the blind verifier ([claim-verification.md](claim-verification.md#4-after-the-revision)) and resolve its findings. This is a factual recheck, not a second review.
+- Rerun deterministic checks (preflight, editorial checks, evidence ledger) on the revision. No second review or self-rerating; report the revision as unreviewed (but verified) unless the user asks for another review.
 
 ## Evidence and delivery record
 

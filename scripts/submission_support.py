@@ -433,6 +433,33 @@ def _evidence_gaps(selections):
     return list(dict.fromkeys(gaps))
 
 
+VERDICTS = {"correct", "partly", "wrong", "unverifiable"}
+
+
+def _verification_findings(rows: list[dict]) -> dict:
+    """Blind claim verification (references/claim-verification.md): every entry
+    that is not `correct` needs a recorded resolution, or it stays open."""
+    open_items, counts = [], {verdict: 0 for verdict in VERDICTS}
+    for row in rows:
+        try:
+            entries = json.loads(row["source"].read_text(encoding="utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"claim_verification {row['path']} is not valid JSON") from exc
+        if not isinstance(entries, list) or not entries:
+            raise ValueError(f"claim_verification {row['path']} must be a nonempty list of verdicts")
+        for entry in entries:
+            if (not isinstance(entry, dict) or not isinstance(entry.get("id"), str) or not entry["id"]
+                    or entry.get("verdict") not in VERDICTS or not isinstance(entry.get("claim"), str)):
+                raise ValueError(f"claim_verification {row['path']}: each entry needs id, claim and a verdict in "
+                                 + ", ".join(sorted(VERDICTS)))
+            counts[entry["verdict"]] += 1
+            resolution = entry.get("resolution")
+            if entry["verdict"] != "correct" and not (isinstance(resolution, str) and resolution.strip()):
+                open_items.append(f"Claim verification: {entry['id']} ({entry['verdict']}) unresolved: "
+                                  + entry["claim"][:160])
+    return {"open": open_items, "counts": counts}
+
+
 def prepare_bundle(plan, root, output_dir):
     ensure_unlinked(plan)
     ensure_unlinked(root)
@@ -501,6 +528,9 @@ def prepare_bundle(plan, root, output_dir):
                                "sha256": hashlib.sha256(cover_bytes).hexdigest()})
     declaration_status = _declaration_status(declarations, confirmations, approval_files)
     missing.extend(_evidence_gaps(selections))
+    # Unresolved findings of the blind claim verifier keep the draft incomplete.
+    verification = _verification_findings([row for row in selections if row["role"] == "claim_verification"])
+    missing.extend(verification["open"])
     venue = value["venue_id"]
     if venue in PREPARED_MANUSCRIPTS:
         role, suffix = PREPARED_MANUSCRIPTS[venue]
@@ -517,7 +547,8 @@ def prepare_bundle(plan, root, output_dir):
     if draft_status is not None:
         # self_review: the writer's recorded self-review (writing-quality.md),
         # answering each item with the manuscript sentence that settles it.
-        for role in ("manuscript", "bibliography", "venue_selection", "evidence", "guidance", "self_review"):
+        for role in ("manuscript", "bibliography", "venue_selection", "evidence", "guidance", "self_review",
+                     "claim_verification"):
             if role not in roles:
                 missing.append("Draft preparation file not selected: " + role)
         if guidance_status != "verified":
@@ -570,6 +601,7 @@ def prepare_bundle(plan, root, output_dir):
               "article_type": article_type or None, "draft_status": draft_status,
               "recommendation_status": recommendation,
               "guidance_status": guidance_status, "missing_evidence": missing, "page_findings": page_findings,
+              "claim_verification": verification["counts"],
               "selected_files": records, "approval_files": approval_files, "supplied_declarations": declarations,
               "supplied_confirmations": confirmations, "declaration_status": declaration_status, "pending": pending,
               "submission_ready": False, "author_approval_inferred": False, "actual_submission_performed": False,

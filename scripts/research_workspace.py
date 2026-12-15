@@ -166,6 +166,45 @@ def resume(folder: Path) -> dict:
             "notes": record, "scope": "Hash consistency of copied records only; historical facts, source identity and scientific claims require judgment."}
 
 
+# Inline code counts when it names a path, call, key or version, not a bare command word.
+FACT_MARKERS = re.compile(r"`[^`]*[./(:=@>][^`]*`|\b[0-9a-f]{7,40}\b|\d")
+
+
+def factual_sentences(text: str) -> list[str]:
+    """Sentences and table rows that name code, commits or numbers.
+
+    A heuristic for "this states a checkable fact": it contains a commit-like
+    hash, a digit, or inline code naming a path, call, key or version. Front matter, headings, code blocks, image
+    lines, captions' figure numbers and the reference list are skipped.
+    """
+    body = re.split(r"(?mi)^#{1,6}\s*references\s*$", text.replace("\r\n", "\n"))[0]
+    body = re.sub(r"(?s)\A---\n.*?\n---\n", "", body)
+    body = re.sub(r"(?ms)^```.*?^```[^\n]*$", "", body)
+    found = []
+    for block in re.split(r"\n\s*\n", body):
+        block = block.strip()
+        if not block or block.startswith(("#", "![")):
+            continue
+        if block.startswith("|"):
+            for row in block.splitlines():
+                if not re.fullmatch(r"[|:\-\s]+", row) and FACT_MARKERS.search(row.replace("|", " ")):
+                    found.append(row.strip())
+            continue
+        flat = " ".join(line.strip().lstrip("-*+ ").strip() for line in block.splitlines())
+        for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z\"(`\[])", flat):
+            plain = re.sub(r"^(?:Figure|Table)\s+\d+[.:]", "", sentence)
+            plain = re.sub(r"\[\d+(?:[,–-]\s*\d+)*\]|\^\d+", "", plain)
+            if FACT_MARKERS.search(plain):
+                found.append(sentence.strip())
+    return found
+
+
+def _unbound(text: str, quotes: list[str]) -> list[str]:
+    anchors = [q.strip() for q in quotes if q and q.strip()]
+    return [s for s in factual_sentences(text)
+            if not any(anchor in s or s in anchor for anchor in anchors)]
+
+
 def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
     """Check literal manuscript/source bindings without asserting entailment."""
     root = _absolute(root)
@@ -230,6 +269,9 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
               "ledger_path": ledger_path.relative_to(root).as_posix() if ledger_path.is_relative_to(root) else None,
               "ledger_sha256": ledger_hash,
               "bindings_match": all(item["bindings_match"] for item in output),
+              # Heuristic: sentences naming code, commits or numbers that no
+              # claim's manuscript_quote covers. Bind each or cut it.
+              "unbound_factual_sentences": _unbound(text, [c["manuscript_quote"] for c in claims]),
               "scope": "Literal location/hash checks only. Matching witnesses do not establish claim truth, novelty, runtime observation or scientific entailment."}
     _write(folder / "evidence.json", report)
     prose = ["# Claim and source bindings", "", report["scope"], "",
@@ -238,10 +280,15 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
         prose += ["## " + item["id"], "", item["claim"], "", "Kind: " + item["kind"],
                   "", "Binding status: " + ("matches" if item["bindings_match"] else ", ".join(item["issues"])), ""]
         prose += [f"- {s['path']}:{s['start_line']}–{s['end_line']} ({', '.join(s['issues']) or 'matches'})" for s in item["sources"]]
+    prose += ["## Factual sentences without a claim", "",
+              "Heuristic: sentences and table rows with inline code, a commit-like hash or a number that no "
+              "manuscript_quote covers. Bind each to a source in the ledger, or cut it.", ""]
+    prose += ["- " + sentence for sentence in report["unbound_factual_sentences"]] or ["None found."]
     with (folder / "evidence.md").open("x", encoding="utf-8", newline="\n") as stream:
         stream.write("\n".join(prose) + "\n")
     _manifest(folder)
-    return {"output_dir": str(folder), "bindings_match": report["bindings_match"], "claim_count": len(output)}
+    return {"output_dir": str(folder), "bindings_match": report["bindings_match"], "claim_count": len(output),
+            "unbound_factual_sentences": len(report["unbound_factual_sentences"])}
 
 
 def _structure(text: str) -> dict:
@@ -486,6 +533,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--ref", help="Existing branch, tag or full 40-character commit SHA; otherwise the remote default branch")
     c.add_argument("--paths", nargs="+", required=True, help="Explicit tracked repository files to retain after inspecting the tree")
     c.add_argument("--output-dir", type=Path, required=True)
+    c = commands.add_parser("history", help="Retain the full commit history as commit cards and per-path histories")
+    c.add_argument("--url", required=True)
+    c.add_argument("--ref", help="Branch or full 40-character commit SHA; otherwise the remote default branch")
+    c.add_argument("--follow", nargs="*", default=[], help="Repository paths whose history (with line counts) to retain")
+    c.add_argument("--output-dir", type=Path, required=True)
     c = commands.add_parser("checkpoint")
     c.add_argument("--root", type=Path, required=True)
     c.add_argument("--state", type=Path, required=True)
@@ -515,6 +567,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "repository":
             from _repository_snapshot import capture_repository
             result = capture_repository(args.url, args.output_dir, paths=args.paths, ref=args.ref)
+        elif args.command == "history":
+            from _repository_history import capture_history
+            result = capture_history(args.url, args.output_dir, ref=args.ref, follow=args.follow)
         elif args.command == "checkpoint":
             result = checkpoint(args.root, args.state, args.output_dir)
         elif args.command == "resume":

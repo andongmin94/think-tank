@@ -116,6 +116,46 @@ def reveal(run: Path) -> dict:
     return json.loads((run.absolute() / "key.json").read_text(encoding="utf-8"))
 
 
+CASES = Path(__file__).with_name("verifier-cases.json")
+VERIFIER_PROMPT = """You are a fact verifier. Do not write or judge an article.
+
+1. Capture the subject's history and the files you need, with the skill's tools (absolute paths):
+   python {skill}/scripts/research_workspace.py history --url {url} --ref {commit} --follow frontron/src/transaction-journal.ts --output-dir {run}/history
+   python {skill}/scripts/research_workspace.py repository --url {url} --ref {commit} --paths <files you need> --output-dir {run}/source-snapshot
+2. Follow section 2 of {skill}/references/claim-verification.md for every claim in {run}/claims-to-verify.json.
+3. Write {run}/claim-verification.json.
+"""
+
+
+def verifier_prepare(run: Path) -> dict:
+    """Write the test claims (without answers) and the verifier prompt into a new run folder."""
+    cases = json.loads(CASES.read_text(encoding="utf-8"))
+    run = run.resolve()
+    run.mkdir(parents=True, exist_ok=False)
+    claims = [{"id": c["id"], "claim": c["claim"], "type": c["type"], "where": ""} for c in cases["cases"]]
+    (run / "claims-to-verify.json").write_text(json.dumps(claims, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    prompt = VERIFIER_PROMPT.format(skill=SKILL.as_posix(), url=cases["subject_url"], commit=cases["commit"],
+                                    run=run.as_posix())
+    (run / "verifier-prompt.md").write_text(prompt, encoding="utf-8")
+    return {"run": str(run), "claims": len(claims), "prompt": str(run / "verifier-prompt.md")}
+
+
+def verifier_score(run: Path) -> dict:
+    """Catch rate: a wrong or partly claim counts as caught when the verifier did not call it correct."""
+    cases = {c["id"]: c for c in json.loads(CASES.read_text(encoding="utf-8"))["cases"]}
+    verdicts = {v["id"]: v.get("verdict") for v in json.loads((run / "claim-verification.json").read_text(encoding="utf-8"))}
+    flawed = [i for i, c in cases.items() if c["expected"] != "correct"]
+    sound = [i for i, c in cases.items() if c["expected"] == "correct"]
+    caught = [i for i in flawed if verdicts.get(i) in {"wrong", "partly", "unverifiable"}]
+    alarms = [i for i in sound if verdicts.get(i) not in {"correct", None}]
+    result = {"flawed": len(flawed), "caught": len(caught), "missed": sorted(set(flawed) - set(caught)),
+              "sound": len(sound), "false_alarms": sorted(alarms),
+              "unanswered": sorted(set(cases) - set(verdicts)),
+              "catch_rate": round(len(caught) / len(flawed), 2) if flawed else None}
+    (run / "verifier-score.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -130,6 +170,10 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--seed", type=int)
     r = commands.add_parser("reveal")
     r.add_argument("run", type=Path)
+    vp = commands.add_parser("verifier-prepare", help="write the verifier test claims and prompt into a new folder")
+    vp.add_argument("run", type=Path)
+    vs = commands.add_parser("verifier-score", help="score claim-verification.json against verifier-cases.json")
+    vs.add_argument("run", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "prepare":
@@ -137,6 +181,10 @@ def main(argv: list[str] | None = None) -> int:
                              args.subject, args.commit, args.python)
         elif args.command == "blind":
             result = blind(args.run, args.seed)
+        elif args.command == "verifier-prepare":
+            result = verifier_prepare(args.run)
+        elif args.command == "verifier-score":
+            result = verifier_score(args.run)
         else:
             result = reveal(args.run)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:

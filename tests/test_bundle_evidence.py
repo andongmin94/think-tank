@@ -41,6 +41,7 @@ def prepare_case(tmp_path, variant):
         "selection.md": b"Synthetic selection only\n",
         "guidance.md": b"Synthetic guidance record only\n",
         "self-review.md": b"Synthetic self-review only\n",
+        "claim-verification.json": b'[{"id": "V01", "claim": "Synthetic claim", "verdict": "correct"}]\n',
         "evidence.json": json.dumps(report, ensure_ascii=False).encode("utf-8"),
     }
     if variant == "malformed":
@@ -54,7 +55,7 @@ def prepare_case(tmp_path, variant):
         "files": [{"role": role, "path": path} for role, path in [
             ("manuscript", "paper.md"), ("bibliography", "paper.bib"),
             ("venue_selection", "selection.md"), ("guidance", "guidance.md"), ("evidence", "evidence.json"),
-            ("self_review", "self-review.md")]],
+            ("self_review", "self-review.md"), ("claim_verification", "claim-verification.json")]],
     }
     return root, contents, plan
 

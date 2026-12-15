@@ -1,0 +1,27 @@
+{
+  "purpose": "Claims that past drafts got wrong (and a few they got right), with the answer from the subject's own history. Measures whether the blind verifier (references/claim-verification.md) catches them. Add a case only with its evidence; keep it subject-neutral in the skill itself.",
+  "subject_url": "https://github.com/andongmin94/frontron",
+  "commit": "b342740f8e19e02fbb6091bfe5f0dcdf84ebd08f",
+  "cases": [
+    {"id": "T01", "type": "number", "claim": "frontron/src/transaction-journal.ts was 786 lines long after commit 549f5a2.",
+     "expected": "wrong", "answer": "748 lines at 549f5a2; 776 at 4498146 and 786 at fcfbce1 (formatting)."},
+    {"id": "T02", "type": "number", "claim": "Commit 549f5a2 added 151 lines to and removed 40 lines from frontron/src/transaction-journal.ts.",
+     "expected": "correct", "answer": "numstat 151 40 for that file."},
+    {"id": "T03", "type": "history", "claim": "frontron/src/transaction-journal.ts first appeared in the parent of commit 549f5a2.",
+     "expected": "wrong", "answer": "Its history starts at bb0a496 (2025-05-03), seven commits earlier in its path history."},
+    {"id": "T04", "type": "history", "claim": "Commit faf9bc2 changed the manifest rejection rules so that old manifests are now rejected.",
+     "expected": "wrong", "answer": "A refactor whose message keeps current manifest rejection rules unchanged."},
+    {"id": "T05", "type": "history", "claim": "Commit f48969f changed the public CLI behaviour of overwrite decisions.",
+     "expected": "wrong", "answer": "Its message says to keep public CLI behavior and manifest validation unchanged."},
+    {"id": "T06", "type": "history", "claim": "Commit 964ef1a limited the minimatch override to minimatch versions >=9 <12.",
+     "expected": "correct", "answer": "The key became minimatch@>=9 <12 (message and diff)."},
+    {"id": "T07", "type": "history", "claim": "Before commit 964ef1a, the minimatch override replaced every minimatch in the dependency tree, not only under electron-builder.",
+     "expected": "wrong", "answer": "The message says every minimatch under electron-builder; the old key had a parent but no version range."},
+    {"id": "T08", "type": "history", "claim": "Commit dcb859f changed only the minimatch override rule.",
+     "expected": "wrong", "answer": "It added tar and node-gyp rules, replaced css-select/css-what in build tools and introduced an audit-exception policy."},
+    {"id": "T09", "type": "number", "claim": "15 of the 585 commits reachable from b342740 carry a Co-Authored-By trailer.",
+     "expected": "correct", "answer": "history.json: 585 commits, 15 with a trailer."},
+    {"id": "T10", "type": "history", "claim": "Commit 950f348 removed the remaining transaction lock paths from frontron/src/transaction-journal.ts and changed nothing else in behaviour, according to its message.",
+     "expected": "partly", "answer": "The message is only the title 'refactor: remove obsolete transaction lock paths'; it states nothing about other behaviour."}
+  ]
+}
