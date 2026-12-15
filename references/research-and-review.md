@@ -87,6 +87,7 @@ When the user asked for a draft, make exactly one revision after the review, the
 
 - Keep the reviewed draft, its hash and the review unchanged; write the revision as a new file.
 - Make every localized correction the review identifies that retained evidence supports: wrong or stretched claims, table cells not backed by an actual run, numbers mixing gross and net or including generated files, quotations stretched beyond their words, missing baselines, rule violations, placeholders, unclear structure. Re-verify each changed claim against its source, log or interview record.
+- When the review says a claim about another tool or a commit is wrong or out of date, recheck its source (current official page, the commit's diff) in the revision; leave it open only if the source cannot be retrieved, and say so.
 - Never add unsupported claims to satisfy a reviewer. A change needing new evidence (measurement, interview answer, unreadable source) stays an explicit open item.
 - Log each finding with the change made or why it stays open.
 - Rerun deterministic checks (preflight, editorial checks, evidence ledger) on the revision. No second review or self-rerating; report the revision as unreviewed unless the user asks for another review.

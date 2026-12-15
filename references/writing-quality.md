@@ -11,12 +11,14 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 ## Mine the history, carefully
 
 - Read the commit log, changelog, issues and design documents for **decisions that changed**: reverts, rewrites, removed features, fixes after incidents, abandoned approaches. Why something was undone is often the most useful lesson for practitioners.
-- Tell that story only from what the records show. Verify order from the commit graph (`git log --topo-order`, merge parents, tags), not commit timestamps alone, which can be rewritten. Quote commit titles exactly; mark translations as translations.
+- Tell that story only from what the records show. Verify order from the commit graph (`git log --topo-order`, merge parents, tags), not commit timestamps alone, which can be rewritten. Quote commit titles exactly; mark translations as translations. For a message not in English, keep the original and a literal translation side by side in the notes, translate technical terms literally ("unscoped" is "without a version range" or "without a parent" only if the diff shows which), and check the meaning against the diff before building a claim on it.
 - Before calling a commit a rule change, read its whole message and diff. A refactor whose message says behaviour is unchanged is not a change of rule; find the commit that actually introduced the rule, or narrow the claim.
 - Say how you chose the commits and files you discuss (search terms, paths, what counted as a rule change), and look for counterexamples too: reverts, simplifications and commits that weakened the rule.
 - Call something a failure, incident or bug only when a record shows it happening: an issue, a failing test, a revert or fix message that names the symptom. A weakness you infer from old code is your reading: write "by our reading, the earlier code could …", label the claim `derived`, and do not put it in a title or the abstract as a recorded failure.
 - Before writing "the first version", "originally" or "introduced in", list the file's whole history (`git log --follow --format='%h %ad %s' -- PATH`) and start from its first commit. Before writing that something "now" behaves differently, check that the earlier version really behaved otherwise.
 - Do not supply motives, user reactions or timelines the records do not state. Write "the commit message says" or "the change removed", not "the team realised".
+- A commit whose message says behaviour is unchanged (refactor, cleanup, formatting) is not the cause of a behaviour you describe, even if it touches the same code. Find the commit whose diff changed the behaviour, or say that the history does not show when it changed.
+- Measure every number you attribute to a commit (lines, files, counts) with a command at that commit and its parent, and keep the command and output in the notes. Attribute a change only to the commits between the two measured states, including formatting commits.
 - When a commit's size illustrates a design change, exclude lockfiles, generated and vendored files (`git diff --stat -- . ':!package-lock.json'` and similar), and report net rather than gross line changes, or label which one you use.
 
 ## Compare real alternatives
@@ -25,6 +27,7 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 - Search per **mechanism** as well as for the whole tool. For each mechanism the article presents (for example "record what was written and refuse to undo edited values"), ask who else solves that sub-problem: operating-system package managers (dpkg conffiles, RPM `.rpmnew`), configuration management and cluster tools (Kubernetes server-side apply field ownership, Ansible, Puppet), infrastructure-as-code state, database migrations and recovery, version control. Read the closest one or two and note them in `notes/research-checks.md`.
 - For each main decision, name its closest precedent and state in one sentence what is new here and what is not.
 - Name two or three alternatives practitioners actually use for the same problem (competing tools, frameworks, built-in features or manual practice). Compare them on the same few criteria in one table or paragraph: what each costs, what it guarantees, when it is the better choice.
+- Every cell of a comparison table is a claim. Bind each non-trivial cell in the claim ledger to the exact code lines or documentation passage, and check it for every kind of item the row covers (files, scripts and settings may behave differently). A cell that needs two cases gets both, or a footnote.
 - Say when the described approach is the wrong choice. A counterexample makes the recommendation credible.
 - A table of documentation-only cells ("not described") is weak. When execution is authorized, run at least one alternative on the same input as described in [measurement.md](measurement.md); otherwise say plainly that the comparison is from documentation.
 
@@ -39,7 +42,7 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 - Check every claim about another tool, library or service against its **current** official documentation, not only the project's own notes, README or comments, and bind it in the claim ledger to the saved documentation page, not to the project's notes. When they disagree, say so and give the version each describes ("the project's notes, written for Bun 1.3.14, say …; current Bun documentation describes …").
 - Copy each reference's title, authors and date from the page itself, not from memory or a search snippet; reviewers check titles.
 
-- Read commit trailers (`Co-Authored-By:`) and bot authors. If the studied code was written with an AI assistant, name it; if it is the same model family that drafts the article, say so, because the article then partly evaluates that model's own work.
+- Read commit trailers (`Co-Authored-By:`) and bot authors across the whole repository and across every file the article discusses (`git log --format='%h %(trailers:key=Co-Authored-By)' -- PATH …`), and report both counts. If the studied code was written with an AI assistant, name it; if it is the same model family that drafts the article, say so, because the article then partly evaluates that model's own work.
 - Check whether the described behaviour is released: compare the code you read with the latest published version and the changelog's "Unreleased" section, and say which one the article describes.
 
 ## Claim no more than every path supports
@@ -71,5 +74,8 @@ Read the draft once as a reviewer, before the independent review, and record eac
 12. Does each "always", "never", "every", "nothing" or "either … or" hold on every path, including interruption and retry?
 13. Does each example show the point it is attached to?
 14. Were precedents searched per mechanism, outside the project's ecosystem, and are the closest ones compared?
+15. Is every comparison-table cell bound to a source and true for every kind of item in its row?
+16. Was every non-English commit message checked against its diff, with the original kept beside the translation?
+17. Is every number attributed to a commit measured at that commit and its parent, and no "behaviour unchanged" commit cited as the cause of a behaviour?
 
 Revise the draft for any "no" that the evidence can fix. Report remaining gaps rather than filling them with generic prose.
