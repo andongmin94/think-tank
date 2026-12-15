@@ -58,6 +58,53 @@ def preflight(manuscript: Path, venue_id: str, *, profile: Path | None = None,
             "native_word_measured": False, "model_calls_made_by_tool": 0}
 
 
+# A page that ends this much short of the text area before a full-width figure
+# counts as a placement gap (a share of the text height).
+FLOAT_GAP = 0.2
+FLOAT_ATTEMPTS = 4
+
+
+def wide_figure_gaps(pdf: Path, labels: list[str]) -> dict[int, dict]:
+    """Where each full-width figure printed, and how empty the page before it ends.
+
+    labels are the receipt's full-width caption starts, in document order.
+    Header and footer bands (top 6%, bottom 8%) are ignored; the text area is
+    taken from the fullest pages. Returns {figure order: {page, gap, chars_per_page}}.
+    """
+    import pypdfium2
+    document = pypdfium2.PdfDocument(str(pdf))
+    try:
+        pages = []
+        for page in document:
+            height = page.get_height()
+            text = page.get_textpage()
+            boxes = [text.get_charbox(i) for i in range(text.count_chars())]
+            boxes = [b for b in boxes if 0.08 * height < b[1] and b[3] < 0.94 * height and b[3] > b[1]]
+            pages.append({"text": " ".join(text.get_text_range().split()),
+                          "bottom": min((b[1] for b in boxes), default=None),
+                          "top": max((b[3] for b in boxes), default=None), "chars": len(boxes)})
+            text.close()
+            page.close()
+    finally:
+        document.close()
+    filled = [p for p in pages[1:-1] if p["bottom"] is not None] or [p for p in pages if p["bottom"] is not None]
+    floor = min(p["bottom"] for p in filled)
+    ceiling = max(p["top"] for p in filled)
+    per_page = max(p["chars"] for p in filled)
+    found = {}
+    for order, label in enumerate(labels, start=1):
+        needle = " ".join(label.split())[:30]
+        page = next((i for i, p in enumerate(pages) if needle and needle in p["text"]), None)
+        if page is None:
+            continue
+        before = pages[page - 1] if page > 0 else None
+        gap = 0.0
+        if before is not None and before["bottom"] is not None and page - 1 > 0:
+            gap = round(max(0.0, (before["bottom"] - floor) / (ceiling - floor)), 3)
+        found[order] = {"label": label, "page": page + 1, "gap": gap, "chars_per_page": per_page}
+    return found
+
+
 def _write_json(path: Path, value: dict) -> None:
     with path.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
@@ -111,11 +158,36 @@ def export(manuscript: Path, venue_id: str, output_dir: Path, *,
     docx, pdf = output_dir / (stem + ".docx"), output_dir / (stem + ".pdf")
     # Convert the retained source and images so this delivery can be moved and
     # regenerated without the original resource directory or changed links.
-    docx_receipt = convert_docx(retained_source, docx, pandoc=str(binary), venue_id=venue_id,
-                                template_path=template_path)
+    # A full-width figure floats to the top of the page holding its anchor. When
+    # the anchor sits low on a page, Word moves both to the next page and leaves
+    # the rest empty. Measure the rendered PDF and, for such a figure, anchor it
+    # after enough following text to fill that page, then render again.
+    fill, placements = {}, []
+    for attempt in range(FLOAT_ATTEMPTS):
+        if attempt:
+            docx.unlink()
+            pdf.unlink()
+        docx_receipt = convert_docx(retained_source, docx, pandoc=str(binary), venue_id=venue_id,
+                                    template_path=template_path, float_fill=dict(fill) or None)
+        if docx_only:
+            break
+        rendered = word_pdf(docx, pdf, venue_id=venue_id)
+        labels = docx_receipt["official_template"].get("figures", {}).get("full_width", [])
+        if not labels:
+            break
+        gaps = wide_figure_gaps(pdf, labels)
+        placements.append({"float_fill_chars": dict(fill), "figures": list(gaps.values())})
+        open_gaps = {order: row for order, row in gaps.items() if row["gap"] > FLOAT_GAP}
+        if not open_gaps or attempt == FLOAT_ATTEMPTS - 1:
+            break
+        for order, row in open_gaps.items():
+            fill[order] = fill.get(order, 0) + round(row["gap"] * row["chars_per_page"] * 1.15) + 150
+    if placements:
+        docx_receipt["full_width_figure_placement"] = {
+            "attempts": placements, "gap_threshold": FLOAT_GAP,
+            "unresolved": [row for row in placements[-1]["figures"] if row["gap"] > FLOAT_GAP]}
     receipts = {"docx": docx_receipt}
     if not docx_only:
-        rendered = word_pdf(docx, pdf, venue_id=venue_id)
         receipts["pdf"] = {"engine": "Microsoft Word PDF of the exact saved official-template DOCX",
                            "input_sha256": source_sha, "output_sha256": digest_file(pdf),
                            "official_template": docx_receipt["official_template"],

@@ -135,6 +135,13 @@ UNTESTED_MARKER = re.compile(r"(?i)\b(?:untested|unevaluated|unmeasured|not (?:y
                              r"|our (?:own )?recommendation|(?:observed|measured|shown) in (?:this|the) case)\b")
 
 
+# A parenthetical that states where the advice comes from, e.g. "(implemented
+# and tested in Frontron; we read the tests but did not run them)" or "(in this
+# case …, according to the fixing commit)".
+BASIS_NOTE = re.compile(r"(?i)\([^)]*\b(?:test|measur|observ|evaluat|according to|implemented|shown|"
+                        r"recommend|not run|did not|in this case|in the case|commit)[^)]*\)")
+
+
 def _insight_suggestions(text: str) -> list[dict]:
     """Heuristics for the actionable-insight bullets (writing-quality.md):
     one action per bullet, and a stated basis for each recommendation."""
@@ -170,7 +177,7 @@ def _insight_suggestions(text: str) -> list[dict]:
         if ";" in plain or len(sentences) > 1:
             found.append({"code": "insight_several_actions", "insight": number,
                           "detail": "This insight joins several clauses or sentences; keep the one action the evidence supports best and move the rest to the body."})
-        if not UNTESTED_MARKER.search(bullet):
+        if not UNTESTED_MARKER.search(bullet) and not BASIS_NOTE.search(bullet):
             found.append({"code": "insight_basis_unstated", "insight": number,
                           "detail": "The insight does not say whether the case showed this action working; mark advice the case did not test, e.g. '(our recommendation; not tested here)'."})
     return found

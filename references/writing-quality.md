@@ -14,12 +14,15 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 - Tell that story only from what the records show. Verify order from the commit graph (`git log --topo-order`, merge parents, tags), not commit timestamps alone, which can be rewritten. Quote commit titles exactly; mark translations as translations.
 - Before calling a commit a rule change, read its whole message and diff. A refactor whose message says behaviour is unchanged is not a change of rule; find the commit that actually introduced the rule, or narrow the claim.
 - Say how you chose the commits and files you discuss (search terms, paths, what counted as a rule change), and look for counterexamples too: reverts, simplifications and commits that weakened the rule.
+- Call something a failure, incident or bug only when a record shows it happening: an issue, a failing test, a revert or fix message that names the symptom. A weakness you infer from old code is your reading: write "by our reading, the earlier code could …", label the claim `derived`, and do not put it in a title or the abstract as a recorded failure.
+- Before writing "the first version", "originally" or "introduced in", list the file's whole history (`git log --follow --format='%h %ad %s' -- PATH`) and start from its first commit. Before writing that something "now" behaves differently, check that the earlier version really behaved otherwise.
 - Do not supply motives, user reactions or timelines the records do not state. Write "the commit message says" or "the change removed", not "the team realised".
 - When a commit's size illustrates a design change, exclude lockfiles, generated and vendored files (`git diff --stat -- . ':!package-lock.json'` and similar), and report net rather than gross line changes, or label which one you use.
 
 ## Compare real alternatives
 
 - Start from the **job**, not the product category: list the closest prior answers to the article's exact question, including tools from other ecosystems and older practice (package managers, template-update tools, migration tooling, standard algorithms). Reviewers reject comparisons that omit the strongest precedent.
+- Search per **mechanism** as well as for the whole tool. For each mechanism the article presents (for example "record what was written and refuse to undo edited values"), ask who else solves that sub-problem: operating-system package managers (dpkg conffiles, RPM `.rpmnew`), configuration management and cluster tools (Kubernetes server-side apply field ownership, Ansible, Puppet), infrastructure-as-code state, database migrations and recovery, version control. Read the closest one or two and note them in `notes/research-checks.md`.
 - For each main decision, name its closest precedent and state in one sentence what is new here and what is not.
 - Name two or three alternatives practitioners actually use for the same problem (competing tools, frameworks, built-in features or manual practice). Compare them on the same few criteria in one table or paragraph: what each costs, what it guarantees, when it is the better choice.
 - Say when the described approach is the wrong choice. A counterexample makes the recommendation credible.
@@ -38,6 +41,11 @@ Accuracy is necessary but not sufficient. A draft that only avoids unsupported c
 
 - Read commit trailers (`Co-Authored-By:`) and bot authors. If the studied code was written with an AI assistant, name it; if it is the same model family that drafts the article, say so, because the article then partly evaluates that model's own work.
 - Check whether the described behaviour is released: compare the code you read with the latest published version and the changelog's "Unreleased" section, and say which one the article describes.
+
+## Claim no more than every path supports
+
+- Words like "always", "never", "every", "nothing", "either … or" and "guarantees" claim every path. Check interruption in the middle of the operation, retries, errors and concurrent use; narrow the sentence to the conditions the code covers ("when the check finds a conflict, recovery changes nothing").
+- Attach each example to the point it actually shows. If an incident was caused by something the described mechanism neither prevents nor detects, say that, and do not present it as a test of that mechanism.
 
 ## Shape
 
@@ -58,5 +66,10 @@ Read the draft once as a reviewer, before the independent review, and record eac
 7. Are commit selection, AI co-authorship of the studied code and release status stated?
 8. Was every claim about another tool rechecked against its current documentation, and every reference title copied from the source?
 9. Does each actionable insight give one action, with untested advice marked as such?
+10. Is everything called a failure, incident or bug shown by a record, and is every inferred weakness labelled as our reading?
+11. Was the whole history of each file checked before "first version", "originally" or "now"?
+12. Does each "always", "never", "every", "nothing" or "either … or" hold on every path, including interruption and retry?
+13. Does each example show the point it is attached to?
+14. Were precedents searched per mechanism, outside the project's ecosystem, and are the closest ones compared?
 
 Revise the draft for any "no" that the evidence can fix. Report remaining gaps rather than filling them with generic prose.

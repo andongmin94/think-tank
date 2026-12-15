@@ -448,6 +448,21 @@ Unrelated; sentence. Another one.
                      ("insight_several_actions", 3), ("insight_basis_unstated", 3)]
 
 
+def test_parenthetical_basis_counts_as_stated():
+    """Regression for the f1fa45b frontron run: bullets that said where the
+    advice came from were still reported as having no stated basis."""
+    result = editorial.check_manuscript("""# Article
+
+## Actionable insights
+
+- Record the value you replaced (implemented and tested in Frontron; we read the tests but did not run them).
+- Scope each override to the parent that requests it (in this case the unscoped form broke four packages, according to the fixing commit).
+- Prefer small templates (see Figure 2).
+""")
+    found = [(x["code"], x["insight"]) for x in result["manual_review_suggestions"] if x["code"].startswith("insight_")]
+    assert found == [("insight_basis_unstated", 3)]
+
+
 def test_manuscript_without_actionable_insights_gets_no_insight_suggestion():
     result = editorial.check_manuscript("# Article\n\nBody; with a semicolon.\n\n- A list item; elsewhere.\n")
     assert not [x for x in result["manual_review_suggestions"] if x["code"].startswith("insight_")]

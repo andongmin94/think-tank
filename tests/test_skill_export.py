@@ -1026,3 +1026,60 @@ def test_plain_actionable_insights_label_prints_as_bold_run_in(tmp_path):
 def test_skeleton_uses_an_actionable_insights_heading():
     skeleton = (Path(__file__).resolve().parents[1] / "assets/examples/ieee-software-skeleton.md").read_text(encoding="utf-8")
     assert "\n## Actionable insights\n" in skeleton and "\nActionable insights:\n" not in skeleton
+
+
+def test_export_rerenders_a_full_width_figure_that_left_a_page_part_empty(manuscript, tmp_path, monkeypatch):
+    """Regression for the f1fa45b frontron run: the wide figure's anchor sat low
+    on page 2, so Word moved figure and anchor to page 3 and page 2 ended 40%
+    short. The export measures the PDF and anchors the figure later."""
+    _mock_native_export(monkeypatch)
+    _, original = templates.official_template("ieee-software")
+    record = {**original, "figures": {"full_width": ["Figure 1. Lifecycle"], "column": []}}
+    fills = []
+
+    def convert(source, output, **kwargs):
+        fills.append(kwargs.get("float_fill"))
+        output.write_bytes(b"native word fixture " + str(len(fills)).encode())
+        return {"input_sha256": exporter.digest_file(source), "output_sha256": exporter.digest_file(output),
+                "official_template": record}
+    gaps = iter([0.416, 0.047])
+    monkeypatch.setattr(exporter, "convert_docx", convert)
+    monkeypatch.setattr(exporter, "wide_figure_gaps", lambda pdf, labels: {
+        1: {"label": labels[0], "page": 3, "gap": next(gaps), "chars_per_page": 5000}})
+    output = tmp_path / "new"
+    exporter.export(manuscript, "ieee-software", output)
+    assert fills[0] is None and fills[1] == {1: round(0.416 * 5000 * 1.15) + 150} and len(fills) == 2
+    receipts = json.loads((output / "conversion-receipts.json").read_text(encoding="utf-8"))
+    placement = receipts["docx"]["full_width_figure_placement"]
+    assert [row["figures"][0]["gap"] for row in placement["attempts"]] == [0.416, 0.047]
+    assert placement["unresolved"] == []
+
+
+def test_float_fill_moves_the_wide_figure_anchor_past_following_text_and_balances_the_end(tmp_path):
+    from docx import Document
+    from docx.oxml.ns import qn
+    from PIL import Image
+    binary = _real_pandoc()
+    Image.new("RGB", (900, 300), "navy").save(tmp_path / "wide.png")
+    following = "".join(f"Following paragraph {n} carries enough words to count as text.\n\n" for n in range(1, 6))
+    body = ("Anchor before the figure.\n\n![Alt](wide.png)\n\nFigure 1. A wide figure.\n\n" + following)
+    source = tmp_path / "wide.md"
+    source.write_text(ARTICLE.replace("## Actionable insights", body + "## Actionable insights"), encoding="utf-8")
+
+    def host_text(fill):
+        output = tmp_path / f"wide-{fill}.docx"
+        converter.convert_docx(source, output, venue_id="ieee-software", pandoc=str(binary), resource_dir=tmp_path,
+                               float_fill={1: fill} if fill else None)
+        document = Document(output)
+        anchor = document.element.body.xpath(".//wp:anchor[wp:wrapTopAndBottom]")[0]
+        host = anchor.xpath("ancestor::w:p")[-1]
+        # Word balances the last page's columns at a closing continuous break.
+        closing = document.element.body[-2]
+        section = closing.find(qn("w:pPr")).find(qn("w:sectPr"))
+        assert section.find(qn("w:cols")).get(qn("w:num")) == "2"
+        assert section.find(qn("w:type")).get(qn("w:val")) == "continuous"
+        return "".join(host.xpath("./w:r/w:t/text()"))
+
+    assert host_text(0) == "Anchor before the figure."
+    # Each following paragraph has 62 characters: 100 passes paragraphs 1 and 2.
+    assert host_text(100).startswith("Following paragraph 3")

@@ -199,7 +199,8 @@ def official_template(venue_id: str, template_path: Path | None = None) -> tuple
     return path, record
 
 
-def apply_official_styles(output: Path, template: Path, *, citation_style: str) -> dict:
+def apply_official_styles(output: Path, template: Path, *, citation_style: str,
+                          float_fill: dict[int, int] | None = None) -> dict:
     """Map parsed content to the publisher's actual named styles and sections.
 
     Pandoc imports the reference package, including its styles. Its final section
@@ -360,10 +361,31 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
             % (nsdecls("w", "wp", "a") + ' xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"',
                Pt(8), 251658240 + number, full_width, height, identifier, number, full_width, height))
         content = anchor.find(".//" + qn("w:txbxContent"))
+
+        def own_text(element):
+            return "".join(element.xpath("./w:r/w:t/text() | ./w:hyperlink/w:r/w:t/text()"))
+
+        def anchorable(element):
+            return (element.tag == qn("w:p") and own_text(element).strip()
+                    and not element.xpath(".//w:sectPr | .//w:drawing"))
+
         host = paragraph._p.getprevious()
-        while host is not None and (host.tag != qn("w:p") or not "".join(host.itertext()).strip()
-                                    or host.xpath(".//w:sectPr | .//w:drawing")):
+        while host is not None and not anchorable(host):
             host = host.getprevious()
+        # A rendered page showed this figure leaving the page before it part
+        # empty: anchor it after about this many characters of following text,
+        # so that text fills the page and the figure opens the next one.
+        fill = (float_fill or {}).get(number, 0)
+        if fill > 0:
+            following, gathered = (caption or paragraph)._p.getnext(), 0
+            while following is not None and gathered < fill:
+                if following.tag == qn("w:p"):
+                    gathered += len(own_text(following))
+                following = following.getnext()
+            while following is not None and not anchorable(following):
+                following = following.getnext()
+            if following is not None and following.getnext() is not None:
+                host = following
         content.append(paragraph._p)
         if caption is not None:
             content.append(caption._p)
@@ -538,6 +560,17 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str) 
                         for run in paragraph.runs:
                             run.bold = True
     # These reference headers include literal HEAD / editor / sample copyright.
+    # Word balances the columns of a section that ends in a continuous break,
+    # but not the document's last section, so the last page could fill its left
+    # column and leave the right one empty. Close the body with such a break.
+    closing = OxmlElement("w:p")
+    closing_properties = closing.get_or_add_pPr()
+    closing_spacing = OxmlElement("w:spacing")
+    for name, value in (("before", "0"), ("after", "0"), ("line", "1"), ("lineRule", "exact")):
+        closing_spacing.set(qn("w:" + name), value)
+    closing_properties.append(closing_spacing)
+    closing_properties.append(deepcopy(body))
+    body_element[-1].addprevious(closing)
     # Populate the author's actual submission kind without importing samples.
     for section in document.sections:
         for header in (section.header, section.first_page_header, section.even_page_header):

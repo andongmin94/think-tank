@@ -234,8 +234,12 @@ def image_sources(markdown: Path, text: str, *, binary: Path,
 
 def convert_docx(markdown: Path, output: Path, *, venue_id: str,
                  pandoc: str | None = None, resource_dir: Path | None = None,
-                 template_path: Path | None = None) -> dict:
-    """Use the actual publisher reference, citation rules and section masters."""
+                 template_path: Path | None = None, float_fill: dict[int, int] | None = None) -> dict:
+    """Use the actual publisher reference, citation rules and section masters.
+
+    float_fill moves the anchor of full-width figure N (in order) past about
+    that many characters of following text; see export_manuscript.py.
+    """
     ensure_unlinked(markdown)
     ensure_unlinked(output)
     if output.suffix.lower() != ".docx" or output.exists():
@@ -275,7 +279,8 @@ def convert_docx(markdown: Path, output: Path, *, venue_id: str,
         raise ValueError(f"Pandoc failed ({result.returncode}): {result.stderr[:2000]}")
     if template["layout"] != "ieee-magazine":
         raise ValueError(f"Unsupported official template layout: {template['layout']}")
-    styles = apply_official_styles(output, template_path, citation_style=template["citation_style"])
+    styles = apply_official_styles(output, template_path, citation_style=template["citation_style"],
+                                   float_fill=float_fill)
     proof = {**template, **styles}
     _format_docx(output)
     # Retain the existing converter's deterministic native ZIP bytes.

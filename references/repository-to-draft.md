@@ -22,7 +22,7 @@ Read current official author instructions and any applicable original template. 
 
 Before writing, record in `notes/research-checks.md` what [writing-quality.md](writing-quality.md) asks reviewers to find, so the first draft already has it:
 
-- **Closest precedents:** the article's exact job, the closest prior answers from any ecosystem or older practice (package managers, migration and template-update tools, standard algorithms), the source you read for each, and one sentence on what is new here and what is not.
+- **Closest precedents:** the article's exact job and each mechanism it presents; for each, the closest prior answers from any ecosystem or older practice (operating-system package managers, configuration-management and cluster tools, migration and template-update tools, databases, standard algorithms), the source you read for each, and one sentence on what is new here and what is not.
 - **Commit selection:** search terms and paths (include the repository's other languages: non-English commit titles do not match English searches), how many commits matched and how many you read in full, and the counterexamples you looked for (reverts, simplifications, weakened checks) with what you found.
 - **Other tools:** every claim the article will make about another tool, library or service, with its current official documentation URL, the version it describes, the date you read it, and whether it agrees with the project's own notes. Save the page text you rely on and use it as the claim's source in the ledger; the project's notes are not a source for another tool's current behaviour.
 
