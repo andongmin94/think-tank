@@ -63,10 +63,13 @@ def _git(arguments: list[str], *, cwd: Path, hooks: Path, timeout: int = 60) -> 
     return result.stdout
 
 
-def capture_repository(url: str, output_dir: Path, *, paths: list[str], ref: str | None = None) -> dict:
-    """Capture explicit regular files at one commit, without checking out or running code."""
+def capture_repository(url: str, output_dir: Path, *, paths: list[str] | None = None, ref: str | None = None,
+                       everything: bool = False) -> dict:
+    """Capture explicit (or all) regular files at one commit, without checking out or running code."""
     normalized = _repository_url(url)
-    selected = _paths(paths)
+    if everything and paths:
+        raise ValueError("Use either explicit paths or all tracked files, not both")
+    selected = [] if everything else _paths(paths)
     if ref is not None and (not isinstance(ref, str) or not ref or ref.startswith("-")):
         raise ValueError("ref must be a branch, tag or full 40-character commit SHA")
     pinned_commit = ref.lower() if ref is not None and re.fullmatch(r"[0-9a-fA-F]{40}", ref) else None
@@ -107,7 +110,26 @@ def capture_repository(url: str, output_dir: Path, *, paths: list[str], ref: str
                 metadata, name = row.split(b"\t", 1)
                 mode, kind, object_id = metadata.decode("ascii").split(" ")
                 entries[name] = (mode, kind, object_id)
-        sources, contents = [], []
+        sources, contents, skipped = [], [], []
+        if everything:
+            # Links, submodules and names this system cannot store safely are
+            # listed, so "nothing in the repository" claims stay honest.
+            seen = set()
+            for raw, (mode, kind, _) in entries.items():
+                try:
+                    name = raw.decode("utf-8")
+                    _paths([name])
+                    usable = (kind == "blob" and mode in {"100644", "100755"} and name.casefold() not in seen
+                              and not re.search(r'[<>"|?*]|[. ](?:/|$)', name))
+                except (UnicodeDecodeError, ValueError):
+                    name, usable = raw.decode("utf-8", errors="replace"), False
+                if usable:
+                    seen.add(name.casefold())
+                    selected.append(name)
+                else:
+                    skipped.append(name)
+            if not selected:
+                raise ValueError("The commit holds no regular files to capture")
         for name in selected:
             entry = entries.get(name.encode("utf-8"))
             for prefix in [name, *[parent.as_posix() for parent in PurePosixPath(name).parents if parent.as_posix() != "."]]:
@@ -132,7 +154,8 @@ def capture_repository(url: str, output_dir: Path, *, paths: list[str], ref: str
         "commit_timestamp": timestamp, "retrieved_at": datetime.now(timezone.utc).isoformat(),
         "sources": sources, "tracked_entry_count": len(entries), "retained_file_count": len(sources),
         "unretained_entry_count": len(entries) - len(sources), "project_code_executed": False,
-        "scope": ("Original bytes of explicitly selected tracked regular files at one Git commit only. "
+        "all_tracked_files_requested": everything, "skipped_paths": skipped,
+        "scope": ("Original bytes of the selected tracked regular files at one Git commit only. "
                   "Git blob IDs use git_object_format; sha256 hashes the retained file bytes. "
                   "Tracked/unretained counts include symlink and submodule entries, which cannot be captured. "
                   "No checkout, build, tests or repository hooks were run. This capture is not source reading, "

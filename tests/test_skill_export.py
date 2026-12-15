@@ -1052,6 +1052,7 @@ def test_export_rerenders_a_full_width_figure_that_left_a_page_part_empty(manusc
     monkeypatch.setattr(exporter, "convert_docx", convert)
     monkeypatch.setattr(exporter, "wide_figure_gaps", lambda pdf, labels: {
         1: {"label": labels[0], "page": 3, "gap": next(gaps), "chars_per_page": 5000}})
+    monkeypatch.setattr(exporter, "stranded_headings", lambda pdf, text: [])
     output = tmp_path / "new"
     exporter.export(manuscript, "ieee-software", output)
     assert fills[0] is None and fills[1] == {1: round(0.416 * 5000 * 1.15) + 150} and len(fills) == 2
@@ -1059,6 +1060,41 @@ def test_export_rerenders_a_full_width_figure_that_left_a_page_part_empty(manusc
     placement = receipts["docx"]["full_width_figure_placement"]
     assert [row["figures"][0]["gap"] for row in placement["attempts"]] == [0.416, 0.047]
     assert placement["unresolved"] == []
+
+    # A heading alone at the foot of the page before the figure also rerenders,
+    # even when the gap itself is small; one elsewhere does not.
+    fills.clear()
+    gaps = iter([0.088, 0.03])
+    alone = iter([[{"heading": "Version 4", "page": 2, "column": "right"}],
+                  [{"heading": "Elsewhere", "page": 5, "column": "left"}]])
+    monkeypatch.setattr(exporter, "stranded_headings", lambda pdf, text: next(alone))
+    exporter.export(manuscript, "ieee-software", tmp_path / "stranded")
+    assert len(fills) == 2 and fills[1][1] > 150
+    receipts = json.loads((tmp_path / "stranded/conversion-receipts.json").read_text(encoding="utf-8"))
+    assert receipts["docx"]["full_width_figure_placement"]["stranded_headings"][0]["heading"] == "Elsewhere"
+
+
+def test_stranded_headings_reads_the_last_line_of_each_column(tmp_path):
+    def pdf(path, lines):
+        stream = b"BT /F1 10 Tf " + b" ".join(
+            f"1 0 0 1 {x} {y} Tm ({t}) Tj".encode() for x, y, t in lines) + b" ET"
+        objects = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+                   b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Contents 4 0 R "
+                   b"/Resources << /Font << /F1 5 0 R >> >> >>",
+                   b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+                   b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+        data, offsets = b"%PDF-1.4\n", []
+        for number, body in enumerate(objects, 1):
+            offsets.append(len(data))
+            data += b"%d 0 obj\n%s\nendobj\n" % (number, body)
+        start = len(data)
+        data += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+        path.write_bytes(data + b"trailer << /Size 6 /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF" % start)
+        return path
+    text = "## One `init` rule\n\nBody.\n\n## Next part\n\nMore.\n\n```\n# Body text\n```\n"
+    alone = pdf(tmp_path / "a.pdf", [(50, 400, "Next part"), (50, 380, "Body text"),
+                                     (350, 300, "More"), (350, 120, "One init rule"), (300, 20, "2")])
+    assert exporter.stranded_headings(alone, text) == [{"heading": "One `init` rule", "page": 1, "column": "right"}]
 
 
 def test_float_fill_moves_the_wide_figure_anchor_past_following_text_and_balances_the_end(tmp_path):

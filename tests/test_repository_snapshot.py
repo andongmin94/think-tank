@@ -255,3 +255,13 @@ def test_unsafe_or_ambiguous_selection_fails_before_git(tmp_path, monkeypatch, p
     with pytest.raises(ValueError):
         snapshot.capture_repository(URL, tmp_path / "invalid-path", paths=paths)
     assert not (tmp_path / "invalid-path").exists()
+
+
+def test_all_tracked_files_are_captured_and_links_are_listed_as_skipped(tmp_path, repository, local_clone):
+    output = tmp_path / "everything"
+    report = snapshot.capture_repository(URL, output, everything=True)
+    assert [row["repository_path"] for row in report["sources"]] == ["README.md", "src/analysis.py", "unused.md"]
+    assert sorted(report["skipped_paths"]) == ["readme-link", "vendor/submodule"]
+    assert (output / "sources/unused.md").read_bytes() == b"Unselected source\n"
+    with pytest.raises(ValueError, match="not both"):
+        snapshot.capture_repository(URL, tmp_path / "both", paths=["README.md"], everything=True)

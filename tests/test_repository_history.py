@@ -93,3 +93,21 @@ def test_factual_sentences_without_a_claim_are_reported():
     assert found == ["Commit abc1234 removed the lock.", "It has `src/journal.ts` and 20 tests.",
                      "| dpkg | Keeps `conffiles` 2 ways |"]
     assert workspace._unbound(text, ["Commit abc1234 removed the lock"]) == found[1:]
+
+
+def test_a_dismissed_sentence_needs_a_reason_and_reopens_when_edited(tmp_path):
+    paper, ledger = tmp_path / "paper.md", tmp_path / "claims.json"
+    paper.write_text("The tool keeps 3 files. Figure 1 shows the order.\n", encoding="utf-8")
+    value = {"manuscript": "paper.md",
+             "claims": [{"id": "C1", "kind": sorted(workspace.KINDS)[0], "claim": "c",
+                         "manuscript_quote": "The tool keeps 3 files", "sources": []}],
+             "not_factual": [{"sentence": "Figure 1 shows the order.", "reason": "pointer to the figure"}]}
+    ledger.write_text(json.dumps(value), encoding="utf-8")
+    assert workspace.evidence(tmp_path, ledger, tmp_path / "e1")["unbound_factual_sentences"] == 0
+    assert "pointer to the figure" in (tmp_path / "e1/evidence.md").read_text(encoding="utf-8")
+    paper.write_text("The tool keeps 3 files. Figure 1 shows the 2 orders.\n", encoding="utf-8")
+    assert workspace.evidence(tmp_path, ledger, tmp_path / "e2")["unbound_factual_sentences"] == 1
+    value["not_factual"][0]["reason"] = ""
+    ledger.write_text(json.dumps(value), encoding="utf-8")
+    with pytest.raises(ValueError, match="reason"):
+        workspace.evidence(tmp_path, ledger, tmp_path / "e3")

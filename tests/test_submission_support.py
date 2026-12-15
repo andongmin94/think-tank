@@ -626,7 +626,7 @@ def test_page_inspection_findings_become_open_checklist_items(tmp_path):
 
 
 def test_unresolved_claim_verification_keeps_the_draft_incomplete(tmp_path):
-    """Blind verification findings stay open until the author records a resolution."""
+    """Blind verification findings stay open until cut or rechecked: the author cannot close them."""
     root = tmp_path / "research"
     root.mkdir()
     files = []
@@ -647,7 +647,38 @@ def test_unresolved_claim_verification_keeps_the_draft_incomplete(tmp_path):
     report = support.prepare_bundle(plan, root, tmp_path / "package")
     assert report["draft_status"] == "incomplete"
     assert report["claim_verification"] == {"correct": 1, "partly": 1, "wrong": 1, "unverifiable": 0}
-    assert report["missing_evidence"] == ["Claim verification: V02 (wrong) unresolved: The first version had two gaps."]
+    assert report["missing_evidence"] == [
+        "Claim verification: V02 (wrong) unresolved: The first version had two gaps.",
+        "Claim verification: V03 (partly) not rechecked: Bun supports nested overrides."]
+
+    # A cut closes a finding; so does a later correct recheck, through a chain.
+    verdicts[1]["resolution"] = "cut"
+    verdicts += [{"id": "R01", "claim": "One level.", "verdict": "partly", "rechecks": "V03", "resolution": "fixed: x"}]
+    put(root / "claim-verification.json", json.dumps(verdicts))
+    assert len(support.prepare_bundle(plan, root, tmp_path / "package-open")["missing_evidence"]) == 2
+    verdicts += [{"id": "R02", "claim": "One level, direct only.", "verdict": "correct", "rechecks": "R01"}]
+    put(root / "claim-verification.json", json.dumps(verdicts))
+    assert support.prepare_bundle(plan, root, tmp_path / "package-closed")["missing_evidence"] == []
+    put(root / "claim-verification.json", json.dumps([verdicts[0], verdicts[0]]))
+    with pytest.raises(ValueError, match="used twice"):
+        support.prepare_bundle(plan, root, tmp_path / "package-duplicate")
     put(root / "claim-verification.json", json.dumps([{"id": "V01", "claim": "x", "verdict": "maybe"}]))
     with pytest.raises(ValueError, match="verdict"):
         support.prepare_bundle(plan, root, tmp_path / "package-2")
+
+
+def test_sentences_edited_after_verification_reopen_the_draft(tmp_path):
+    """Regression for the 16bb8f1 run: four sentences changed after the last check."""
+    root = tmp_path
+    manuscript = root / "paper.md"
+    manuscript.write_text("# T\n\nThe tool keeps 3 files. Figure 1 shows the order.\n", encoding="utf-8")
+    record = root / "checks.json"
+    record.write_text(json.dumps([{"id": "V01", "claim": "c", "verdict": "correct",
+                                   "manuscript_quote": "The tool keeps 3 files."}]), encoding="utf-8")
+    rows = [{"path": "checks.json", "source": record}]
+    papers = [{"path": "paper.md", "source": manuscript}]
+    dismissed = {"Figure 1 shows the order."}
+    assert support._verification_findings(rows, papers, dismissed)["open"] == []
+    assert "Figure 1 shows" in support._verification_findings(rows, papers)["open"][0]
+    manuscript.write_text("# T\n\nThe tool keeps 4 files.\n", encoding="utf-8")
+    assert "The tool keeps 4 files." in support._verification_findings(rows, papers, dismissed)["open"][0]

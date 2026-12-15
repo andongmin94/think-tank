@@ -174,8 +174,9 @@ def factual_sentences(text: str) -> list[str]:
     """Sentences and table rows that name code, commits or numbers.
 
     A heuristic for "this states a checkable fact": it contains a commit-like
-    hash, a digit, or inline code naming a path, call, key or version. Front matter, headings, code blocks, image
-    lines, captions' figure numbers and the reference list are skipped.
+    hash, a digit, or inline code naming a path, call, key or version. Front
+    matter, headings, code blocks, image lines, captions' figure numbers and
+    the reference list are skipped.
     """
     body = re.split(r"(?mi)^#{1,6}\s*references\s*$", text.replace("\r\n", "\n"))[0]
     body = re.sub(r"(?s)\A---\n.*?\n---\n", "", body)
@@ -217,6 +218,14 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
     claims = ledger.get("claims")
     if not isinstance(claims, list) or not claims:
         raise ValueError("Evidence ledger requires a nonempty claims list")
+    dismissed = ledger.get("not_factual", [])
+    if not isinstance(dismissed, list) or any(
+            not isinstance(row, dict) or any(not isinstance(row.get(k), str) or not row[k].strip()
+                                             for k in ("sentence", "reason")) for row in dismissed):
+        raise ValueError("not_factual must list objects with a sentence and a reason")
+    unbound = _unbound(text, [c.get("manuscript_quote") for c in claims if isinstance(c, dict)
+                              and isinstance(c.get("manuscript_quote"), str)])
+    reasons = {row["sentence"].strip(): row["reason"] for row in dismissed}
     output, identifiers, snapshots = [], set(), {}
     for claim in claims:
         if not isinstance(claim, dict) or not isinstance(claim.get("id"), str) or not claim["id"] or claim["id"] in identifiers:
@@ -270,8 +279,11 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
               "ledger_sha256": ledger_hash,
               "bindings_match": all(item["bindings_match"] for item in output),
               # Heuristic: sentences naming code, commits or numbers that no
-              # claim's manuscript_quote covers. Bind each or cut it.
-              "unbound_factual_sentences": _unbound(text, [c["manuscript_quote"] for c in claims]),
+              # claim's manuscript_quote covers. Bind each, cut it, or record in
+              # the ledger's not_factual why it states nothing checkable. A
+              # dismissal matches the whole sentence, so an edit reopens it.
+              "unbound_factual_sentences": [s for s in unbound if s not in reasons],
+              "not_factual": [{"sentence": s, "reason": reasons[s]} for s in unbound if s in reasons],
               "scope": "Literal location/hash checks only. Matching witnesses do not establish claim truth, novelty, runtime observation or scientific entailment."}
     _write(folder / "evidence.json", report)
     prose = ["# Claim and source bindings", "", report["scope"], "",
@@ -282,8 +294,12 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
         prose += [f"- {s['path']}:{s['start_line']}–{s['end_line']} ({', '.join(s['issues']) or 'matches'})" for s in item["sources"]]
     prose += ["## Factual sentences without a claim", "",
               "Heuristic: sentences and table rows with inline code, a commit-like hash or a number that no "
-              "manuscript_quote covers. Bind each to a source in the ledger, or cut it.", ""]
+              "manuscript_quote covers. Bind each to a source in the ledger, cut it, or list it under the ledger's "
+              "not_factual with the reason it states nothing checkable.", ""]
     prose += ["- " + sentence for sentence in report["unbound_factual_sentences"]] or ["None found."]
+    if report["not_factual"]:
+        prose += ["", "## Dismissed as not factual by the author", ""]
+        prose += [f"- {row['sentence']} ({row['reason']})" for row in report["not_factual"]]
     with (folder / "evidence.md").open("x", encoding="utf-8", newline="\n") as stream:
         stream.write("\n".join(prose) + "\n")
     _manifest(folder)
@@ -531,7 +547,10 @@ def main(argv: list[str] | None = None) -> int:
     c = commands.add_parser("repository", help="Retain selected GitHub source files at one commit without executing project code")
     c.add_argument("--url", required=True)
     c.add_argument("--ref", help="Existing branch, tag or full 40-character commit SHA; otherwise the remote default branch")
-    c.add_argument("--paths", nargs="+", required=True, help="Explicit tracked repository files to retain after inspecting the tree")
+    chosen = c.add_mutually_exclusive_group(required=True)
+    chosen.add_argument("--paths", nargs="+", help="Explicit tracked repository files to retain after inspecting the tree")
+    chosen.add_argument("--all", action="store_true", dest="everything",
+                        help="Every tracked regular file, for claims about the whole project")
     c.add_argument("--output-dir", type=Path, required=True)
     c = commands.add_parser("history", help="Retain the full commit history as commit cards and per-path histories")
     c.add_argument("--url", required=True)
@@ -566,7 +585,8 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "repository":
             from _repository_snapshot import capture_repository
-            result = capture_repository(args.url, args.output_dir, paths=args.paths, ref=args.ref)
+            result = capture_repository(args.url, args.output_dir, paths=args.paths, ref=args.ref,
+                                        everything=args.everything)
         elif args.command == "history":
             from _repository_history import capture_history
             result = capture_history(args.url, args.output_dir, ref=args.ref, follow=args.follow)

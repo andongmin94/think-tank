@@ -10,12 +10,14 @@ from datetime import datetime, timezone
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 from _publication_convert import convert_docx, image_sources, pandoc_binary
 from _publication_checks import compliance_report, validate_manuscript
 from _publication_templates import official_template, word_pdf
 from _publication_files import digest_file, ensure_unlinked
+from _publication_text import mask_code
 from _author_profile import normalize_profile
 from _publication_venues import EXPORT_VENUES
 
@@ -105,6 +107,49 @@ def wide_figure_gaps(pdf: Path, labels: list[str]) -> dict[int, dict]:
     return found
 
 
+def stranded_headings(pdf: Path, text: str) -> list[dict]:
+    """Headings printed as the last line of a column, apart from their text.
+
+    Word keeps a heading with the next paragraph, except when that paragraph
+    holds a full-width figure's anchor and moves to the next page with it.
+    """
+    import pypdfium2
+
+    def key(value):
+        return "".join(character for character in value.casefold() if character.isalnum())
+
+    headings = {}
+    for match in re.finditer(r"(?m)^#{1,6}[ \t]+(.+?)[ \t]*#*[ \t]*$", mask_code(text)):
+        # Masking keeps offsets; take the title, inline code included, from the text.
+        line = text[match.start():].split("\n", 1)[0]
+        title = re.sub(r"\s*\{[^}]*\}$", "", line.strip().strip("#").strip())
+        headings[key(title)] = title
+    found = []
+    document = pypdfium2.PdfDocument(str(pdf))
+    try:
+        for number, page in enumerate(document, start=1):
+            width, height = page.get_size()
+            content = page.get_textpage()
+            rows = [(content.get_charbox(i), content.get_text_range(i, 1)) for i in range(content.count_chars())]
+            rows = [(b, c) for b, c in rows if 0.08 * height < b[1] and b[3] < 0.94 * height and b[3] > b[1]]
+            for column, side in (("left", [r for r in rows if (r[0][0] + r[0][2]) / 2 < width / 2]),
+                                 ("right", [r for r in rows if (r[0][0] + r[0][2]) / 2 >= width / 2])):
+                if not side:
+                    continue
+                floor = min(b[1] for b, _ in side)
+                last = key("".join(c for b, c in side if (b[1] + b[3]) / 2 < floor + 8))
+                # A heading wrapped over several lines ends with this line.
+                title = headings.get(last) or next(
+                    (t for k, t in headings.items() if len(last) >= 8 and k.endswith(last)), None)
+                if title:
+                    found.append({"heading": title, "page": number, "column": column})
+            content.close()
+            page.close()
+    finally:
+        document.close()
+    return found
+
+
 def _write_json(path: Path, value: dict) -> None:
     with path.open("x", encoding="utf-8", newline="\n") as stream:
         stream.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
@@ -176,8 +221,14 @@ def export(manuscript: Path, venue_id: str, output_dir: Path, *,
         if not labels:
             break
         gaps = wide_figure_gaps(pdf, labels)
-        placements.append({"float_fill_chars": dict(fill), "figures": list(gaps.values())})
-        open_gaps = {order: row for order, row in gaps.items() if row["gap"] > FLOAT_GAP}
+        stranded = stranded_headings(pdf, text)
+        placements.append({"float_fill_chars": dict(fill), "figures": list(gaps.values()),
+                           "stranded_headings": stranded})
+        # A heading left alone at the foot of the page before the figure needs
+        # the same remedy as a gap: text that follows it, before the anchor.
+        pages = {row["page"] for row in stranded}
+        open_gaps = {order: row for order, row in gaps.items()
+                     if row["gap"] > FLOAT_GAP or row["page"] - 1 in pages}
         if not open_gaps or attempt == FLOAT_ATTEMPTS - 1:
             break
         for order, row in open_gaps.items():
@@ -185,7 +236,8 @@ def export(manuscript: Path, venue_id: str, output_dir: Path, *,
     if placements:
         docx_receipt["full_width_figure_placement"] = {
             "attempts": placements, "gap_threshold": FLOAT_GAP,
-            "unresolved": [row for row in placements[-1]["figures"] if row["gap"] > FLOAT_GAP]}
+            "unresolved": [row for row in placements[-1]["figures"] if row["gap"] > FLOAT_GAP],
+            "stranded_headings": placements[-1]["stranded_headings"]}
     receipts = {"docx": docx_receipt}
     if not docx_only:
         receipts["pdf"] = {"engine": "Microsoft Word PDF of the exact saved official-template DOCX",

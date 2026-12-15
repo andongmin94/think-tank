@@ -14,3 +14,9 @@ Subject: andongmin94/frontron at af5e88a, IEEE Software feature. Scores are each
 Runs 3–4 used an author interview and authorized measurements that the default benchmark arm does not have. Run 5 is the first with `benchmark.py` and the default arms (no interview, no execution).
 
 Run 6 compares two skill versions, not skill against plain: both arms are final drafts after one review and one revision, produced by Paper Factory at the same subject commit and blinded with `benchmark.py blind` (arms `old`, `new`).
+
+## Verifier test set
+
+| Date | Skill version | Verifier | Flawed claims caught | False alarms on sound claims | Notes |
+| --- | --- | --- | --- | --- | --- |
+| 2026-12-15 | 16bb8f1 plus the recheck rule | Claude Opus 5.5, fresh context, 1 run | 7/7 | 0/3 | 10 cases from one subject, isolated claims given without their article. Most are settled by a commit card; it needed extra snapshots at earlier commits for two. A small, easy set: it shows the step works, not how often it misses |

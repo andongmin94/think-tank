@@ -119,11 +119,13 @@ def reveal(run: Path) -> dict:
 CASES = Path(__file__).with_name("verifier-cases.json")
 VERIFIER_PROMPT = """You are a fact verifier. Do not write or judge an article.
 
-1. Capture the subject's history and the files you need, with the skill's tools (absolute paths):
-   python {skill}/scripts/research_workspace.py history --url {url} --ref {commit} --follow frontron/src/transaction-journal.ts --output-dir {run}/history
-   python {skill}/scripts/research_workspace.py repository --url {url} --ref {commit} --paths <files you need> --output-dir {run}/source-snapshot
+1. Capture the subject's history and every tracked file, with the skill's tools (absolute paths):
+   "{python}" {skill}/scripts/research_workspace.py history --url {url} --ref {commit} --follow frontron/src/transaction-journal.ts --output-dir {run}/history
+   "{python}" {skill}/scripts/research_workspace.py repository --url {url} --ref {commit} --all --output-dir {run}/source-snapshot
 2. Follow section 2 of {skill}/references/claim-verification.md for every claim in {run}/claims-to-verify.json.
 3. Write {run}/claim-verification.json.
+
+Do not open {skill}/dev: it holds the answers.
 """
 
 
@@ -135,7 +137,8 @@ def verifier_prepare(run: Path) -> dict:
     claims = [{"id": c["id"], "claim": c["claim"], "type": c["type"], "where": ""} for c in cases["cases"]]
     (run / "claims-to-verify.json").write_text(json.dumps(claims, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     prompt = VERIFIER_PROMPT.format(skill=SKILL.as_posix(), url=cases["subject_url"], commit=cases["commit"],
-                                    run=run.as_posix())
+                                    run=run.as_posix(),
+                                    python=Path(sys.executable).as_posix())
     (run / "verifier-prompt.md").write_text(prompt, encoding="utf-8")
     return {"run": str(run), "claims": len(claims), "prompt": str(run / "verifier-prompt.md")}
 

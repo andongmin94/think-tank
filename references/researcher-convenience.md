@@ -44,7 +44,7 @@ Interpretation, identity and reading completeness are never certified. Exit 1: b
 
 - The report records the manuscript snapshot hash used to locate quotations.
 - A verified quote/hash only proves the witness is locatable; judge support yourself, and have the claims verified blind ([claim-verification.md](claim-verification.md)).
-- `unbound_factual_sentences` lists sentences and table rows that name code (a path, call, key or version), a commit-like hash or a number and that no `manuscript_quote` covers. It is a heuristic: bind each or cut it.
+- `unbound_factual_sentences` lists sentences and table rows that name code (a path, call, key or version), a commit-like hash or a number and that no `manuscript_quote` covers. It is a heuristic: bind each, cut it, or add it to the ledger's optional `"not_factual": [{"sentence": "…", "reason": "…"}]`. A dismissal matches the exact sentence, so editing the sentence reopens it. The bundle lists any sentence left over.
 - History claims bind to the cards written by `research_workspace.py history --url URL [--ref REF] [--follow PATH ...] --output-dir NEW` (`commits/<sha>.txt`, `paths/*.txt`), like any other source file.
 - Put lengthy details in the companion; pinpoint consequential evidence in the article.
 - Repeated witnesses share one snapshot; all selected sources (initially missing ones too) are rechecked before writing. A change during inspection is an error: finish the intended version, then report anew.
