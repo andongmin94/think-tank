@@ -37,7 +37,7 @@ Factual accuracy is checked separately, by a verifier who did not write the draf
 
 ## Say what a reviewer will check
 
-- Copy each reference's title, authors and date from the page itself.
+- Copy each reference's title, authors and date from the page itself. Never derive a person's name from an account name: cite a repository under the account or organization name as shown (for example `octocat`) until the authors confirm another.
 - If the studied code was written with an AI assistant (commit trailers, bot authors; the history report counts them repository-wide and per followed path), name it; if it is the same model family that drafts the article, say so.
 - Say whether the described behaviour is released (latest published version, changelog "Unreleased").
 - Words like "always", "never", "every", "nothing" and "guarantees" claim every path, including interruption, retries and errors. Narrow them to the conditions the code covers.

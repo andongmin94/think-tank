@@ -146,9 +146,41 @@ def test_a_dismissed_sentence_needs_a_reason_and_reopens_when_edited(tmp_path):
     ("Is any journal needed at all?", "question", False),
     ("The check does not close every gap.", "summary", True),
     ("The check does not close every gap.", "summary of C1", False),
-    ("We read all four versions.", "author statement: scope", False)])
+    ("We read all four versions.", "author statement: scope", False),
+    ("No listening test, measurement, or interview was carried out.", "author statement", False),
+    ("Claude Opus 5.5 (Anthropic), a generative AI model, drafted all sections.", "author statement: AI use", False),
+    ("It never deletes user files.", "author statement: our reading", True),
+    ("We read all 83 tracked files and 96 commits.", "author statement: scope", True),  # the mix-live draft
+    ("The user inserts a plug-in that adds 64 more.", "example: premise", False),
+    ("Every run writes 2 logs.", "example: invented", True),
+    ("The user calls `undo()` first.", "example: premise", True)])
 def test_a_dismissal_needs_a_category_that_fits_the_sentence(sentence, reason, refused):
-    assert (workspace._dismissal_problem(sentence, reason, {"C1"}) is not None) is refused
+    text = ("# A\n\nConsider a worked example. The user inserts a plug-in\nthat adds 64 more. The user calls `undo()` first.\n\n"
+            "# B\n\nEvery run writes 2 logs.\n")
+    assert (workspace._dismissal_problem(sentence, reason, {"C1"}, text) is not None) is refused
+
+
+def test_a_quote_covers_one_sentence_and_survives_hard_wrapping(tmp_path):
+    text = "The tool has 3 commands, e.g. Undo.\nIt never deletes\nuser files.\n\n| A | 1 |\n| B | 2 |\n"
+    sentences = ["The tool has 3 commands, e.g. Undo.", "It never deletes user files.", "| A | 1 |", "| B | 2 |"]
+    assert workspace.factual_sentences(text) == sentences
+    assert workspace._unbound(text, ["The tool has 3 commands, e.g. Undo.", "It never deletes\nuser files.", "| A | 1 |"]) == ["| B | 2 |"]
+    assert workspace._unbound(text, [text.split("\n\n")[0], "| A | 1 |\n| B | 2 |"]) == sentences
+    paper, claims, ledger = tmp_path / "p.md", tmp_path / "c.json", tmp_path / "l.json"
+    paper.write_text("It never deletes\nuser files. Every run ends.\n", encoding="utf-8")
+    quotes = ["It never deletes user files.", "Every run ends."]
+    source = {"path": "a.py", "start_line": 1, "end_line": 1, "quote": "a"}
+
+    def check(quotes, sources):
+        claims.write_text(json.dumps([{"id": f"V{i}", "claim": "Frontron works.", "manuscript_quote": q}
+                                      for i, q in enumerate(quotes)]), encoding="utf-8")
+        ledger.write_text(json.dumps({"claims": [{"id": f"C{i}", "manuscript_quote": q, "sources": sources}
+                                                 for i, q in enumerate(quotes)]}), encoding="utf-8")
+        return workspace.check_claims(paper, [claims], ledger)
+    assert check(quotes, [source])["verified"] is True
+    assert check(quotes, ["todo"])["sentences_without_ledger_source"] == quotes
+    report = check([" ".join(quotes)], [source])
+    assert "several sentences" in report["problems"][0]["problems"][0] and report["uncovered_sentences"] == quotes
 
 
 def test_refused_dismissals_stay_open_and_plain_sentences_are_listed(tmp_path):
@@ -185,14 +217,16 @@ def test_claims_are_checked_before_a_verifier_sees_them(tmp_path):
 
     # The mix-live run filled the ledger only after verification; now the check needs it first.
     ledger = tmp_path / "ledger.json"
-    sourced = [{"id": "C1", "manuscript_quote": "The tool keeps 3 files. It also deletes 2 logs.", "sources": [{"path": "a"}]},
+    source = {"path": "a", "start_line": 1, "end_line": 1, "quote": "q"}
+    sourced = [{"id": "C1", "manuscript_quote": "The tool keeps 3 files.", "sources": [source]},
+               {"id": "C3", "manuscript_quote": "It also deletes 2 logs.", "sources": [source]},
                {"id": "C2", "manuscript_quote": "Every run ends.", "sources": []}]
     ledger.write_text(json.dumps({"claims": sourced}), encoding="utf-8")
     report = workspace.check_claims(paper, [good], ledger, earlier=[claims])
     assert report["sentences_without_ledger_source"] == ["Every run ends."] and report["verified"] is False
     command = ["check-claims", "--manuscript", str(paper), "--claims", str(good), "--earlier", str(claims), "--ledger", str(ledger)]
     assert workspace.main(command) == 1
-    sourced[1]["sources"] = [{"path": "b"}]
+    sourced[2]["sources"] = [source]
     ledger.write_text(json.dumps({"claims": sourced}), encoding="utf-8")
     assert workspace.main(command) == 0
 

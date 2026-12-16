@@ -175,6 +175,19 @@ FACT_MARKERS = re.compile(
 AI_WORK = re.compile(r"\bAI\b")  # who or what did the work is a fact about the authors' process
 CITATION = re.compile(r"\[\d+\](?:[,–-]\s*\[?\d+\]?)*|\[\d+(?:[,–-]\s*\d+)*\]|\^\d+")
 QUOTE_SHARE = 0.5
+# A sentence ends here, unless the full stop belongs to an abbreviation.
+SENTENCE_END = re.compile(
+    r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!\bvs\.)(?<!\bal\.)(?<!\bcf\.)(?<!\bFig\.)\s+(?=[A-Z\"(`\[])")
+
+
+def _flat(text: str) -> str:
+    """Text with every run of whitespace as one space, so hard-wrapped lines compare equal."""
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def _spans_sentences(quote: str) -> bool:
+    """Whether a quote runs over several sentences or table rows; it then shows no single claim."""
+    return bool(SENTENCE_END.search(quote.strip()) or re.search(r"\|[ \t]*\r?\n\s*\|", quote))
 
 
 def factual_sentences(text: str, everything: bool = False) -> list[str]:
@@ -211,7 +224,7 @@ def factual_sentences(text: str, everything: bool = False) -> list[str]:
                     found.append(row.strip())
             continue
         flat = " ".join(line.strip().lstrip("-*+ ").strip() for line in block.splitlines())
-        for sentence in re.split(r"(?<=[.!?])\s+(?=[A-Z\"(`\[])", flat):
+        for sentence in SENTENCE_END.split(_flat(flat)):
             plain = re.sub(r"^(?:Figure|Table)\s+\d+[.:]", "", sentence)
             plain = re.sub(r"^(?:First|Second|Third|Last),", "", plain)
             if (everything or AI_WORK.search(plain) or CITATION.search(plain) or FACT_MARKERS.search(CITATION.sub("", plain))
@@ -239,9 +252,14 @@ def _covered(sentence: str, anchors: list[str]) -> bool:
     return (words - len(re.findall(r"\w+", left)) >= max(1, QUOTE_SHARE * words)) and not HARD_MARKERS.search(left)
 
 
+def _anchors(quotes: list[str]) -> list[str]:
+    # One claim cannot vouch for a whole paragraph: a quote over several sentences covers none of them.
+    return [_flat(q) for q in quotes if q and q.strip() and not _spans_sentences(q)]
+
+
 def _plain_sentences(text: str, quotes: list[str]) -> list[str]:
     """Prose sentences that carry no fact marker and that no quote covers."""
-    anchors = [q.strip() for q in quotes if q and q.strip()]
+    anchors = _anchors(quotes)
     marked = set(factual_sentences(text))
     return [s for s in factual_sentences(text, everything=True)
             if s not in marked and not s.startswith(("|", "Keywords", "**Keywords")) and len(s.split()) > 3
@@ -249,11 +267,27 @@ def _plain_sentences(text: str, quotes: list[str]) -> list[str]:
 
 
 def _unbound(text: str, quotes: list[str]) -> list[str]:
-    anchors = [q.strip() for q in quotes if q and q.strip()]
+    anchors = _anchors(quotes)
     return [s for s in factual_sentences(text) if not _covered(s, anchors)]
 
 
-def _dismissal_problem(sentence: str, reason: str, identifiers: set) -> str | None:
+# What only the authors can know: their own reading, runs, interviews and use of AI.
+AUTHOR_VOICE = re.compile(
+    r"\b(?:we|our|ours|us|I|my|authors?|this (?:article|paper|study)|(?:AI|language|same) models?|generative)\b|"
+    r"\bno\b[^.]*\b(?:was|were) (?:carried out|conducted|performed|collected|run|made)\b", re.IGNORECASE)
+COUNTED = re.compile(r"(?<![\w.])\d[\d,]*\s+(?:[a-z-]+\s+){0,2}[a-z-]+s\b")
+SCENARIO = re.compile(r"\b(?:imagine|suppose|consider|example|hypothetical|invented|for instance|follow (?:one|an?))\b",
+                      re.IGNORECASE)
+
+
+def _section_of(sentence: str, text: str) -> str:
+    for section in re.split(r"(?m)^#{1,6}\s.*$", text):
+        if sentence in _flat(section):
+            return section
+    return ""
+
+
+def _dismissal_problem(sentence: str, reason: str, identifiers: set, text: str) -> str | None:
     """Why a not_factual entry may not skip verification, or None.
 
     A dismissal names its category. A recommendation that also says why
@@ -273,7 +307,24 @@ def _dismissal_problem(sentence: str, reason: str, identifiers: set) -> str | No
         return "gives a reason or a source next to the advice; split the sentence or bind that part as a claim"
     if kind == "summary" and not set(re.findall(r"[\w.-]*\w", reason)) & {i for i in identifiers if isinstance(i, str)}:
         return "a summary must name the ids of the claims it sums up"
+    if kind == "author statement":
+        if not AUTHOR_VOICE.search(sentence):
+            return "says nothing about the authors or their work; a statement about the project needs a claim"
+        if COUNTED.search(sentence):
+            return "gives a count; bind it as a claim to the record that shows it"
+    if kind == "example":
+        if CITATION.search(sentence) or re.search(r"`", sentence):
+            return "cites a source or names code next to the example; bind that part as a claim"
+        if not SCENARIO.search(_section_of(sentence, text)):
+            return "its section never tells the reader that this is an example (\"Suppose\", \"For example\")"
     return None
+
+
+def _names_source(sources: object) -> bool:
+    """Whether a ledger claim points at real lines; a placeholder is not a source."""
+    return isinstance(sources, list) and bool(sources) and all(
+        isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k].strip() for k in ("path", "quote"))
+        and type(s.get("start_line")) is int and type(s.get("end_line")) is int for s in sources)
 
 
 # Openings that mean nothing to a verifier who cannot see the sentence before.
@@ -289,6 +340,7 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
     """Problems in claims-to-verify files that would waste a verifier pass or hollow it out."""
     from submission_support import ASSUMED
     text = _absolute(manuscript).read_text(encoding="utf-8-sig")
+    flat = _flat(text)
     problems, quotes, seen = [], [], set()
     for path in [*earlier, *lists]:
         entries = json.loads(_absolute(path).read_text(encoding="utf-8-sig"))
@@ -305,8 +357,10 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
             if path in earlier:
                 quotes.append(quote)  # Already verified; its sentence may have changed since.
                 continue
-            if quote not in text:
+            if _flat(quote) not in flat:
                 found.append("manuscript_quote is not in the manuscript")
+            elif _spans_sentences(quote):
+                found.append("manuscript_quote runs over several sentences; quote the one that states the claim")
             else:
                 quotes.append(quote)
             if any(isinstance(entry.get(k), str) and ASSUMED.search(entry[k]) for k in ("claim", "where")):
@@ -321,14 +375,14 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
     if ledger_path:
         ledger = json.loads(_absolute(ledger_path).read_text(encoding="utf-8-sig"))
         identifiers = {c.get("id") for c in ledger.get("claims", []) if isinstance(c, dict)}
-        dismissed = {row["sentence"].strip() for row in ledger.get("not_factual", [])
-                     if _dismissal_problem(row["sentence"].strip(), row["reason"], identifiers) is None}
+        dismissed = {_flat(row["sentence"]) for row in ledger.get("not_factual", [])
+                     if _dismissal_problem(_flat(row["sentence"]), row["reason"], identifiers, text) is None}
         uncovered = [s for s in uncovered if s not in dismissed]
         # The ledger comes first: filled in after verification, its sources are
         # picked to fit sentences that are already fixed.
         without_source = [s for s in _unbound(text, [
             c["manuscript_quote"] for c in ledger.get("claims", [])
-            if isinstance(c, dict) and isinstance(c.get("manuscript_quote"), str) and c.get("sources")]) if s not in dismissed]
+            if isinstance(c, dict) and isinstance(c.get("manuscript_quote"), str) and _names_source(c.get("sources"))]) if s not in dismissed]
     return {"claims": len(seen), "verified": not (problems or uncovered or without_source), "problems": problems,
             "uncovered_sentences": uncovered, "sentences_without_ledger_source": without_source}
 
@@ -355,7 +409,8 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
     identifiers = {c.get("id") for c in claims if isinstance(c, dict)}
     reasons, refused = {}, []
     for row in dismissed:
-        sentence, problem = row["sentence"].strip(), _dismissal_problem(row["sentence"].strip(), row["reason"], identifiers)
+        sentence = _flat(row["sentence"])
+        problem = _dismissal_problem(sentence, row["reason"], identifiers, text)
         if problem is None:
             reasons[sentence] = row["reason"]
         elif sentence in unbound:
@@ -373,7 +428,7 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
         sources = claim.get("sources")
         if not isinstance(sources, list):
             raise ValueError("Claim sources must be a list")
-        issues = [] if anchor in text else ["manuscript_quote_not_found"]
+        issues = [] if _flat(anchor) in _flat(text) else ["manuscript_quote_not_found"]
         if not sources:
             issues.append("no_source_bindings")
         witnesses = []
@@ -537,7 +592,7 @@ def impact(root: Path, evidence_path: Path, output_dir: Path, *, manuscript_name
         reasons = []
         if claim.get("bindings_match") is not True:
             reasons.append("prior_claim_binding_unverified")
-        if anchor not in text:
+        if _flat(anchor) not in _flat(text):
             reasons.append("manuscript_quote_not_found")
         if claim["id"] in focus["claim_ids"]:
             reasons.append("selected_for_new_question")

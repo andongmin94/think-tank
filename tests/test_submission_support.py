@@ -728,7 +728,7 @@ def test_third_party_witnesses_are_recorded_by_hash_and_not_copied(tmp_path):
     for name in ("docs/paper.txt", "docs/unlabelled.txt", "snapshot/sources/a.py", "run/log.txt", "run/script.py"):
         (root / name).parent.mkdir(parents=True, exist_ok=True)
         (root / name).write_text(name, encoding="utf-8")
-    (root / "snapshot/repository.json").write_text("{}", encoding="utf-8")
+    put(root / "snapshot/repository.json", {"repository_url": "https://github.com/Owner/tool"})
     put(root / "article.md", "# Article\n")
     witness = lambda path, quote="q": {"path": path, "quote": quote}  # noqa: E731
     put(root / "evidence.json", {"claims": [
@@ -740,7 +740,7 @@ def test_third_party_witnesses_are_recorded_by_hash_and_not_copied(tmp_path):
              {"role": "evidence_witness", "path": "snapshot/sources/a.py"},
              {"role": "evidence_witness", "path": "run/log.txt"},
              {"role": "evidence_witness", "path": "run/script.py", "rights": "author"}]
-    data = {"venue_id": "ieee-software", "title": "Test case", "files": files}
+    data = {"venue_id": "ieee-software", "title": "Test case", "files": files, "repository": "https://github.com/owner/tool.git"}
     report = support.prepare_bundle(put(tmp_path / "plan.json", data), root, tmp_path / "package")
     kept = {row["path"]: row["copied"] for row in report["selected_files"]}
     assert [path for path, copied in kept.items() if not copied] == ["docs/paper.txt", "docs/unlabelled.txt"]
@@ -758,3 +758,30 @@ def test_third_party_witnesses_are_recorded_by_hash_and_not_copied(tmp_path):
     files[2]["rights"] = "mine"
     with pytest.raises(ValueError, match="rights"):
         support.prepare_bundle(put(tmp_path / "bad.json", data), root, tmp_path / "bad")
+
+
+def test_only_the_studied_projects_snapshot_is_copied(tmp_path):
+    """Precedents captured with the same command were once copied as the studied project's files."""
+    root = tmp_path / "source"
+    for folder, url in (("mine", "https://github.com/owner/tool"), ("other", "https://github.com/juce-framework/JUCE")):
+        (root / folder / "sources").mkdir(parents=True)
+        put(root / folder / "repository.json", {"repository_url": url})
+        (root / folder / "sources/a.cpp").write_text(folder, encoding="utf-8")
+    put(root / "mine/sources/history.json", {"unrelated": 1})  # A file of the project, not of a capture.
+    put(root / "article.md", "# Article\n")
+    put(root / "evidence.json", {"claims": [{"id": "C1", "kind": "measured", "sources": [{"path": "other/sources/a.cpp", "quote": "q"}]}]})
+    files = [{"role": "manuscript", "path": "article.md"}, {"role": "evidence", "path": "evidence.json"},
+             {"role": "evidence_witness", "path": "mine/sources/a.cpp"}, {"role": "source", "path": "other/sources/a.cpp"}]
+
+    def bundle(name, **extra):
+        data = {"venue_id": "ieee-software", "title": "Test case", "files": files, **extra}
+        report = support.prepare_bundle(put(tmp_path / (name + ".json"), data), root, tmp_path / name)
+        return [row["path"] for row in report["selected_files"] if not row["copied"]], " ".join(report["pending"])
+    left, pending = bundle("named", repository="https://github.com/Owner/Tool/")
+    assert left == ["other/sources/a.cpp"] and not (tmp_path / "named/files/other").exists()
+    assert "share 1 copied file(s)" in pending and "1 third-party source(s)" in pending and "remove that mark" not in pending
+    left, pending = bundle("unnamed")
+    assert left == ["mine/sources/a.cpp", "other/sources/a.cpp"] and 'set "repository"' in pending
+    files[3]["rights"] = "third_party"
+    left, pending = bundle("marked", repository="https://github.com/owner/tool")
+    assert left == ["other/sources/a.cpp"] and "remove that mark" not in pending

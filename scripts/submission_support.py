@@ -546,14 +546,28 @@ def _witness_kinds(selections):
     return kinds
 
 
-def _is_own_material(source, root):
-    """Whether a witness file comes from a snapshot or history this skill captured."""
+def _repository_key(url):
+    return re.sub(r"(?:\.git)?/*$", "", url.strip()).casefold()
+
+
+def _captured_repository(source, root):
+    """URL of the repository whose snapshot or history holds this file, or None.
+
+    Precedents are captured with the same commands as the studied project, so
+    the folder alone does not say whose code it is.
+    """
     folder = source.parent
     while folder != root and folder.is_relative_to(root):
-        if any((folder / name).is_file() for name in ("repository.json", "history.json")):
-            return True
+        for name in ("repository.json", "history.json"):
+            if (folder / name).is_file():
+                try:
+                    url = _json(folder / name).get("repository_url")
+                except ValueError:
+                    continue  # A captured project may hold an unrelated file of that name.
+                if isinstance(url, str) and url.strip():
+                    return _repository_key(url)
         folder = folder.parent
-    return False
+    return None
 
 
 def _long_third_party_quotes(selections):
@@ -630,15 +644,23 @@ def prepare_bundle(plan, root, output_dir):
     # read, but do not hand out copies. A witness is taken to be theirs unless this
     # skill captured it from the subject, it holds the authors' own measurements or
     # statements, or the plan says otherwise.
-    kinds = _witness_kinds(selections)
+    studied = value.get("repository")
+    if studied is not None:
+        studied = _repository_key(_text(studied, "repository", required=True))
+    kinds, unnamed = _witness_kinds(selections), []
     for row in selections:
         rights = row.pop("rights")
         bound = kinds.get(row["path"], set())
-        row["subject"] = rights != "author" and _is_own_material(row["source"], root)
+        captured = _captured_repository(row["source"], root)
+        row["subject"] = rights != "author" and captured is not None and captured == studied
+        # Another project's code stays theirs, even when a measurement of ours cites it.
+        foreign = captured is not None and captured != studied
+        if foreign and studied is None and rights is None and row["role"] not in AUTHORED_ROLES:
+            unnamed.append(row["path"])
         row["copied"] = rights == "author" or not (
             rights == "third_party" or row["role"] == "third_party"
-            or (row["role"] == "evidence_witness" or bound) and row["role"] not in AUTHORED_ROLES
-            and not bound & {"measured", "author_stated"} and not _is_own_material(row["source"], root))
+            or row["role"] not in AUTHORED_ROLES and (foreign or (row["role"] == "evidence_witness" or bound)
+            and not bound & {"measured", "author_stated"} and not row["subject"]))
     declarations = value.get("declarations", {})
     if not isinstance(declarations, dict) or set(declarations) - set(DECLARATIONS) or any(v is not None and not isinstance(v, str) for v in declarations.values()):
         raise ValueError("Declarations must map supported names to supplied text or null; use separate confirmations for human records")
@@ -705,7 +727,11 @@ def prepare_bundle(plan, root, output_dir):
         pending.append(f"{len(withheld)} file(s) of the studied project left out because the plan marks them third_party; "
                        "if you own the project or its licence allows sharing, remove that mark and bundle again: "
                        + ", ".join(withheld))
-    outside = [row["path"] for row in selections if not row["copied"] and not row["subject"]]
+    if unnamed:
+        pending.append(f"{len(unnamed)} captured repository file(s) left out because the plan does not name the studied "
+                       "project; set \"repository\" to its URL and bundle again: " + ", ".join(unnamed))
+    outside = [row["path"] for row in selections
+               if not row["copied"] and not row["subject"] and row["path"] not in unnamed]
     if outside:
         pending.append(f"{len(outside)} third-party source(s) recorded by hash, not copied; give readers the citation: "
                        + ", ".join(outside))
