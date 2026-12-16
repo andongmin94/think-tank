@@ -19,7 +19,7 @@ Write `measurement-plan.md` before executing anything:
 5. **Repeat timings** at least three times and report the median and range; one run is a smoke check, not a measurement.
 6. Run the strongest **alternative** from the design on the same input and steps, so the comparison is measured, not only documented. When it exists only as an idea ("merge instead of refusing"), a small prototype in the working folder is enough; say that it is one. Running another tool needs its own permission.
 
-Then run the plan, and record any deviation from it. Try one condition first and read its logs: did the failure really happen, is any state left over from the run before, and what do the flags you pass leave out?
+Then run the plan, and record any deviation from it. Count every run, trials and screening included; when the total would pass what the user agreed to by more than a tenth, or a run needs something else installed or downloaded, stop and ask. Try one condition first and read its logs: did the failure really happen, is any state left over from the run before, and what do the flags you pass leave out?
 
 ## Record and report
 

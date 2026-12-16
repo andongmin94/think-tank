@@ -534,20 +534,88 @@ def _review_findings(selections):
     return {"open": gaps, "notes": notes}
 
 
-def _design_gaps(selections):
-    """The last challenge to the study design has to show the searches it rests on."""
-    for row in [row for row in selections if row["role"] == "design_review"][-1:]:
+SEARCH_ANGLES = {"problem", "result", "mechanism"}
+
+
+def _filled(value, *names):
+    return isinstance(value, dict) and all(isinstance(value.get(n), str) and value[n].strip() for n in names)
+
+
+def _design_findings(selections):
+    """Whether the design was really challenged and answered (references/study-design.md).
+
+    The last challenge counts. It has to show its searches, the closest work and
+    a verdict, name the design it read by hash, and have an answer to each
+    point. The author writes the answers, so disputed ones are shown to the person.
+    """
+    reviews, answers, gaps, notes = [], {}, [], []
+    rows = [row for row in selections if row["role"] == "design_review"]
+    for row in rows:
+        if row["source"].suffix.casefold() != ".json":
+            continue  # A copy of the design that was challenged.
         try:
-            value = _json(row["source"])
-        except ValueError:
-            return [f"Design review {row['path']}: not a JSON record"]
-        searches = value.get("searches")
-        if not isinstance(searches, list) or not searches or any(
-                not isinstance(s, dict) or not isinstance(s.get("query"), str) or not s["query"].strip() for s in searches):
-            return [f"Design review {row['path']}: lists no literature searches (searches: query, where, date, found)"]
-        if value.get("verdict") == "stop":
-            return [f"Design review {row['path']}: the challenger advised against this study"]
-    return []
+            value = json.loads(row["source"].read_text(encoding="utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            gaps.append(f"Design review {row['path']}: unreadable JSON")
+            continue
+        if isinstance(value, dict):
+            reviews.append((row["path"], value))
+        elif isinstance(value, list):
+            for item in value:
+                if _filled(item, "challenge"):
+                    answers[(item["review"] if _filled(item, "review") else None, item["challenge"])] = item
+                else:
+                    gaps.append(f"Design review {row['path']}: each response needs a challenge id")
+    if not rows or not reviews:
+        return {"open": gaps + (["Design review: select the JSON record of the challenge"] if rows else []), "notes": notes}
+    path, review = reviews[-1]
+    label = f"Design review {path}: "
+    searches = review.get("searches")
+    if not isinstance(searches, list) or not searches:
+        gaps.append(label + "lists no literature searches (by, query, where, date, found)")
+    elif any(not _filled(s, "query", "where", "date") for s in searches):
+        gaps.append(label + "a search lacks its query, where or date")
+    else:
+        missing = SEARCH_ANGLES - {s["by"] for s in searches if _filled(s, "by")}
+        if missing:
+            gaps.append(label + "no search by " + ", ".join(sorted(missing)))
+    closest = review.get("closest_work")
+    if not isinstance(closest, list) or not closest or any(not _filled(w, "title", "url", "read") for w in closest):
+        gaps.append(label + "names no closest work with its title, url and how much of it was read")
+    if not _filled(review, "strongest_alternative"):
+        gaps.append(label + "does not name the strongest alternative")
+    verdict = review.get("verdict")
+    if verdict not in ("go", "change", "stop"):
+        gaps.append(label + "verdict must be go, change or stop")
+    elif verdict == "stop":
+        gaps.append(label + "the challenger advised against this study")
+    designs = [row for row in selections if row["role"] == "study_design"]
+    challenged = review.get("design_sha256")
+    if not isinstance(challenged, str) or challenged not in {row["sha256"] for row in [*rows, *designs]}:
+        gaps.append(label + "select the design it challenged (design_sha256), unchanged")
+    elif verdict == "change" and challenged in {row["sha256"] for row in designs}:
+        gaps.append(label + "asked for changes, but the design is still the one it challenged")
+    text = re.sub(r"\s+", " ", " ".join(row["source"].read_text(encoding="utf-8-sig", errors="replace") for row in designs))
+    challenges = review.get("challenges")
+    if not isinstance(challenges, list) or verdict == "change" and not challenges:
+        gaps.append(label + "needs a challenges list that says what to change")
+        challenges = []
+    for number, challenge in enumerate(challenges, start=1):
+        if not _filled(challenge, "id", "problem"):
+            gaps.append(label + f"challenge {number} needs an id and a problem")
+            continue
+        identifier, problem = challenge["id"], challenge["problem"][:200]
+        answer = answers.get((path, identifier)) or (answers.get((None, identifier)) if len(reviews) == 1 else None) or {}
+        status = answer.get("status")
+        if status == "changed":
+            quote = re.sub(r"\s+", " ", answer["quote"]).strip() if _filled(answer, "quote") else ""
+            if len(quote.split()) < 4 or quote not in text:
+                gaps.append(label + f"{identifier} is marked changed, but the design does not hold its quote: {problem}")
+        elif status == "disputed" and _filled(answer, "reason"):
+            notes.append(label + f"the author disputes {identifier} ({answer['reason'].strip()[:200]}): {problem}")
+        else:
+            gaps.append(label + f"{identifier} unanswered: {problem}")
+    return {"open": gaps, "notes": notes}
 
 
 THIRD_PARTY_QUOTE_WORDS = 100
@@ -863,7 +931,9 @@ def prepare_bundle(plan, root, output_dir):
         if "evidence" in roles and not any(row["role"] == "evidence" and row["source"].suffix.casefold() == ".json"
                                            for row in selections):
             missing.append("Evidence report: select evidence/evidence.json; a prose report shows no checked bindings")
-        missing.extend(_design_gaps(selections))
+        design = _design_findings(selections)
+        missing.extend(design["open"])
+        pending.extend(design["notes"])
         missing.extend(review["open"])
         if guidance_status != "verified":
             missing.append("Current official guidance is " + guidance_status + "; retained rules do not establish current compliance")

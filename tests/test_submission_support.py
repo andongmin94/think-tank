@@ -402,6 +402,17 @@ def evidence_for(manuscript):
                        "claims": [{"id": "C1", "bindings_match": True, "issues": [], "sources": []}]})
 
 
+def design_review(design, **changes):
+    """A complete challenge to this design."""
+    import hashlib
+    record = {"design_sha256": hashlib.sha256(design.encode()).hexdigest(),
+              "searches": [{"by": by, "query": "undo after crash", "where": "arXiv", "date": "2026-12-16"}
+                           for by in ("problem", "result", "mechanism")],
+              "closest_work": [{"title": "T", "url": "https://example.org", "read": "full text"}],
+              "strongest_alternative": "Merge.", "challenges": [], "verdict": "go"}
+    return json.dumps({**record, **changes})
+
+
 @pytest.mark.parametrize("guidance, gaps, expected", [
     ("partial", ["No controlled comparison was retained"], "incomplete"),
     ("verified", [], "draft"),
@@ -414,7 +425,7 @@ def test_draft_bundle_preserves_evidence_gaps_and_never_infers_human_approval(tm
                 "evidence": evidence_for("# Authored test draft\n"),
                 "guidance": "Current source access and template version recorded separately.\n",
                 "study_design": "Reader's decision, delta and strongest alternative.\n",
-                "design_review": '{"searches": [{"query": "undo after crash"}], "verdict": "go"}\n',
+                "design_review": design_review("Reader's decision, delta and strongest alternative.\n"),
                 "review": '{"publication_recommendation": "accept", "essential_defects": []}\n',
                 "claim_verification": '[{"id": "V01", "claim": "A checked claim.", "verdict": "correct"}]\n'}
     files = []
@@ -645,7 +656,7 @@ def test_unresolved_claim_verification_keeps_the_draft_incomplete(tmp_path):
     for role, content in {"manuscript": "# Draft\n", "bibliography": "@misc{a,title={A}}\n",
                           "venue_selection": "One venue.\n", "evidence": evidence_for("# Draft\n"),
                           "guidance": "Guidance.\n", "study_design": "Design.\n",
-                          "design_review": '{"searches": [{"query": "undo after crash"}], "verdict": "go"}\n',
+                          "design_review": design_review("Design.\n"),
                           "review": '{"publication_recommendation": "accept", "essential_defects": []}\n'}.items():
         name = role + (".json" if content.startswith("{") else ".txt")
         (root / name).write_bytes(content.encode())
@@ -810,6 +821,55 @@ def test_a_draft_needs_the_json_evidence_report_and_logged_searches(tmp_path):
     del data["draft_status"]
     report = support.prepare_bundle(put(tmp_path / "plan2.json", data), root, tmp_path / "package2")
     assert any("draft_status is not set" in item for item in report["pending"])
+
+
+def design_rows(tmp_path, *files):
+    rows = []
+    for number, (role, name, content) in enumerate(files):
+        path = tmp_path / f"{number}-{name}"
+        path.write_bytes(content.encode())
+        rows.append({"role": role, "path": name, "source": path, "sha256": support.digest_file(path)})
+    return rows
+
+
+@pytest.mark.parametrize("changes,message", [
+    ({}, None),
+    ({"searches": []}, "no literature searches"),
+    ({"searches": [{"query": "x"}]}, "lacks its query, where or date"),
+    ({"searches": [{"by": "problem", "query": "x", "where": "y", "date": "z"}]}, "no search by mechanism, result"),
+    ({"closest_work": []}, "no closest work"),
+    ({"strongest_alternative": " "}, "strongest alternative"),
+    ({"verdict": "kill it"}, "go, change or stop"),
+    ({"verdict": ["go"]}, "go, change or stop"),
+    ({"verdict": "stop"}, "advised against"),
+    ({"design_sha256": "0" * 64}, "select the design it challenged"),
+    ({"verdict": "change"}, "needs a challenges list"),
+    ({"challenges": None}, "needs a challenges list"),
+    ({"challenges": [{"id": "D1", "problem": "Known effect"}]}, "D1 unanswered: Known effect")])
+def test_a_weak_design_challenge_keeps_the_draft_open(tmp_path, changes, message):
+    """The c271a69 trial: one query, a made-up verdict and an empty closest_work all passed."""
+    found = support._design_findings(design_rows(tmp_path, ("study_design", "d.md", "Design.\n"),
+                                                 ("design_review", "r.json", design_review("Design.\n", **changes))))["open"]
+    assert found == [] if message is None else any(message in item for item in found)
+
+
+def test_design_challenges_are_answered_in_a_changed_design(tmp_path):
+    old, new = "The effect is new.\n", "The effect is known; only its price is open.\n"
+    review = ("design_review", "r.json", design_review(old, verdict="change", challenges=[
+        {"id": "D1", "problem": "Known effect"}, {"id": "D2", "problem": "Too small"}]))
+    copy = ("design_review", "challenged.md", old)
+
+    def check(design, *answers, files=(copy,)):
+        return support._design_findings(design_rows(tmp_path, ("study_design", "d.md", design), review, *files,
+                                                    ("design_review", "a.json", json.dumps(list(answers)))))
+    changed = {"challenge": "D1", "status": "changed", "quote": "The effect is known; only its price"}
+    disputed = {"challenge": "D2", "status": "disputed", "reason": "It settles the question."}
+    found = check(new, changed, disputed)
+    assert found["open"] == [] and "disputes D2" in found["notes"][0]
+    assert "still the one it challenged" in check(old, changed, disputed)["open"][0]
+    assert "select the design it challenged" in check(new, changed, disputed, files=())["open"][0]
+    assert "does not hold its quote" in check(new, {**changed, "quote": "Something that is not there"}, disputed)["open"][0]
+    assert "D2 unanswered" in check(new, changed, {"challenge": "D2", "status": "disputed"})["open"][0]
 
 
 def test_author_statements_reach_the_checklist_for_confirmation(tmp_path):

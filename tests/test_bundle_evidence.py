@@ -41,7 +41,11 @@ def prepare_case(tmp_path, variant):
         "selection.md": b"Synthetic selection only\n",
         "guidance.md": b"Synthetic guidance record only\n",
         "study-design.md": b"Synthetic study design only\n",
-        "design-review.json": b'{"searches": [{"query": "synthetic"}], "verdict": "go"}\n',
+        "design-review.json": json.dumps({
+            "design_sha256": hashlib.sha256(b"Synthetic study design only\n").hexdigest(),
+            "searches": [{"by": by, "query": "q", "where": "w", "date": "d"} for by in ("problem", "result", "mechanism")],
+            "closest_work": [{"title": "T", "url": "u", "read": "all"}], "strongest_alternative": "A",
+            "challenges": [], "verdict": "go"}).encode(),
         "review.json": b'{"publication_recommendation": "accept", "essential_defects": []}\n',
         "claim-verification.json": b'[{"id": "V01", "claim": "Synthetic claim", "verdict": "correct"}]\n',
         "evidence.json": json.dumps(report, ensure_ascii=False).encode("utf-8"),
