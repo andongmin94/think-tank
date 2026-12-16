@@ -40,7 +40,9 @@ def prepare_case(tmp_path, variant):
         "paper.bib": b"% Synthetic fixture, not a verified citation\n",
         "selection.md": b"Synthetic selection only\n",
         "guidance.md": b"Synthetic guidance record only\n",
-        "self-review.md": b"Synthetic self-review only\n",
+        "study-design.md": b"Synthetic study design only\n",
+        "design-review.json": b'{"searches": [{"query": "synthetic"}], "verdict": "go"}\n',
+        "review.json": b'{"publication_recommendation": "accept", "essential_defects": []}\n',
         "claim-verification.json": b'[{"id": "V01", "claim": "Synthetic claim", "verdict": "correct"}]\n',
         "evidence.json": json.dumps(report, ensure_ascii=False).encode("utf-8"),
     }
@@ -55,7 +57,8 @@ def prepare_case(tmp_path, variant):
         "files": [{"role": role, "path": path} for role, path in [
             ("manuscript", "paper.md"), ("bibliography", "paper.bib"),
             ("venue_selection", "selection.md"), ("guidance", "guidance.md"), ("evidence", "evidence.json"),
-            ("self_review", "self-review.md"), ("claim_verification", "claim-verification.json")]],
+            ("study_design", "study-design.md"), ("design_review", "design-review.json"),
+            ("review", "review.json"), ("claim_verification", "claim-verification.json")]],
     }
     return root, contents, plan
 

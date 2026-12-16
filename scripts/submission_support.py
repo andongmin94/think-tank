@@ -434,6 +434,10 @@ def _evidence_gaps(selections):
         if isinstance(loose, list) and loose:
             gaps.append(f"{label}: {len(loose)} factual sentence(s) neither bound, cut nor recorded as not_factual: "
                         + " | ".join(str(sentence)[:100] for sentence in loose[:10]))
+        excerpts = report.get("unmatched_excerpts")
+        if isinstance(excerpts, list) and excerpts:
+            gaps.append(f"{label}: {len(excerpts)} code excerpt(s) differ from the cited sources: "
+                        + " | ".join(str(row.get("excerpt") if isinstance(row, dict) else row)[:100] for row in excerpts[:10]))
         failed = [claim["id"] for claim in claims if not claim["bindings_match"] or claim["issues"]]
         if failed:
             gaps.append(label + ": unresolved claim bindings: " + ", ".join(failed))
@@ -454,9 +458,101 @@ def _evidence_gaps(selections):
     return list(dict.fromkeys(gaps))
 
 
+def _manuscript_text(selections):
+    """Flat text of the selected text manuscripts, or None when there is none to read."""
+    rows = [row for row in selections if row["role"] == "manuscript"
+            and row["source"].suffix.casefold() in {".md", ".markdown", ".tex"}]
+    if not rows:
+        return None
+    return " ".join(re.sub(r"\s+", " ", row["source"].read_text(encoding="utf-8-sig", errors="replace")) for row in rows)
+
+
+REVIEW_VERDICTS = {"accept", "minor_revision", "major_revision", "reject"}
+
+
+def _review_findings(selections):
+    """What the independent review left open (references/research-and-review.md).
+
+    An essential defect closes when a resolution names the text that fixes it
+    and that text is in the manuscript, or names the text that was cut and it is
+    gone. The author records the resolution, so each one closed this way is
+    still shown to the person.
+    """
+    reviews, resolutions, gaps, notes = [], {}, [], []
+    for row in selections:
+        if row["role"] != "review" or row["source"].suffix.casefold() != ".json":
+            continue
+        try:
+            value = json.loads(row["source"].read_text(encoding="utf-8-sig"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            gaps.append(f"Review {row['path']}: unreadable JSON")
+            continue
+        if isinstance(value, dict) and ("publication_recommendation" in value or "essential_defects" in value):
+            reviews.append((row["path"], value))
+        elif isinstance(value, list):
+            for item in value:
+                if not isinstance(item, dict) or not isinstance(item.get("finding"), str):
+                    gaps.append(f"Review {row['path']}: each resolution needs a finding id")
+                    continue
+                source = item.get("review") if isinstance(item.get("review"), str) else None
+                resolutions[(source, item["finding"])] = item
+    if not reviews:
+        return {"open": [*gaps, "Independent review not selected: add review/review.json"], "notes": notes}
+    text = _manuscript_text(selections)
+    for path, review in reviews:
+        defects = review.get("essential_defects")
+        verdict = review.get("publication_recommendation")
+        if not isinstance(verdict, str) or verdict not in REVIEW_VERDICTS or not isinstance(defects, list):
+            gaps.append(f"Review {path}: needs publication_recommendation ({', '.join(sorted(REVIEW_VERDICTS))}) "
+                        "and an essential_defects list")
+            continue
+        if verdict in {"major_revision", "reject"} and not defects:
+            gaps.append(f"Review {path}: recommends {verdict} but names no essential defect; have the reviewer name it")
+        for number, defect in enumerate(defects, start=1):
+            found = defect if isinstance(defect, dict) else {}
+            identifier = str(found.get("id") or f"E{number}")
+            summary = next((str(found[key]) for key in ("defect", "problem", "finding") if found.get(key)), str(defect))[:200]
+            item = resolutions.get((path, identifier)) or (resolutions.get((None, identifier)) if len(reviews) == 1 else None) or {}
+            quote = re.sub(r"\s+", " ", item["quote"]).strip() if isinstance(item.get("quote"), str) else ""
+            status = item.get("status") if isinstance(item.get("status"), str) else None
+            if quote and status == "fixed" and len(quote.split()) < 4:
+                gaps.append(f"Review {path}: essential defect {identifier}: quote the whole sentence, not {quote!r}: {summary}")
+            elif not quote or text is None or status not in {"fixed", "cut"}:
+                gaps.append(f"Review {path}: essential defect {identifier} open: {summary}")
+            elif (quote in text) is not (status == "fixed"):
+                gaps.append(f"Review {path}: essential defect {identifier} is marked {status}, but its quote is "
+                            + ("not in" if status == "fixed" else "still in") + f" the manuscript: {summary}")
+            else:
+                notes.append(f"Review {path}: the author marked essential defect {identifier} {status}; "
+                             f"no reviewer has confirmed it: {summary}")
+    path, review = reviews[-1]
+    verdict = review.get("publication_recommendation")
+    if verdict == "reject":
+        gaps.append(f"Review {path}: the last review recommends reject")
+    elif verdict == "major_revision":
+        notes.append(f"Review {path}: the last review recommends major_revision; the revision has not been reviewed again")
+    return {"open": gaps, "notes": notes}
+
+
+def _design_gaps(selections):
+    """The last challenge to the study design has to show the searches it rests on."""
+    for row in [row for row in selections if row["role"] == "design_review"][-1:]:
+        try:
+            value = _json(row["source"])
+        except ValueError:
+            return [f"Design review {row['path']}: not a JSON record"]
+        searches = value.get("searches")
+        if not isinstance(searches, list) or not searches or any(
+                not isinstance(s, dict) or not isinstance(s.get("query"), str) or not s["query"].strip() for s in searches):
+            return [f"Design review {row['path']}: lists no literature searches (searches: query, where, date, found)"]
+        if value.get("verdict") == "stop":
+            return [f"Design review {row['path']}: the challenger advised against this study"]
+    return []
+
+
 THIRD_PARTY_QUOTE_WORDS = 100
 AUTHORED_ROLES = {"manuscript", "bibliography", "venue_selection", "guidance", "evidence", "claim_ledger", "figure",
-                  "self_review", "claim_verification", "review", "notes", "editable_docx", "review_pdf"}
+                  "study_design", "design_review", "self_review", "claim_verification", "review", "notes", "editable_docx", "review_pdf"}
 VERDICTS = {"correct", "partly", "wrong", "unverifiable"}
 # An order to the verifier ("...; accept it.", "assume X"), not a claim such as "Both commands accept --force".
 ASSUMED = re.compile(r"(?:^|[.;(]\s*)(?:please\s+)?(?:(?:assume|presume)\b|accept\s+(?:it|this|that|these|them|as|"
@@ -466,12 +562,14 @@ ASSUMED = re.compile(r"(?:^|[.;(]\s*)(?:please\s+)?(?:(?:assume|presume)\b|accep
 def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismissed: set[str] = frozenset()) -> dict:
     """Blind claim verification (references/claim-verification.md).
 
-    A finding other than `correct` closes when the claim was cut, or when a
+    A finding other than `correct` closes when the claim was cut (its quote is no longer in the manuscript), or when a
     later entry that `rechecks` it came back correct: the author's own "fixed"
     or "kept" does not close it. A `correct` verdict on an entry that told the
     verifier to accept or assume something is not a check, so it stays open too.
     Factual sentences of the final Markdown
-    manuscript that no closed entry quotes were edited or added afterwards.
+    manuscript that no closed entry quotes were edited or added afterwards. So
+    were those that differ, outside the quotes, from the `sentences` the
+    verifier was given.
     """
     entries, open_items, counts = {}, [], {verdict: 0 for verdict in VERDICTS}
     for row in rows:
@@ -500,11 +598,21 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
     assumed = {identifier for identifier, entry in entries.items() if entry["verdict"] == "correct" and any(
         isinstance(entry.get(key), str) and ASSUMED.search(entry[key]) for key in ("claim", "where"))}
 
+    final = _manuscript_text([{**row, "role": "manuscript"} for row in manuscripts])
+
+    def kept(entry):
+        """Text the author says is cut but that still stands in the manuscript."""
+        quote = entry.get("manuscript_quote") if isinstance(entry.get("manuscript_quote"), str) else entry["claim"]
+        texts = [quote]
+        if len(quote.split()) < 4 and isinstance(entry.get("sentences"), list):
+            texts = [s for s in entry["sentences"] if isinstance(s, str)]  # "yes" may stand elsewhere too.
+        return final is not None and any(t.strip() and re.sub(r"\s+", " ", t).strip() in final for t in texts)
+
     def closed(identifier, visited=()):
         entry = entries[identifier]
         resolution = entry.get("resolution")
         if (entry["verdict"] == "correct" and identifier not in assumed) or (
-                isinstance(resolution, str) and re.match(r"\s*cut\b", resolution, re.IGNORECASE)):
+                isinstance(resolution, str) and re.match(r"\s*cut\b", resolution, re.IGNORECASE) and not kept(entry)):
             return True
         return any(closed(later, (*visited, identifier)) for later in rechecked_by.get(identifier, [])
                    if later not in visited)
@@ -513,19 +621,24 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
         if not closed(identifier):
             resolution = entry.get("resolution")
             state = ("told the verifier to accept or assume part of it" if identifier in assumed else
+                     "marked cut, but its quote is still in the manuscript" if isinstance(resolution, str)
+                     and re.match(r"\s*cut\b", resolution, re.IGNORECASE) else
                      "not rechecked" if isinstance(resolution, str) and resolution.strip() else "unresolved")
             open_items.append(f"Claim verification: {identifier} ({entry['verdict']}) {state}: " + entry["claim"][:160])
     quotes = [entry["manuscript_quote"] for identifier, entry in entries.items()
               if entry["verdict"] == "correct" and identifier not in assumed and isinstance(entry.get("manuscript_quote"), str)]
+    recorded = {sentence for identifier, entry in entries.items()
+                if entry["verdict"] == "correct" and identifier not in assumed and isinstance(entry.get("sentences"), list)
+                for sentence in entry["sentences"] if isinstance(sentence, str)}
     if entries:
         from research_workspace import _unbound
         for row in manuscripts:
             if row["source"].suffix.casefold() not in {".md", ".markdown"}:
                 continue
-            unchecked = [s for s in _unbound(row["source"].read_text(encoding="utf-8-sig"), quotes) if s not in dismissed]
+            unchecked = [s for s in _unbound(row["source"].read_text(encoding="utf-8-sig"), quotes, recorded) if s not in dismissed]
             if unchecked:
                 open_items.append(f"Claim verification: {len(unchecked)} factual sentence(s) of the final manuscript "
-                                  "are not covered by verified claims (edited or added after verification, or only partly checked): "
+                                  "are not covered by verified claims (edited or added after verification, only partly checked, or checked before records kept whole sentences): "
                                   + " | ".join(s[:100] for s in unchecked[:10]))
     return {"open": open_items, "counts": counts}
 
@@ -739,13 +852,19 @@ def prepare_bundle(plan, root, output_dir):
     if recommendation not in (None, "conditional", "not_recommended"):
         raise ValueError("recommendation_status must be conditional or not_recommended; a bundle cannot approve submission")
     pending = []
+    review = _review_findings(selections)
     if draft_status is not None:
-        # self_review: the writer's recorded self-review (writing-quality.md),
-        # answering each item with the manuscript sentence that settles it.
-        for role in ("manuscript", "bibliography", "venue_selection", "evidence", "guidance", "self_review",
-                     "claim_verification"):
+        # study_design and design_review: what the study tests and the fresh-context
+        # challenge to it, both written before the draft (study-design.md).
+        for role in ("manuscript", "bibliography", "venue_selection", "evidence", "guidance", "study_design",
+                     "design_review", "claim_verification"):
             if role not in roles:
                 missing.append("Draft preparation file not selected: " + role)
+        if "evidence" in roles and not any(row["role"] == "evidence" and row["source"].suffix.casefold() == ".json"
+                                           for row in selections):
+            missing.append("Evidence report: select evidence/evidence.json; a prose report shows no checked bindings")
+        missing.extend(_design_gaps(selections))
+        missing.extend(review["open"])
         if guidance_status != "verified":
             missing.append("Current official guidance is " + guidance_status + "; retained rules do not establish current compliance")
         if missing:
@@ -754,9 +873,20 @@ def prepare_bundle(plan, root, output_dir):
                         "Human review of data/code availability, licences and research-software eligibility where applicable"])
     pending.extend("Missing evidence: " + item for item in missing)
     pending.extend("Page inspection: " + item for item in page_findings)
+    pending.extend(review["notes"])
+    if draft_status is None:
+        pending.append("draft_status is not set, so this tool did not check that the files a draft needs are selected")
+    if any(row["role"] == "manuscript" and row["source"].suffix.casefold() not in {".md", ".markdown"} for row in selections):
+        pending.append("The manuscript is not Markdown: its sentences were not compared with the verified claims")
     # Only the authors can confirm what they did; no source and no verifier can.
     pending.extend("Author confirmation: " + sentence for sentence, reason in dismissed.items()
                    if re.match(r"\s*author statement\b", reason, re.IGNORECASE))
+    for row in selections:
+        if row["role"] == "manuscript" and row["source"].suffix.casefold() in {".md", ".markdown"}:
+            from research_workspace import first_person_statements
+            pending.extend("Author confirmation: " + sentence
+                           for sentence in first_person_statements(row["source"].read_text(encoding="utf-8-sig"))
+                           if not re.match(r"\s*author statement\b", dismissed.get(sentence, ""), re.IGNORECASE))
     subject = [row for row in selections if row["subject"]]
     withheld = [row["path"] for row in subject if not row["copied"]]
     if len(withheld) < len(subject):

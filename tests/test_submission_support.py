@@ -395,6 +395,13 @@ def test_explicit_declaration_confirmation_is_bound_to_exact_text_and_all_select
     assert any("exact declaration text" in reason for reason in result["declaration_status"]["originality"]["reasons"])
 
 
+def evidence_for(manuscript):
+    """A minimal passing evidence report for these manuscript bytes."""
+    import hashlib
+    return json.dumps({"manuscript_sha256": hashlib.sha256(manuscript.encode()).hexdigest(), "bindings_match": True,
+                       "claims": [{"id": "C1", "bindings_match": True, "issues": [], "sources": []}]})
+
+
 @pytest.mark.parametrize("guidance, gaps, expected", [
     ("partial", ["No controlled comparison was retained"], "incomplete"),
     ("verified", [], "draft"),
@@ -404,14 +411,17 @@ def test_draft_bundle_preserves_evidence_gaps_and_never_infers_human_approval(tm
     root.mkdir()
     contents = {"manuscript": "# Authored test draft\n", "bibliography": "@misc{source,title={Retained source}}\n",
                 "venue_selection": "Three candidates compared from retained evidence.\n",
-                "evidence": "Literal source bindings do not establish claim truth.\n",
+                "evidence": evidence_for("# Authored test draft\n"),
                 "guidance": "Current source access and template version recorded separately.\n",
-                "self_review": "1. yes: the excerpt in the second section.\n",
+                "study_design": "Reader's decision, delta and strongest alternative.\n",
+                "design_review": '{"searches": [{"query": "undo after crash"}], "verdict": "go"}\n',
+                "review": '{"publication_recommendation": "accept", "essential_defects": []}\n',
                 "claim_verification": '[{"id": "V01", "claim": "A checked claim.", "verdict": "correct"}]\n'}
     files = []
     for role, content in contents.items():
-        (root / (role + ".txt")).write_bytes(content.encode("utf-8"))
-        files.append({"role": role, "path": role + ".txt"})
+        name = role + (".json" if content.startswith(("{", "[")) else ".txt")
+        (root / name).write_bytes(content.encode("utf-8"))
+        files.append({"role": role, "path": name})
     plan = put(tmp_path / "plan.json", {"venue_id": "ieee-software", "title": "Test case",
                "article_type": "Feature Article", "draft_status": "draft", "guidance_status": guidance,
                "missing_evidence": gaps, "files": files})
@@ -423,9 +433,9 @@ def test_draft_bundle_preserves_evidence_gaps_and_never_infers_human_approval(tm
     assert any("research-software eligibility" in item for item in report["pending"])
     checklist = (tmp_path / "package/checklist.md").read_text(encoding="utf-8")
     assert expected in checklist and all(gap in checklist for gap in gaps)
-    for role, content in contents.items():
-        assert (tmp_path / "package/files" / (role + ".txt")).read_bytes() == content.encode()
-        assert (root / (role + ".txt")).read_bytes() == content.encode()
+    for row, content in zip(files, contents.values(), strict=True):
+        assert (tmp_path / "package/files" / row["path"]).read_bytes() == content.encode()
+        assert (root / row["path"]).read_bytes() == content.encode()
 
 
 def test_draft_without_bibliography_or_fit_record_stays_incomplete(tmp_path):
@@ -440,7 +450,9 @@ def test_draft_without_bibliography_or_fit_record_stays_incomplete(tmp_path):
     assert report["draft_status"] == "incomplete"
     assert "Draft preparation file not selected: bibliography" in report["missing_evidence"]
     assert "Draft preparation file not selected: venue_selection" in report["missing_evidence"]
-    assert "Draft preparation file not selected: self_review" in report["missing_evidence"]
+    assert "Draft preparation file not selected: study_design" in report["missing_evidence"]
+    assert "Draft preparation file not selected: design_review" in report["missing_evidence"]
+    assert any("Independent review not selected" in item for item in report["missing_evidence"])
     assert "Draft preparation file not selected: claim_verification" in report["missing_evidence"]
     data["draft_status"] = "submission_ready"
     put(plan, data)
@@ -631,10 +643,13 @@ def test_unresolved_claim_verification_keeps_the_draft_incomplete(tmp_path):
     root.mkdir()
     files = []
     for role, content in {"manuscript": "# Draft\n", "bibliography": "@misc{a,title={A}}\n",
-                          "venue_selection": "Three venues.\n", "evidence": "Bindings.\n",
-                          "guidance": "Guidance.\n", "self_review": "1. yes\n"}.items():
-        (root / (role + ".txt")).write_text(content, encoding="utf-8")
-        files.append({"role": role, "path": role + ".txt"})
+                          "venue_selection": "One venue.\n", "evidence": evidence_for("# Draft\n"),
+                          "guidance": "Guidance.\n", "study_design": "Design.\n",
+                          "design_review": '{"searches": [{"query": "undo after crash"}], "verdict": "go"}\n',
+                          "review": '{"publication_recommendation": "accept", "essential_defects": []}\n'}.items():
+        name = role + (".json" if content.startswith("{") else ".txt")
+        (root / name).write_bytes(content.encode())
+        files.append({"role": role, "path": name})
     verdicts = [{"id": "V01", "claim": "Recovery checks every file first.", "verdict": "correct"},
                 {"id": "V02", "claim": "The first version had two gaps.", "verdict": "wrong", "resolution": ""},
                 {"id": "V03", "claim": "Bun supports nested overrides.", "verdict": "partly",
@@ -705,6 +720,96 @@ def test_a_claim_the_verifier_was_told_to_accept_stays_open(tmp_path, field, tex
                    "manuscript_quote": "The tool keeps 3 files."}
         record.write_text(json.dumps([entry, recheck]), encoding="utf-8")
         assert support._verification_findings(rows, papers)["open"] == []
+
+
+def test_a_condition_changed_after_the_check_reopens_its_sentence(tmp_path):
+    """Fable review 6d: "In our three runs" became "On every platform" and the bundle saw nothing."""
+    record, paper = tmp_path / "checks.json", tmp_path / "paper.md"
+    sentence = "In our three runs, recovery restored the 4 listed files."
+    entry = {"id": "V01", "claim": "c", "verdict": "correct", "sentences": [sentence],
+             "manuscript_quote": "recovery restored the 4 listed files"}
+    record.write_text(json.dumps([entry]), encoding="utf-8")
+    rows, papers = [{"path": "checks.json", "source": record}], [{"path": "paper.md", "source": paper}]
+    paper.write_text(sentence + "\n", encoding="utf-8")
+    assert support._verification_findings(rows, papers)["open"] == []
+    for opening in ("On every platform", "In most such runs"):
+        paper.write_text(sentence.replace("In our three runs", opening) + "\n", encoding="utf-8")
+        assert opening in support._verification_findings(rows, papers)["open"][0]
+
+
+def test_a_cut_claim_must_be_gone_from_the_manuscript(tmp_path):
+    record, paper = tmp_path / "checks.json", tmp_path / "paper.md"
+    record.write_text(json.dumps([{"id": "V01", "claim": "c", "verdict": "wrong", "resolution": "cut",
+                                   "manuscript_quote": "Copier cannot recover at all"}]), encoding="utf-8")
+    rows, papers = [{"path": "checks.json", "source": record}], [{"path": "paper.md", "source": paper}]
+    paper.write_text("We think Copier cannot\nrecover at all.\n", encoding="utf-8")
+    assert "still in the manuscript" in support._verification_findings(rows, papers)["open"][0]
+    paper.write_text("It may recover.\n", encoding="utf-8")
+    assert support._verification_findings(rows, papers)["open"] == []
+
+
+def review_rows(tmp_path, *files):
+    rows = []
+    for number, (role, name, content) in enumerate(files):
+        path = put(tmp_path / f"{number}-{name}", content if isinstance(content, str) else json.dumps(content))
+        rows.append({"role": role, "path": name, "source": path})
+    return rows
+
+
+def test_review_defects_stay_open_until_the_text_shows_the_change(tmp_path):
+    """Fable review 6c: a reject with a fabricated result left the bundle a clean draft."""
+    review = {"publication_recommendation": "major_revision",
+              "essential_defects": [{"id": "E1", "defect": "Lock file omitted"}, "Claims every platform"]}
+    paper = ("manuscript", "paper.md", "The lock file kept the packages.\n")
+
+    def check(*resolutions, verdict="major_revision"):
+        rows = review_rows(tmp_path, paper, ("review", "review.json", {**review, "publication_recommendation": verdict}),
+                           ("review", "resolutions.json", list(resolutions)))
+        return support._review_findings(rows)
+    assert len(check()["open"]) == 2
+    fixed = {"finding": "E1", "status": "fixed", "quote": "The lock file kept the packages."}
+    cut = {"finding": "E2", "status": "cut", "quote": "on every platform"}
+    found = check(fixed, cut)
+    assert found["open"] == [] and any("not been reviewed again" in note for note in found["notes"])
+    assert sum("no reviewer has confirmed" in note for note in found["notes"]) == 2
+    assert "not in the manuscript" in check({**fixed, "quote": "The lock file was removed."}, cut)["open"][0]
+    assert "still in the manuscript" in check(fixed, {**cut, "quote": "kept the packages"})["open"][0]
+    assert "E1 open" in check({"finding": "E1", "status": "open"}, cut)["open"][0]
+    assert "recommends reject" in check(fixed, cut, verdict="reject")["open"][0]
+    assert "whole sentence" in check({**fixed, "quote": "The"}, cut)["open"][0]
+    assert "E1 open" in check({**fixed, "status": ["fixed"]}, cut)["open"][0]
+    assert "not selected" in support._review_findings(review_rows(tmp_path, paper))["open"][0]
+    for verdict, message in ((["accept"], "needs publication_recommendation"), ("major_revision", "names no essential defect")):
+        odd = {"publication_recommendation": verdict, "essential_defects": []}
+        assert message in support._review_findings(review_rows(tmp_path, paper, ("review", "r.json", odd)))["open"][0]
+
+
+def test_two_reviews_need_resolutions_that_name_their_review(tmp_path):
+    review = {"publication_recommendation": "minor_revision", "essential_defects": [{"id": "E1", "defect": "d"}]}
+    fixed = {"finding": "E1", "status": "fixed", "quote": "This text settles it."}
+    rows = [("manuscript", "paper.md", "This text settles it.\n"), ("review", "a.json", review), ("review", "b.json", review)]
+    assert len(support._review_findings(review_rows(tmp_path, *rows, ("review", "r.json", [fixed])))["open"]) == 2
+    named = [{**fixed, "review": "a.json"}, {**fixed, "review": "b.json"}]
+    assert support._review_findings(review_rows(tmp_path, *rows, ("review", "r.json", named)))["open"] == []
+
+
+def test_a_draft_needs_the_json_evidence_report_and_logged_searches(tmp_path):
+    """Fable review 6e: choosing evidence.md skipped the binding checks."""
+    root = tmp_path / "source"
+    root.mkdir()
+    put(root / "article.md", "# T\n\nWe know of no user who lost an edit.\n")
+    put(root / "evidence.md", "All good.\n")
+    put(root / "design-review.json", {"searches": [], "verdict": "go"})
+    data = {"venue_id": "ieee-software", "title": "Test case", "article_type": "Feature", "draft_status": "draft",
+            "files": [{"role": "manuscript", "path": "article.md"}, {"role": "evidence", "path": "evidence.md"},
+                      {"role": "design_review", "path": "design-review.json"}]}
+    report = support.prepare_bundle(put(tmp_path / "plan.json", data), root, tmp_path / "package")
+    assert any("select evidence/evidence.json" in item for item in report["missing_evidence"])
+    assert any("no literature searches" in item for item in report["missing_evidence"])
+    assert "Author confirmation: We know of no user who lost an edit." in report["pending"]
+    del data["draft_status"]
+    report = support.prepare_bundle(put(tmp_path / "plan2.json", data), root, tmp_path / "package2")
+    assert any("draft_status is not set" in item for item in report["pending"])
 
 
 def test_author_statements_reach_the_checklist_for_confirmation(tmp_path):

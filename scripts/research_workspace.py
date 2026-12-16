@@ -175,9 +175,29 @@ FACT_MARKERS = re.compile(
 AI_WORK = re.compile(r"\bAI\b")  # who or what did the work is a fact about the authors' process
 CITATION = re.compile(r"\[\d+\](?:[,–-]\s*\[?\d+\]?)*|\[\d+(?:[,–-]\s*\d+)*\]|\^\d+")
 QUOTE_SHARE = 0.5
-# A sentence ends here, unless the full stop belongs to an abbreviation.
+# Words that set how far a sentence reaches; a quote may not leave one out.
+SCOPE_WORDS = re.compile(r"\b(?:always|every|never|none|nothing|all|any|neither|everywhere|nowhere)\b", re.IGNORECASE)
+# A statement that something is new. Restated as a description it would pass unchecked.
+_WORK = r"(?:work|stud(?:y|ies)|papers?|articles?|comparisons?|evaluations?|measurements?|tools?)"
+NOVELTY = re.compile(
+    r"\bwe (?:add|contribute)\b|\bour contribution\b|\bnovel(?:ty)?\b|\b(?:is|are) new\b(?! (?:in|since|with|to|and|for)\b)|"
+    r"\bnew here\b|\bfirst to (?:compare|show|measure|study|report|describe|propose|evaluate|examine)\b|"
+    r"\b(?:the|this) first " + _WORK + r"\b|\bto (?:the best of )?our knowledge\b|"
+    r"\b(?:nobody|no one) (?:has|have|had)\b|\b(?:found|know of|aware of) no " + r"(?:\w+ ){0,2}" + _WORK + r"\b|"
+    r"\bno (?:prior|earlier|previous|existing|published) (?:\w+ )?" + _WORK + r"\b|"
+    r"\b(?:has|have) not (?:yet )?been (?:published|studied|compared|measured|reported|described)\b", re.IGNORECASE)
+NOVELTY_CLAIM = re.compile(r"\b(?:no|nobody|none|not|never|first|new|novel|earlier|previous|prior)\b", re.IGNORECASE)
+# A sentence ends here, unless the full stop belongs to an abbreviation. A citation
+# (`.^6^ Next`, `.[6] Next`) may stand between the full stop and the next sentence.
 SENTENCE_END = re.compile(
-    r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!\bvs\.)(?<!\bal\.)(?<!\bcf\.)(?<!\bFig\.)\s+(?=[A-Z\"(`\[])")
+    r"(?:(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!\bvs\.)(?<!\bal\.)(?<!\bcf\.)(?<!\bFig\.)|(?<=[.!?]\*\*)|"
+    + "|".join(rf"(?<=[.!?]\^[\d,–-]{{{n}}}\^)|(?<=[.!?]\[[\d,–-]{{{n}}}\])" for n in range(1, 10))
+    + r")\s+(?=[A-Z\"(`\[])")
+LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d{1,2}[.)])\s+")
+REFERENCE_LABEL = re.compile(r"(?m)^ {0,3}(?:[-*+]\s+)?(?=(?:\[\d+\]|\d+\.)\s)")
+REFERENCE_HEADING = re.compile(
+    r"(?mi)^ {0,3}(?:(#{1,6})[ \t]*(?:references|bibliography|works cited|literature cited)[ \t]*#*|"
+    r"(?:\*\*|__)(?:references|bibliography)(?:\*\*|__):?)[ \t]*$")
 
 
 def _flat(text: str) -> str:
@@ -196,22 +216,19 @@ def factual_sentences(text: str, everything: bool = False) -> list[str]:
     A heuristic: the sentence cites a source, names a tool or product, or
     contains inline code, a commit-like hash, a number or a scope or order word
     ("every", "only", "first"). Plain prose without any of these is not
-    listed unless everything is set. Front
-    matter, headings, code blocks, image lines, captions' figure numbers and
-    the reference list are skipped.
+    listed unless everything is set. Every table row below the header and every
+    entry of the reference list is listed: each states something a source
+    settles. Front matter, headings, image lines and captions' figure numbers are
+    skipped, and code blocks are compared with their sources instead
+    (unmatched_excerpts).
     """
-    body = re.split(r"(?mi)^#{1,6}\s*references\s*$", text.replace("\r\n", "\n"))[0]
-    body = re.sub(r"(?s)\A---\n.*?\n---\n", "", body)
-    body = re.sub(r"(?ms)^```.*?^```[^\n]*$", "", body)
+    body, references = _without_references(text)
     prose = re.sub(r"(?m)^(?:#|\||!\[).*$", "", body)
     # A capitalized word in mid-sentence is a name; the same word then also counts at a sentence start.
     names = set(re.findall(r"(?<=[a-z,;] )[A-Z][a-z]+[A-Za-z]*", prose)) - {"Figure", "Table", "Section", "I"}
     named = re.compile(r"\b(?:" + "|".join(sorted(map(re.escape, names))) + r")\b") if names else None
     found = []
-    for block in re.split(r"\n\s*\n", body):
-        block = block.strip()
-        if not block or block.startswith(("#", "![")):
-            continue
+    for block in _blocks(body):
         if re.match(r"[*_]*keywords?\b[*_]*\s*[:.\u2014]", block, re.IGNORECASE):
             continue
         if block.startswith("|"):
@@ -220,24 +237,152 @@ def factual_sentences(text: str, everything: bool = False) -> list[str]:
             if len(rows) > 1 and re.fullmatch(r"[|:\-\s]+", rows[1]):
                 rows = rows[1:]
             for row in rows:
-                if not re.fullmatch(r"[|:\-\s]+", row) and HARD_MARKERS.search(row.replace("|", " ")):
-                    found.append(row.strip())
+                if not re.fullmatch(r"[|:\-\s]+", row):
+                    found.append(_flat(row))
             continue
-        flat = " ".join(line.strip().lstrip("-*+ ").strip() for line in block.splitlines())
-        for sentence in SENTENCE_END.split(_flat(flat)):
+        for sentence in SENTENCE_END.split(_flat(block)):
             plain = re.sub(r"^(?:Figure|Table)\s+\d+[.:]", "", sentence)
             plain = re.sub(r"^(?:First|Second|Third|Last),", "", plain)
-            if (everything or AI_WORK.search(plain) or CITATION.search(plain) or FACT_MARKERS.search(CITATION.sub("", plain))
-                    or named and named.search(plain)):
+            if (everything or AI_WORK.search(plain) or NOVELTY.search(plain) or CITATION.search(plain) or FACT_MARKERS.search(CITATION.sub("", plain))
+                    or named and named.search(plain)) and re.search(r"\w", plain):
                 found.append(sentence.strip())
+    return found + references
+
+
+FENCE = re.compile(r"(?ms)^[ \t]*(```+|~~~+)([^\n]*)\n(.*?)^[ \t]*\1[`~]*[ \t]*$")
+
+
+def _blocks(body: str) -> list[str]:
+    """Paragraphs, tables and single list items, without heading lines, image lines and quote marks."""
+    lines = []
+    for line in body.splitlines():
+        line = re.sub(r"^ {0,3}(?:> ?)+", "", line)
+        if re.match(r" {0,3}#{1,6}\s", line) or re.match(r"\s*!\[[^\]]*\]\([^)]*\)(?:\{[^}]*\})?\s*$", line):
+            lines.append("")
+        elif LIST_ITEM.match(line):
+            lines += ["", LIST_ITEM.sub("", line, count=1)]
+        elif line.lstrip().startswith("|") and lines and lines[-1].strip() and not lines[-1].lstrip().startswith("|"):
+            lines += ["", line]
+        else:
+            lines.append(line)
+    return [block.strip() for block in re.split(r"\n\s*\n", "\n".join(lines)) if block.strip()]
+
+
+def _without_references(text: str) -> tuple[str, list[str]]:
+    """Text without front matter, code blocks and the reference list, and the list's entries.
+
+    Only the section itself is taken out: an appendix or a biography after it
+    is read like any other text.
+    """
+    body = re.sub(r"(?s)\A---\n.*?\n---\n", "", text.replace("\r\n", "\n"))
+    body = FENCE.sub("", body)
+    heading = REFERENCE_HEADING.search(body)
+    if heading is None:
+        return body, []
+    following = re.search(r"(?m)^#{1," + str(len(heading[1] or "######")) + r"}[ \t]+\S", body[heading.end():])
+    end = heading.end() + following.start() if following else len(body)
+    section = body[heading.end():end]
+    # Without numbers, each paragraph or list item is one entry.
+    entries = REFERENCE_LABEL.split(section)[1:] if REFERENCE_LABEL.search(section) else _blocks(section)
+    return body[:heading.start()] + "\n\n" + body[end:], [_flat(entry) for entry in entries if entry.strip()]
+
+
+def table_headers(text: str) -> list[str]:
+    """Rows that name a table's columns: every cell below takes its meaning from them."""
+    found = []
+    for block in _blocks(_without_references(text)[0]):
+        rows = block.splitlines()
+        if block.startswith("|") and len(rows) > 2 and re.fullmatch(r"[|:\-\s]+", rows[1]):
+            found.append(_flat(rows[0]))
     return found
 
 
-def _covered(sentence: str, anchors: list[str]) -> bool:
+def _readable(text: str) -> str:
+    """Flat text in which a hard-wrapped blockquote reads like a paragraph."""
+    return _flat(re.sub(r"(?m)^ {0,3}(?:> ?)+", "", text))
+
+
+def _is_latex(path: Path) -> bool:
+    return path.suffix.casefold() == ".tex"
+
+
+def _code_text(text: str) -> str:
+    """Code without whitespace and comment leaders, so a rewrapped excerpt still matches its source."""
+    return "".join(re.sub(r"\s+", "", re.sub(r"^\s*(?://+|#+|\*+(?!/)|--)", "", line)) for line in text.splitlines())
+
+
+def _unmatched_lines(lines: list[str], known: list[str], separate: bool) -> list[str]:
+    def missing(part):
+        return len(_code_text(part)) > 2 and not any(_code_text(part) in source for source in known)
+    found = []
+    for part in lines if separate else ["\n".join(lines)]:
+        for piece in re.split(r"…|(?<![\w.])\.\.\.(?![\w.])", part):
+            if missing(piece):
+                own = [line.strip() for line in piece.splitlines() if line.strip()]
+                # Name the changed lines; when each stands somewhere, lines between them were dropped or moved.
+                found += [line for line in own if missing(line)] or own
+    return found
+
+
+def unmatched_excerpts(text: str, sources: list[str]) -> list[dict]:
+    """Code blocks with lines that do not stand together in a cited source.
+
+    `…` marks what an excerpt leaves out; between two marks the lines must be
+    consecutive. A comment on the first line may say where the excerpt comes
+    from. Commands, output and diffs are compared line by line.
+    """
+    known, found = [_code_text(source) for source in sources], []
+    for block in FENCE.finditer(text.replace("\r\n", "\n")):
+        kind = block[2].strip().split(" ")[0].casefold()
+        lines = [line for line in block[3].splitlines() if line.strip()]
+        if not lines:
+            continue
+        checked = lines
+        if kind == "diff":
+            checked = [re.sub(r"^[+-]", "", line) for line in lines if not re.match(r"@@|\+\+\+|---", line)]
+        elif kind in {"sh", "bash", "shell", "console", "powershell", "text", "txt", ""}:
+            checked = [re.sub(r"^\s*(?:\$|>|PS>)\s+", "", line) for line in lines]
+        problems = _unmatched_lines(checked, known, checked is not lines)
+        if problems and re.match(r"\s*(?://|#|--|/\*|<!--|;)", checked[0]):
+            problems = _unmatched_lines(checked[1:], known, checked is not lines)
+        if problems:
+            found.append({"excerpt": lines[0].strip(), "lines": problems, "text": _flat(block[3])})
+    return found
+
+
+def _sentences_with(quote: str, sentences: list[str], headers: dict[str, str]) -> list[str]:
+    quote = _flat(quote)
+    found = [sentence for sentence in sentences if quote in sentence]
+    return found + [header for row, header in headers.items() if row in found and header not in found]
+
+
+def _row_headers(text: str) -> dict[str, str]:
+    """Each table row with the header above it."""
+    found = {}
+    for block in _blocks(_without_references(text)[0]):
+        rows = block.splitlines()
+        if block.startswith("|") and len(rows) > 2 and re.fullmatch(r"[|:\-\s]+", rows[1]):
+            found.update({_flat(row): _flat(rows[0]) for row in rows[2:]})
+    return found
+
+
+# What "we" knew, believed or chose: no source shows it, so a person has to confirm it.
+FIRST_PERSON = re.compile(
+    r"\b(?:we|I)\s+(?:\w+\s+)?(?:know|knew|believe|think|expect|expected|hope|suspect|remember|learned|heard|asked|talked|"
+    r"interviewed|maintain)\b|\bour (?:users?|team|customers?|experience)\b", re.IGNORECASE)
+
+
+def first_person_statements(text: str) -> list[str]:
+    return [s for s in factual_sentences(text, everything=True) if FIRST_PERSON.search(s)]
+
+
+def _covered(sentence: str, anchors: list[str], recorded: set[str] | None = None) -> bool:
     """Whether the quotes together cover the sentence, not just a fragment of it.
 
     At least half of its words must be quoted, and what is left may not hold a
-    number, a hash or a code path: those need a claim of their own.
+    number, a hash, a code path or a scope word: those need a claim of their own.
+    With recorded, words outside the quotes are accepted only when the verifier
+    saw this very sentence; a condition edited afterwards reopens it.
     """
     if any(sentence in anchor for anchor in anchors):
         return True
@@ -249,7 +394,10 @@ def _covered(sentence: str, anchors: list[str]) -> bool:
             start = sentence.find(anchor, start + 1)
     left = CITATION.sub("", "".join(rest))
     words = len(re.findall(r"\w+", CITATION.sub("", sentence)))
-    return (words - len(re.findall(r"\w+", left)) >= max(1, QUOTE_SHARE * words)) and not HARD_MARKERS.search(left)
+    left_words = len(re.findall(r"\w+", left))
+    if recorded is not None and (left_words or CITATION.search("".join(rest))) and sentence not in recorded:
+        return False
+    return words - left_words >= max(1, QUOTE_SHARE * words) and not HARD_MARKERS.search(left) and not SCOPE_WORDS.search(left)
 
 
 def _anchors(quotes: list[str]) -> list[str]:
@@ -266,9 +414,12 @@ def _plain_sentences(text: str, quotes: list[str]) -> list[str]:
             and not s.endswith("?") and not _covered(s, anchors)]
 
 
-def _unbound(text: str, quotes: list[str]) -> list[str]:
+def _unbound(text: str, quotes: list[str], recorded: set[str] | None = None) -> list[str]:
     anchors = _anchors(quotes)
-    return [s for s in factual_sentences(text) if not _covered(s, anchors)]
+    whole = {_flat(q) for q in quotes if q} & set(_without_references(text)[1])  # An entry holds full stops of its own.
+    found = [s for s in factual_sentences(text) if s not in whole and not _covered(s, anchors, recorded)]
+    # Cells checked under other column names say something else now.
+    return found + [header for header in (table_headers(text) if recorded else []) if header not in recorded]
 
 
 # What only the authors can know: their own reading, runs, interviews and use of AI.
@@ -332,6 +483,8 @@ def _dismissal_problem(sentence: str, reason: str, identifiers: set, text: str) 
         return ("start the reason with pointer, caption, question, recommendation, example, summary (naming the claim ids it "
                 "sums up) or author statement; anything else needs a claim")
     kind = category.group(1).lower()
+    if NOVELTY.search(sentence) and kind != "question" and sentence not in _without_references(text)[1]:
+        return "says that something is new; send it to the verifier as a claim of type novelty"
     if kind == "question" and not re.search(r"\?[\"')\]]*$", sentence):
         return "not a question"
     if kind == "pointer" and not re.search(r"\b(?:Figure|Fig\.|Table|Section|Listing|Appendix)\b", sentence):
@@ -379,7 +532,9 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
     """Problems in claim lists that would waste a verifier pass or hollow it out.
 
     With output, the list for the verifier is written there only when nothing
-    is wrong, so a failed check leaves no file to send.
+    is wrong, so a failed check leaves no file to send. Each entry then also
+    holds `sentences`: the full sentence its quote stands in, so that the
+    bundle can tell when the rest of the sentence changed after the check.
     """
     from submission_support import ASSUMED
     if output is not None:
@@ -387,8 +542,12 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
         if output.exists():
             raise ValueError(f"{output.name} exists; a list that was sent stays as it was, so name a new file")
     text = _absolute(manuscript).read_text(encoding="utf-8-sig")
-    flat = _flat(text)
-    problems, quotes, seen, accepted = [], [], set(), []
+    flat = _readable(text)
+    latex = _is_latex(manuscript)  # Markup hides its sentences; only the quotes are checked.
+    prose = "" if latex else text
+    references, headers = _without_references(prose)[1], _row_headers(prose)
+    problems, quotes, seen, accepted, recorded, novel = [], [], set(), [], set(), set()
+    sentences = factual_sentences(prose, everything=True)
     for path in [*earlier, *lists]:
         entries = json.loads(_absolute(path).read_text(encoding="utf-8-sig"))
         if not isinstance(entries, list) or not entries:
@@ -403,11 +562,20 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
             seen.add(entry["id"])
             if path in earlier:
                 quotes.append(quote)  # Already verified; its sentence may have changed since.
+                recorded.update(s for s in entry.get("sentences") or [] if isinstance(s, str))
+                if entry.get("type") == "novelty":
+                    novel.update(s for s in entry.get("sentences") or [] if isinstance(s, str))
                 continue
-            accepted.append(entry)
-            if _flat(quote) not in flat:
+            accepted.append({**entry, "sentences": _sentences_with(quote, sentences, headers)})
+            recorded.update(accepted[-1]["sentences"])
+            if entry.get("type") == "novelty":
+                if NOVELTY_CLAIM.search(claim):
+                    novel.update(accepted[-1]["sentences"])
+                else:
+                    found.append("a novelty claim has to say what is new or was not done before, not describe the work")
+            if _flat(quote) not in flat and _flat(quote) not in _flat(text):
                 found.append("manuscript_quote is not in the manuscript")
-            elif _spans_sentences(quote):
+            elif _spans_sentences(quote) and _flat(quote) not in references:
                 found.append("manuscript_quote runs over several sentences; quote the one that states the claim")
             else:
                 quotes.append(quote)
@@ -419,23 +587,29 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
                 found.append(f"over {CLAIM_WORDS} words; split it into one fact per claim")
             if found:
                 problems.append({"id": entry["id"], "claim": claim[:120], "problems": found})
-    uncovered, without_source = _unbound(text, quotes), []
+    for entry in accepted:
+        if any(NOVELTY.search(s) and s not in novel and s not in references for s in entry["sentences"]):
+            problems.append({"id": entry["id"], "claim": entry["claim"].strip()[:120], "problems": [
+                "its sentence says that something is new; add an entry of type novelty that keeps that statement"]})
+    uncovered, without_source = _unbound(prose, quotes, recorded), []
     if ledger_path:
         ledger = json.loads(_absolute(ledger_path).read_text(encoding="utf-8-sig"))
+        if not isinstance(ledger, dict) or not isinstance(ledger.get("claims"), list):
+            raise ValueError("The claim ledger must be an object with a claims list")
         identifiers = {c.get("id") for c in ledger.get("claims", []) if isinstance(c, dict)}
         dismissed = {_flat(row["sentence"]) for row in ledger.get("not_factual", [])
                      if _dismissal_problem(_flat(row["sentence"]), row["reason"], identifiers, text) is None}
         uncovered = [s for s in uncovered if s not in dismissed]
         # The ledger comes first: filled in after verification, its sources are
         # picked to fit sentences that are already fixed.
-        without_source = [s for s in _unbound(text, [
+        without_source = [s for s in _unbound(prose, [
             c["manuscript_quote"] for c in ledger.get("claims", [])
             if isinstance(c, dict) and isinstance(c.get("manuscript_quote"), str) and _names_source(c.get("sources"))]) if s not in dismissed]
     verified = not (problems or uncovered or without_source)
     if output is not None and verified:
         with output.open("x", encoding="utf-8", newline="\n") as stream:
             stream.write(json.dumps(accepted, ensure_ascii=False, indent=2) + "\n")
-    return {"claims": len(seen), "verified": verified,
+    return {"claims": len(seen), "verified": verified, "sentences_compared": not latex,
             "output": str(output) if output is not None and verified else None, "problems": problems,
             "uncovered_sentences": uncovered, "sentences_without_ledger_source": without_source}
 
@@ -457,7 +631,8 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
             not isinstance(row, dict) or any(not isinstance(row.get(k), str) or not row[k].strip()
                                              for k in ("sentence", "reason")) for row in dismissed):
         raise ValueError("not_factual must list objects with a sentence and a reason")
-    unbound = _unbound(text, [c.get("manuscript_quote") for c in claims if isinstance(c, dict)
+    prose_text = "" if _is_latex(manuscript) else text  # Only quotes are checked in LaTeX markup.
+    unbound = _unbound(prose_text, [c.get("manuscript_quote") for c in claims if isinstance(c, dict)
                               and isinstance(c.get("manuscript_quote"), str)])
     identifiers = {c.get("id") for c in claims if isinstance(c, dict)}
     reasons, refused = {}, []
@@ -481,7 +656,7 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
         sources = claim.get("sources")
         if not isinstance(sources, list):
             raise ValueError("Claim sources must be a list")
-        issues = [] if _flat(anchor) in _flat(text) else ["manuscript_quote_not_found"]
+        issues = [] if _flat(anchor) in _flat(text) or _flat(anchor) in _readable(text) else ["manuscript_quote_not_found"]
         if not sources:
             issues.append("no_source_bindings")
         witnesses = []
@@ -515,6 +690,13 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
     for path, (_, observed_hash) in snapshots.items():
         if (digest_file(path) if path.is_file() else None) != observed_hash:
             raise ValueError("Evidence source changed during inspection")
+    invented = {_flat(row["sentence"]) for row in dismissed if re.match(r"\s*example\b", row["reason"], re.IGNORECASE)}
+    excerpts = unmatched_excerpts(
+        prose_text, [data.decode("utf-8-sig", errors="replace") for data, _ in snapshots.values() if data is not None])
+    openings = [_flat(row["excerpt"]) for row in excerpts]
+    # One dismissal clears one block: its whole text, or a first line that no other block shares.
+    excerpts = [row for row in excerpts if row["text"] not in invented
+                and not (_flat(row["excerpt"]) in invented and openings.count(_flat(row["excerpt"])) == 1)]
     folder = _new_folder(output_dir)
     report = {"manuscript": ledger["manuscript"], "manuscript_sha256": initial, "claims": output,
               "ledger_path": ledger_path.relative_to(root).as_posix() if ledger_path.is_relative_to(root) else None,
@@ -527,8 +709,10 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
               "unbound_factual_sentences": [s for s in unbound if s not in reasons],
               "not_factual": [{"sentence": s, "reason": reasons[s]} for s in unbound if s in reasons],
               "refused_dismissals": refused,
+              # Lines of code blocks that stand in no source the ledger cites.
+              "unmatched_excerpts": excerpts,
               # What the markers miss. Not a gate: read each once for a checkable fact.
-              "plain_sentences": _plain_sentences(text, [c["manuscript_quote"] for c in claims]),
+              "plain_sentences": _plain_sentences(prose_text, [c["manuscript_quote"] for c in claims]),
               "scope": "Literal location/hash checks only. Matching witnesses do not establish claim truth, novelty, runtime observation or scientific entailment."}
     _write(folder / "evidence.json", report)
     prose = ["# Claim and source bindings", "", report["scope"], "",
@@ -548,6 +732,11 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
     if refused:
         prose += ["", "## Dismissals refused", ""]
         prose += [f"- {row['sentence']} ({row['problem']})" for row in refused]
+    if excerpts:
+        prose += ["", "## Code excerpts that differ from the cited sources", "",
+                  "Copy the lines from a source that a claim cites, marking omissions with …; or, for invented code, list the "
+                  "block's first line (its whole text, if another block opens the same way) under not_factual with a reason starting \"example\".", ""]
+        prose += [f"- `{row['excerpt']}`: " + " / ".join(f"`{line}`" for line in row["lines"][:5]) for row in excerpts]
     prose += ["", "## Plain sentences with no claim", "",
               "Nothing in these marks a fact, so they block nothing. Read each once: add a claim for any that says what "
               "the code, a tool, a person or a run does or did.", ""]
@@ -557,7 +746,7 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
     _manifest(folder)
     return {"output_dir": str(folder), "bindings_match": report["bindings_match"], "claim_count": len(output),
             "unbound_factual_sentences": len(report["unbound_factual_sentences"]),
-            "refused_dismissals": len(refused), "plain_sentences": len(report["plain_sentences"])}
+            "refused_dismissals": len(refused), "unmatched_excerpts": len(excerpts), "plain_sentences": len(report["plain_sentences"])}
 
 
 def _structure(text: str) -> dict:

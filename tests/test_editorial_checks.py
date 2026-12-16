@@ -50,6 +50,17 @@ def test_invalid_numeric_citation_groups_are_reported_without_expansion(citation
     assert result["metrics"]["recognized_body_citations"] == [1]
 
 
+def test_superscript_citations_are_resolved_and_exponents_are_not():
+    """Fable review 6f: ^99^ to a missing reference passed, and every reference looked uncited."""
+    text = ("# Article\nA source says so.^1^ Another tool^2–3^ agrees, over 5 m^2^ and 10^6^ runs in log^9^ n or (a+b)^9^ time.{}\n"
+            "# References\n[1] A\n[2] B\n[3] C\n")
+    result = editorial.check_manuscript(text.format(""))
+    assert result["metrics"]["recognized_body_citations"] == [1, 2, 3] and not codes(result)
+    assert "citation_without_reference" in codes(editorial.check_manuscript(text.format("^99^")))
+    note = editorial.check_manuscript(text.format("^[3]^"))["structural_findings"]
+    assert [row["code"] for row in note] == ["invalid_numeric_citation"] and "footnote" in note[0]["detail"]
+
+
 def test_valid_numeric_groups_and_adjacent_citations_remain_supported():
     result = editorial.check_manuscript(
         "# Article\nSources [1][2], [1, 2–3], and [2; 3].\n"

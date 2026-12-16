@@ -66,9 +66,21 @@ def _references(text: str) -> list[dict]:
             for i, m in enumerate(starts)]
 
 
+# `word.^6^` and `word^6^` cite reference 6; `m^2^`, `10^6^`, `log^2^` and `(a+b)^2^` are exponents.
+# `^[6]^` opens a Pandoc inline note.
+SUPERSCRIPT = re.compile(r"(?:(?<=[.,;:!?\"'”’])|\b([A-Za-z]{3,}))\^([0-9][0-9,;\s\-–]*)\^")
+EXPONENT_WORDS = {"log", "sin", "cos", "tan", "exp", "chi", "sec", "second", "seconds", "minute", "minutes", "hour", "hours",
+                  "meter", "meters", "metre", "metres", "pixel", "pixels", "byte", "bytes"}
+INLINE_NOTE = re.compile(r"\^\[[0-9][0-9,;\s\-–]*\]\^?")
+
+
 def _citations(text: str) -> tuple[set[int], list[dict]]:
     """Read bounded numeric groups and report groups that cannot be validated."""
     labels, findings = set(), []
+    for match in INLINE_NOTE.finditer(text):
+        findings.append({"code": "invalid_numeric_citation", "citation": match[0],
+                         "detail": f"{match[0]} exports as a footnote, not a citation; write {match[0].strip('^')}."})
+    text = SUPERSCRIPT.sub(lambda m: m[0] if (m[1] or "").casefold() in EXPONENT_WORDS else f"{m[1] or ''}[{m[2]}]", text)
     for match in re.finditer(r"\[((?:[0-9,; \t\-–*_]|\n(?![ \t]*\n))+)\]", text):
         if not re.search(r"[0-9]", match[1]):
             continue

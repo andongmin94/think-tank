@@ -171,13 +171,16 @@ def check(root: Path, record_path: Path, output_dir: Path) -> dict:
              (" Select an approved photograph for each named author." if name == "author_photo" else ""))
 
     review = selected("scientific_review", document=True) or {}
-    recommendation = review.get("recommendation")
-    review_current = bool(hashes["manuscript"] and review.get("manuscript_sha256") == hashes["manuscript"] and
+    # review/review.json (references/research-and-review.md) or an earlier preparation record.
+    recommendation = review.get("publication_recommendation", review.get("recommendation"))
+    reviewed = review.get("reviewed_sha256", review.get("manuscript_sha256"))
+    defects = [review[name] for name in ("essential_defects", "essential_errors") if name in review]
+    review_current = bool(hashes["manuscript"] and reviewed == hashes["manuscript"] and
                           review.get("venue_id") == supplied["venue_id"] and
                           all(hashes[name] and review[name + "_sha256"] == hashes[name]
                               for name in ("docx", "pdf") if name + "_sha256" in review))
-    scientific_passed = bool(review_current and recommendation == "consider_submission" and review.get("essential_errors") == [])
-    item("scientific_recommendation", scientific_passed, "A supplied scientific assessment must cover this exact manuscript and venue, match any explicitly reviewed DOCX/PDF hashes, recommend consideration, and record no essential errors. No new review is performed.")
+    scientific_passed = bool(review_current and recommendation in {"accept", "consider_submission"} and defects and all(row == [] for row in defects))
+    item("scientific_recommendation", scientific_passed, "A supplied scientific assessment must cover this exact manuscript and venue, match any explicitly reviewed DOCX/PDF hashes, recommend it (accept), and record no essential defects. No new review is performed.")
     for path, expected_hash in snapshots.items():
         if (digest_file(path) if path.is_file() else None) != expected_hash:
             raise ValueError("An input changed while reconciling final preparation")

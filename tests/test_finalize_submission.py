@@ -182,6 +182,17 @@ def test_confirmed_bundle_files_must_match_the_checked_source_and_exports(prepar
     assert "selected_files" in report["pending"] and not report["submission_ready"]
 
 
+@pytest.mark.parametrize("verdict,defects,passed", [
+    ("accept", [], True), ("accept", [{"id": "E1"}], False), ("minor_revision", [], False),
+    ("accept", None, False), ("accept", {}, False)])
+def test_the_documented_review_record_is_read(prepared, tmp_path, verdict, defects, passed):
+    root, record, _ = prepared
+    put(root / "scientific.json", {"venue_id": "ieee-software", "reviewed_sha256": sha(root / "raw/article.md"),
+                                   "publication_recommendation": verdict, "essential_defects": defects})
+    result = finalizer.check(root, record, tmp_path / "final")
+    assert result["scientific_content"]["consider_submission"] is passed
+
+
 def test_old_scientific_review_is_not_assigned_to_changed_manuscript(prepared, tmp_path):
     root, record, _ = prepared
     put(root / "raw/article.md", "Changed scientific manuscript.")

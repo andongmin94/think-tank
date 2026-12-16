@@ -8,7 +8,7 @@ Interview only when the user is an author or maintainer of the inspected project
 
 ## Prepare questions from evidence gaps
 
-After reading the repository and drafting the outline, list the places where the article needs a reason or experience the records cannot supply. Ask 5–8 short, specific questions anchored to verified evidence, for example:
+After the [study design](study-design.md) has been challenged and before drafting, list the places where the article needs a reason or experience the records cannot supply. Ask 5–8 short, specific questions anchored to verified evidence, for example:
 
 - "Commit 09ba995 adopted a framework-first design and fddec97 removed it twelve days later. What made you reverse it?"
 - "Which bug or incident cost you the most time, and what did you change afterwards?"

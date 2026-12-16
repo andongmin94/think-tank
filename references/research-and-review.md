@@ -3,10 +3,10 @@
 ## Make the additional value inspectable
 
 - Pick a question the material can answer and a decision that matters to the intended reader. Read enough to establish central behavior, normal reachability, guards, counterexamples and boundaries. Record why cases were chosen. A bounded source construction can be valuable without being an execution, exhaustive survey or prevalence evidence.
-- If angles compete, use the worked example in [contribution-selection.md](contribution-selection.md). Reuse retained reading and witnesses to drop unsupported or low-value questions before writing.
+- If angles compete, compare them as in [study-design.md](study-design.md). Reuse retained reading and witnesses to drop unsupported or low-value questions before writing.
 - Test the contribution against the closest existing method at its strongest (guarantees, assumptions), applied fairly to the same cases. Say what it already establishes, what the article adds, and whether that changes a decision. Agreement with established guidance is a result; never weaken a baseline to manufacture novelty.
 - State the supported result and the reader's decision plainly before committing to a full article. A narrow case justifies an integration lesson only if it differs from a polished restatement of familiar advice. If value stays unclear, narrow or reconsider; accurate citations and a filled template are not a submission recommendation.
-- Separate source-declared behavior, static and executed observations, interpretation and hypothetical applications. A recorded expectation does not establish runtime harm; a worked policy is not an implemented, safe or effective fix. Keep two ceilings apart: what the project could support with more evidence (a measurement, users, an interview), and what this run's evidence supports. Missing external evidence or an inaccessible paper limits this run, not the project; but when this run's evidence caps the verdict, say so early ([evidence ceiling](repository-to-draft.md#2-precedents-ceiling-and-venue)) instead of discovering it in review.
+- Separate source-declared behavior, static and executed observations, interpretation and hypothetical applications. A recorded expectation does not establish runtime harm; a worked policy is not an implemented, safe or effective fix. Keep two ceilings apart: what the project could support with more evidence (a measurement, users, an interview), and what this run's evidence supports. Missing external evidence or an inaccessible paper limits this run, not the project; but when this run's evidence caps the verdict, say so in the [study design](study-design.md) instead of discovering it in review.
 
 Revisions should fix real inference or adoption problems: a missing premise, unfair comparison, unexplained state transition, ambiguous result, needed failure condition, or unlocatable evidence. A new study (execution, another independent case, measurements, a maintainer response) is different. More prose, checks or a higher rating are not new evidence.
 
@@ -14,7 +14,7 @@ Revisions should fix real inference or adoption problems: a missing premise, unf
 
 Abstract: the problem, what was actually done, the supported result, why it changes a decision. Call a static study static; do not turn the conclusion into a catalogue of unclaimed discoveries. Introduce concrete actors, state changes and consequences before abstractions (e.g., membership, restoration authority). Use technical terms for precision; word lists and AI-detection scores establish neither authorship nor quality.
 
-Add these reader-facing questions to the one self-review ([writing-quality.md](writing-quality.md#self-review-before-verification)); then verify claims blind ([claim-verification.md](claim-verification.md)) and freeze for independent review:
+Before freezing the draft for review, read it once with these questions and fix what fails:
 
 - Can the venue's intended reader restate the problem, principal result, added value over existing work and practical consequence?
 - Lead with source findings and the conditions under which they hold; cut openings that defend an interpretation before its evidence.
@@ -35,8 +35,8 @@ The venue-required AI-use acknowledgment names the actual tool, affected materia
 Judge the strongest useful manuscript the inspected project and primary evidence support, and its actual fit for the selected venue. Criteria are review dimensions, not numerical targets, publisher peer review or an acceptance predictor.
 
 - Needed: a worthwhile supported contribution, adequate evidence, a coherent argument for the intended reader. No detected error is not enough.
-- Material difficulty understanding the central result, or repetition obscuring its value, warrants `revise_before_submission` even with correct claims.
-- The quality target is an internal recommendation to publish as written; minor revision falls short. Decide whether claims and venue need further central evidence, a consequential comparison, a redesigned study or substantial rewriting, versus localized corrections. Execution restrictions or narrow scope do not make an essential gap nonblocking; a static method does not automatically need experiments for every bounded claim.
+- Material difficulty understanding the central result, or repetition obscuring its value, warrants `major_revision` even with correct claims.
+- Decide whether claims and venue need further central evidence, a consequential comparison, a redesigned study or substantial rewriting, versus localized corrections. Execution restrictions or narrow scope do not make an essential gap nonblocking; a static method does not automatically need experiments for every bounded claim.
 
 | Criterion | What the reviewer judges |
 | --- | --- |
@@ -52,21 +52,30 @@ Judge the strongest useful manuscript the inspected project and primary evidence
 
 ## One independent review
 
-Give a separate reviewer, in a fresh context (a new subagent, not this conversation), the complete frozen article, the source snapshot, the history folder, saved documentation pages and primary bodies, exact exported files when layout is in question, and this rubric. Withhold the author's research notes, self-review, claim ledger, verification results, prior reviews, ratings, desired scores and preferred winners unless the user asked for a comparison needing them. The reviewer checks the claims against the sources, not the author's account of them. Record the reviewer's model; when it is the same model family as the author (and, if so, as the studied code's AI co-author), say so in the review record.
+Give a separate reviewer, in a fresh context (a new subagent, not this conversation), the complete frozen article, the source snapshot, the history folder, saved documentation pages and primary bodies, the run scripts and logs, exact exported files when layout is in question, and this rubric. Withhold the author's research notes, the study design and its challenge, the claim ledger, prior reviews, ratings, desired scores and preferred winners unless the user asked for a comparison needing them. Record the reviewer's model; when it is the same model family as the author (and, if so, as the studied code's AI co-author), say so in the review record.
 
-- One bounded pass of complementary scrutiny: no automatic model-to-model revision loop; two agreeing models do not establish research validity.
-- Review argument and reader comprehension directly; never ask the critic to make the article seem human-written.
-- Name a specific second model only when its actual use is established.
+Tell the reviewer to work in this order:
 
-Save the single assessment as `review/review.json` (a `review.md` rendering is optional), with `reviewed_file`, `reviewed_sha256`, `publication_recommendation`, `as_written_publication_target_met`, `no_major_revision_target_met`, `recommendation`, `recommendation_reason`, `criteria` (one object per criterion), `essential_defects` and `localized_corrections`. Later comparisons read these fields.
+1. **Argument first.** Before reading the related-work passages, name the strongest alternative a competent reader would propose and the result that would overturn the conclusion. Does the article deal with both?
+2. **Own search.** Look for closer earlier work by problem, by result and by mechanism, recent preprints included, and log each query, where it ran and what was opened. Do not rely on the author's saved pages alone.
+3. **Evidence.** Check the central claims and each table against the sources and logs, and ask which condition of the runs is missing. In a drafting run, sentence-by-sentence verification follows the revision; do not spend the review on it.
 
-The single assessment:
+One bounded pass: no automatic model-to-model revision loop, and two agreeing models do not establish validity. Never ask the critic to make the article seem human-written.
 
-- covers all nine criteria with uncertainty, short literal article anchors, evidence-based reasons and consequential remaining improvements;
-- leads with internal `publication_recommendation` and `as_written_publication_target_met`; `no_major_revision_target_met` is a separate diagnostic;
-- keeps the separate `recommendation` (`consider_submission`, `revise_before_submission`, `not_recommended`) for preparation tools, explaining submission suitability for the audience and article category;
-- lists essential factual, citation or source defects separately; any one blocks an unqualified recommendation to consider submission;
-- separates blocking issues from useful future research, without manufacturing observations or novelty.
+Save the assessment as `review/review.json` (a `review.md` rendering is optional):
+
+```json
+{"reviewed_file": "review/paper-reviewed.md", "reviewed_sha256": "…", "venue_id": "ieee-software", "reviewer_model": "…",
+ "publication_recommendation": "major_revision", "recommendation_reason": "…",
+ "searches": [{"query": "…", "where": "…", "date": "…", "found": []}],
+ "criteria": {"contribution": {"assessment": "…", "anchors": ["…"], "uncertainty": "…", "remaining_improvements": ["…"]}},
+ "essential_defects": [{"id": "E1", "location": "…", "defect": "…", "needs": "evidence"}],
+ "localized_corrections": [{"id": "L1", "location": "…", "correction": "…"}]}
+```
+
+- `criteria` covers all nine, with short literal article anchors and evidence-based reasons.
+- `essential_defects` stand between the article and a recommendation to publish; `needs` is `wording` or `evidence`. One that needs evidence, a consequential comparison or a rewritten argument means at least `major_revision`.
+- Separate blocking issues from useful future research, without manufacturing observations or novelty.
 
 | Internal publication recommendation | Meaning for the exact reviewed article |
 | --- | --- |
@@ -75,25 +84,29 @@ The single assessment:
 | `major_revision` | At least one such substantive change is needed before recommending publication; state the unmet need and why it matters to the current claim. |
 | `reject` | Contribution, evidence or venue fit does not justify recommending publication; distinguish a different study from revising this article. |
 
-- `as_written_publication_target_met`: true only for `accept`. `no_major_revision_target_met`: true only for `accept` or `minor_revision`.
-- No label is a publisher decision, first-round acceptance prediction or probability.
-- Older reviews without these judgments stay unassessed against the stronger target; never relabel a legacy `consider_submission` or passing format/final-preparation report as meeting it.
+No label is a publisher decision, an acceptance prediction or a probability. Give no scores unless asked; a score change between runs proves neither improvement nor deterioration. Keep the original assessment and its hashes, and never call a replacement reviewer for a preferred result.
 
-Scores are optional (when useful or requested): integers 0–10 on all nine criteria, with uncertainty and evidence. They never set readiness by threshold or override an essential defect. A displayed mean uses all nine unrounded scores, no favorable subset. Keep the original assessment and reviewed article/output hashes, scored or not. One-pass reviewers are not a controlled paired comparison; a score change proves neither improvement nor deterioration, and score trends across runs are not the measure of a skill change (use the verifier test set in `dev/benchmark/` for factual accuracy). Never call a replacement reviewer for a preferred result.
-
-Agent review is separate from human author approval and publisher peer review. If it is unavailable or interrupted, report its actual status; never invent an assessment or pass off self-review as independent. Keep outcomes separate ([delivery record](#evidence-and-delivery-record)). After the one review, deliver and stop rewriting or rating, except the single revision below for drafting requests.
+Agent review is separate from human author approval and publisher peer review. If it is unavailable or interrupted, report its actual status; never invent an assessment or pass off self-review as independent. Keep outcomes separate ([delivery record](#evidence-and-delivery-record)). When only a review was requested, deliver it and stop.
 
 ## One revision after review (drafting requests)
 
-When the user asked for a draft, make exactly one revision after the review, then stop:
+When the user asked for a draft, make one revision after the review, then verify and deliver it:
 
-- Keep the reviewed draft, its hash and the review unchanged; write the revision as a new file.
-- Make every localized correction the review identifies that retained evidence supports: wrong or stretched claims, table cells not backed by an actual run, numbers mixing gross and net or including generated files, quotations stretched beyond their words, missing baselines, rule violations, placeholders, unclear structure. Re-verify each changed claim against its source, log or interview record.
-- When the review says a claim about another tool or a commit is wrong or out of date, recheck its source (current official page, the commit's diff) in the revision; leave it open only if the source cannot be retrieved, and say so.
-- Never add unsupported claims to satisfy a reviewer. A change needing new evidence (measurement, interview answer, unreadable source) stays an explicit open item.
-- Log each finding with the change made or why it stays open.
-- Send the revision's added or changed claims to the blind verifier ([claim-verification.md](claim-verification.md#4-after-the-revision)) and resolve its findings. This is a factual recheck, not a second review.
-- Rerun deterministic checks (preflight, editorial checks, evidence ledger) on the revision. No second review or self-rerating; report the revision as unreviewed (but verified) unless the user asks for another review.
+- Before the review, copy the draft to `review/paper-reviewed.md`; keep that copy, its hash and the review unchanged, and revise `paper.md`.
+- **Defects that need evidence.** If the user has authorized execution, run **one** round for the essential ones: extend the measurement plan, run it, keep every log, and rewrite the affected argument around the result, also when it goes against the article. The round settles those defects; it is not a new study. If execution is not authorized, or the round would be large, leave the defect open, narrow the claim it concerns, and write the proposed experiment for the delivery note.
+- **Defects that need wording.** Make every correction the retained evidence supports: stretched claims, unfair or missing comparisons, work the reviewer found (read it first), numbers mixing gross and net, missing baselines, unclear structure. When the review calls a claim about another tool or a commit wrong, recheck its source.
+- Cut what the review showed to be beside the point; do not answer an objection with more defensive prose. Never add an unsupported claim to satisfy a reviewer, and say why when you disagree with one.
+- Record each essential defect in `review/resolutions.json`, and every finding in `review/change-log.md`:
+
+```json
+[{"finding": "E1", "status": "fixed", "quote": "the sentence in the revision that settles it", "change": "…"},
+ {"finding": "E2", "status": "cut", "quote": "the text that is gone"},
+ {"finding": "E3", "status": "open", "change": "why, and the experiment that would settle it"}]
+```
+
+The bundle checks that a `fixed` quote is in the manuscript and a `cut` one is not, lists `open` ones as missing evidence, and shows the person every defect the author closed. Quote whole sentences, and bring the quotes up to date if verification changes them. With several reviews, add `"review": "<path>"` to each entry.
+
+Then verify the revised text ([claim-verification.md](claim-verification.md)). Report the revision as verified but not reviewed again unless the user asks for another review.
 
 ## Evidence and delivery record
 

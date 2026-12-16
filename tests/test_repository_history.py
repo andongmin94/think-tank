@@ -91,8 +91,142 @@ def test_factual_sentences_without_a_claim_are_reported():
             "```ts\nconst x = 1\n```\n\n## References\n\n[1] Something 2026.\n")
     found = workspace.factual_sentences(text)
     assert found == ["Commit abc1234 removed the lock.", "It has `src/journal.ts` and 20 tests.",
-                     "| dpkg | Keeps `conffiles` 2 ways |"]
+                     "| Bun | One parent level |", "| dpkg | Keeps `conffiles` 2 ways |", "[1] Something 2026."]
     assert workspace._unbound(text, ["Commit abc1234 removed the lock"]) == found[1:]
+
+
+def test_text_after_the_references_and_each_reference_are_listed():
+    """Fable review 6a: an appendix after References and an invented reference passed unseen."""
+    text = ("# T\n\nPlain words.\n\n## References\n\n[1] A. Author, \"A Title,\" 2020. Accessed Dec. 1.\n\n"
+            "[2] B. Writer, \"Other,\" 2021.\n\n## Appendix\n\nIn 9999 runs the tool was correct.\n")
+    entries = ['[1] A. Author, "A Title," 2020. Accessed Dec. 1.', '[2] B. Writer, "Other," 2021.']
+    assert workspace.factual_sentences(text) == ["In 9999 runs the tool was correct.", *entries]
+    assert workspace._unbound(text, ["In 9999 runs the tool was correct.", entries[0]]) == [entries[1]]
+    assert workspace._unbound(text, ["In 9999 runs the tool was correct.", "\n\n".join(entries)]) == entries
+
+
+def test_code_excerpts_are_compared_with_the_cited_sources():
+    source = "def f(x):\n    # Persist the result before the write.\n    record(x)\n    log(x)\n    return write(x)\n"
+    good = "```python\n# tool.py, f\ndef f(x):\n  # Persist the result\n  # before the write. …\n  record(x)\n  … return write(x)\n```\n"
+    assert workspace.unmatched_excerpts(good, [source]) == []
+    changed = workspace.unmatched_excerpts(good.replace("record(x)", "records(x)"), [source])
+    assert [(row["excerpt"], row["lines"]) for row in changed] == [("# tool.py, f", ["records(x)"])]
+    # A dropped or moved line needs its mark.
+    assert workspace.unmatched_excerpts("```python\nrecord(x)\nreturn write(x)\n```\n", [source])
+    assert workspace.unmatched_excerpts("```python\nrecord(x)\n…\nreturn write(x)\n```\n", [source]) == []
+    log = "python tool.py --force\n3 files restored\n\"a\": 1\n\"a\": 2\n"
+    assert workspace.unmatched_excerpts("```console\n$ python tool.py --force\n3 files restored\n```\n", [log]) == []
+    assert workspace.unmatched_excerpts('```diff\n@@ -1 +1 @@\n-"a": 1\n+"a": 2\n```\n', [log]) == []
+
+
+def test_dismissing_one_invented_block_does_not_clear_another(tmp_path):
+    paper, ledger = tmp_path / "paper.md", tmp_path / "claims.json"
+    paper.write_text('It has 3 files.\n\n```json\n{\n"a": 1\n}\n```\n\n```json\n{\n"b": 2\n}\n```\n', encoding="utf-8")
+    value = {"manuscript": "paper.md", "claims": [{"id": "C1", "kind": "derived", "claim": "c", "sources": [],
+                                                   "manuscript_quote": "It has 3 files."}],
+             "not_factual": [{"sentence": "{", "reason": "example: invented"}]}
+    ledger.write_text(json.dumps(value), encoding="utf-8")
+    assert workspace.evidence(tmp_path, ledger, tmp_path / "e1")["unmatched_excerpts"] == 2
+    value["not_factual"][0]["sentence"] = '{ "a": 1 }'
+    ledger.write_text(json.dumps(value), encoding="utf-8")
+    assert workspace.evidence(tmp_path, ledger, tmp_path / "e2")["unmatched_excerpts"] == 1
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("## Results\nIn 9 runs it failed.\n", ["In 9 runs it failed."]),
+    ("![x](a.png)\nFigure 1. In 9 runs it failed.\n", ["In 9 runs it failed."]),
+    ("1. Open the 2 journals.\n2. Compare the 3 files.\n", ["Open the 2 journals.", "Compare the 3 files."]),
+    ("> The tool keeps\n> 3 files.\n", ["The tool keeps 3 files."]),
+    ("**It keeps 3 files.** Version 4 keeps 5.\n", ["**It keeps 3 files.**", "Version 4 keeps 5."]),
+    ("- It keeps 3 files.\n\n    ```\n    x = 1\n    ```\n", ["It keeps 3 files."]),
+    ("It keeps 3 files.[1] A developer reads them.\n", ["It keeps 3 files.[1]"]),
+    ("## References\n\n1. J. Invented, \"Paper,\" 2031.\n2. K. Other, 2030.\n", ['1. J. Invented, "Paper," 2031.', "2. K. Other, 2030."]),
+    ("## Bibliography\n\n- [1] J. Fake, \"Invented,\" 2031.\n", ['[1] J. Fake, "Invented," 2031.']),
+    ("**References**\n\nFake, J. Invented. 2031.\n\nOther, K. 2030.\n", ["Fake, J. Invented. 2031.", "Other, K. 2030."])])
+def test_ordinary_markdown_shapes_are_read(tmp_path, text, expected):
+    assert workspace.factual_sentences(text) == expected
+    paper, claims = tmp_path / "p.md", tmp_path / "c.json"
+    paper.write_text(text, encoding="utf-8")
+    claims.write_text(json.dumps([{"id": f"V{i}", "claim": "Frontron works.", "manuscript_quote": quote}
+                                  for i, quote in enumerate(expected)]), encoding="utf-8")
+    assert workspace.check_claims(paper, [claims])["verified"] is True
+
+
+def test_changed_column_names_and_citations_reopen_what_was_checked(tmp_path):
+    paper, new, sent = tmp_path / "p.md", tmp_path / "new.json", tmp_path / "sent.json"
+    text = "It keeps 3 files [1].\n\n| Tool | Loses edits |\n| --- | --- |\n| Copier | Yes |\n"
+    paper.write_text(text, encoding="utf-8")
+    new.write_text(json.dumps([{"id": "V1", "claim": "Copier loses edits.", "manuscript_quote": "| Copier | Yes |"},
+                               {"id": "V2", "claim": "Frontron keeps 3 files.", "manuscript_quote": "It keeps 3 files"}]),
+                   encoding="utf-8")
+    assert workspace.check_claims(paper, [new], output=sent)["verified"] is True
+    rows = json.loads(sent.read_text(encoding="utf-8"))
+    assert rows[0]["sentences"] == ["| Copier | Yes |", "| Tool | Loses edits |"]
+    quotes, recorded = [row["manuscript_quote"] for row in rows], {s for row in rows for s in row["sentences"]}
+    assert workspace._unbound(text, quotes, recorded) == []
+    assert workspace._unbound(text.replace("Loses", "Keeps"), quotes, recorded) == ["| Tool | Keeps edits |"]
+    assert workspace._unbound(text.replace("[1]", "[7]"), quotes, recorded) == ["It keeps 3 files [7]."]
+
+
+def test_latex_manuscripts_have_only_their_quotes_checked(tmp_path):
+    paper, claims = tmp_path / "p.tex", tmp_path / "c.json"
+    paper.write_text("\\documentclass[11pt]{article}\n\\section{Intro} It keeps 3 files.\n", encoding="utf-8")
+    entry = {"id": "V1", "claim": "Frontron keeps 3 files.", "manuscript_quote": "It keeps 3 files."}
+    claims.write_text(json.dumps([entry]), encoding="utf-8")
+    report = workspace.check_claims(paper, [claims])
+    assert report["verified"] is True and report["sentences_compared"] is False
+    claims.write_text(json.dumps([{**entry, "manuscript_quote": "It keeps 4 files."}]), encoding="utf-8")
+    assert workspace.check_claims(paper, [claims])["verified"] is False
+
+
+@pytest.mark.parametrize("sentence,novel", [
+    ("To our knowledge, nobody has compared such journals.", True), ("This is the first study of it.", True),
+    ("We found no study that compares them.", True), ("It has not been published before.", True),
+    ("The option is new in npm 9.", False), ("The first to finish wins the lock.", False)])
+def test_novelty_wording(sentence, novel):
+    assert bool(workspace.NOVELTY.search(sentence)) is novel
+
+
+def test_a_novelty_statement_cannot_pass_as_a_description(tmp_path):
+    """Fable review 5: "What we add is a comparison" was verified as "the runs compare ..."."""
+    paper, claims = tmp_path / "p.md", tmp_path / "c.json"
+    paper.write_text("What we add is a comparison of journals.\n", encoding="utf-8")
+    entry = {"id": "V1", "claim": "The Frontron runs compare journals.", "manuscript_quote": "What we add is a comparison of journals."}
+    claims.write_text(json.dumps([entry]), encoding="utf-8")
+    assert "type novelty" in workspace.check_claims(paper, [claims])["problems"][0]["problems"][0]
+    claims.write_text(json.dumps([entry, {**entry, "id": "V2", "type": "novelty",
+                                          "claim": "No earlier work compares such journals."}]), encoding="utf-8")
+    assert workspace.check_claims(paper, [claims])["verified"] is True
+    claims.write_text(json.dumps([{**entry, "type": "novelty"}]), encoding="utf-8")
+    assert "not describe the work" in str(workspace.check_claims(paper, [claims])["problems"])
+    paper.write_text('## References\n\n[1] J. Li, "A Novel Approach," 2020.\n', encoding="utf-8")
+    claims.write_text(json.dumps([{"id": "V3", "type": "reference", "claim": "J. Li wrote A Novel Approach in 2020.",
+                                   "manuscript_quote": '[1] J. Li, "A Novel Approach," 2020.'}]), encoding="utf-8")
+    assert workspace.check_claims(paper, [claims])["verified"] is True
+    sentence = "What we add is a comparison of journals."
+    assert "novelty" in workspace._dismissal_problem(sentence, "author statement: ours", set(), sentence)
+
+
+def test_a_superscript_citation_ends_its_sentence():
+    assert workspace.factual_sentences("npm runs 3 scripts.^6^ Copier runs 2.\n") == ["npm runs 3 scripts.^6^", "Copier runs 2."]
+    assert workspace.factual_sentences("It runs 3 scripts.^1,2–4^ Copier runs 2.\n")[1] == "Copier runs 2."
+
+
+def test_a_scope_word_or_a_changed_remainder_needs_its_own_claim(tmp_path):
+    sentence = "On every platform and version, recovery restored the listed files."
+    assert workspace._unbound(sentence, ["recovery restored the listed files"]) == [sentence]
+    # The same quote in a sentence that changed around it: covered only if the verifier saw this version.
+    paper, sent, new = tmp_path / "p.md", tmp_path / "sent.json", tmp_path / "new.json"
+    entry = {"id": "V1", "claim": "Frontron restored 4 files.", "manuscript_quote": "recovery restored the 4 listed files"}
+    paper.write_text("In our runs, recovery restored the 4 listed files.\n", encoding="utf-8")
+    new.write_text(json.dumps([entry]), encoding="utf-8")
+    assert workspace.check_claims(paper, [new], output=sent)["verified"] is True
+    assert json.loads(sent.read_text(encoding="utf-8"))[0]["sentences"] == ["In our runs, recovery restored the 4 listed files."]
+    paper.write_text("In most projects, recovery restored the 4 listed files. Copier has 2 modes.\n", encoding="utf-8")
+    new.write_text(json.dumps([{"id": "V2", "claim": "Copier has 2 modes.", "manuscript_quote": "Copier has 2 modes."}]),
+                   encoding="utf-8")
+    assert workspace.check_claims(paper, [new], earlier=[sent])["uncovered_sentences"] == [
+        "In most projects, recovery restored the 4 listed files."]
 
 
 @pytest.mark.parametrize("sentence,listed", [
@@ -194,7 +328,8 @@ def test_a_failed_claim_check_leaves_no_list_to_send(tmp_path):
     assert workspace.main(command) == 1 and not send.exists()
     entry["claim"] = "Every Frontron run ends."
     draft.write_text(json.dumps([entry]), encoding="utf-8")
-    assert workspace.main(command) == 0 and json.loads(send.read_text(encoding="utf-8")) == [entry]
+    assert workspace.main(command) == 0 and json.loads(send.read_text(encoding="utf-8")) == [
+        {**entry, "sentences": ["Every run ends."]}]
     assert workspace.main(command) == 2  # A list that was sent is never replaced.
 
 

@@ -22,11 +22,11 @@ Factual accuracy is checked separately, by a verifier who did not write the draf
 
 ## Compare real alternatives
 
-- Start from the **job**, and search per **mechanism** as well as for the whole tool: for each mechanism the article presents, who else solves that sub-problem, in any ecosystem or older practice? Record the closest ones before choosing the venue ([repository-to-draft.md](repository-to-draft.md#2-precedents-ceiling-and-venue)). Reviewers reject comparisons that omit the strongest precedent.
+- Start from the **job**, and search per **mechanism** as well as for the whole tool: for each mechanism the article presents, who else solves that sub-problem, in any ecosystem or older practice? The search, yours and the challenger's, is part of the [study design](study-design.md). Reviewers reject comparisons that omit the strongest precedent.
 - For each main decision, state in one sentence what is new here and what is not.
 - Compare two or three alternatives practitioners actually use on the same few criteria: what each costs, what it guarantees, when it is the better choice. Every table cell is a claim and goes to the verifier.
 - Say when the described approach is the wrong choice.
-- A table of documentation-only cells is weak. When execution is authorized, run at least one alternative on the same input ([measurement.md](measurement.md)); otherwise say the comparison is from documentation.
+- A table of documentation-only cells is weak. When execution is authorized, run the strongest alternative on the same input ([measurement.md](measurement.md)); otherwise say the comparison is from documentation.
 - A claim about another tool rests on its current official documentation, including the limits it states, not on the project's own notes. When they disagree, give the version each describes.
 
 ## Write lessons that could only come from this work
@@ -37,8 +37,11 @@ Factual accuracy is checked separately, by a verifier who did not write the draf
 
 ## Say what a reviewer will check
 
-- Copy each reference's title, authors and date from the page itself. Never derive a person's name from an account name: cite a repository under the account or organization name as shown (for example `octocat`) until the authors confirm another.
+- Copy each reference's title, authors and date from the page itself, and save the text of that page when you read it: each entry needs a source line in the ledger. Never derive a person's name from an account name: cite a repository under the account or organization name as shown (for example `octocat`) until the authors confirm another.
 - If the studied code was written with an AI assistant (commit trailers, bot authors; the history report counts them repository-wide and per followed path), name it; if it is the same model family that drafts the article, say so.
+- State the authors' relation to the studied project (maintainer, contributor, employer, none), and where a reader gets the code, run scripts and data. Ask the user for the relation, or leave it as an open item; never guess it.
+- "We" speaks for the human authors. Do not write what they know, believe or saw ("we know of no user who …") unless they told you; state what the records show instead.
+- Copy a code excerpt from its source, marking omissions with `…`; the evidence check compares its lines. Never simplify one silently.
 - Say whether the described behaviour is released (latest published version, changelog "Unreleased").
 - Words like "always", "never", "every", "nothing" and "guarantees" claim every path, including interruption, retries and errors. Narrow them to the conditions the code covers.
 
@@ -48,16 +51,6 @@ Factual accuracy is checked separately, by a verifier who did not write the draf
 - Give each section one point. Cut sidebars and lists that repeat the body.
 - Keep limitations specific and near the claims they qualify. Attach each example to the point it actually shows.
 
-## Self-review before verification
+## Before you freeze the draft
 
-This is the one author pass before the draft is verified and frozen ([research-and-review.md](research-and-review.md#write-for-a-reader-then-freeze) adds the reader-facing questions). Record each answer with the sentence that settles it in `checks/self-review.md`:
-
-1. **Concreteness:** does each main section show a concrete artefact with a precise source?
-2. **Mechanism:** is there a figure or excerpt that shows it?
-3. **Precedents:** are the closest precedents per mechanism compared, with what is new and when not to use this approach?
-4. **Lessons:** does each pass the "different project" test, with one action and its basis?
-5. **Disclosure:** are commit selection, AI co-authorship and release status stated?
-6. **Scope words:** does each "always", "every" or "never" hold on every path?
-7. **Fit:** does each example show the point it is attached to?
-
-Revise for any "no" the evidence can fix; report remaining gaps rather than filling them with generic prose. Factual correctness is not on this list: it belongs to the verifier.
+An author who grades their own draft answers "yes" throughout, so check only what can be pointed at: each main section shows a concrete artefact with a precise source; a figure or excerpt shows the mechanism; each lesson names the condition this work revealed; commit selection and the relation, release, AI and data disclosures are there. The argument goes to the [independent reviewer](research-and-review.md#one-independent-review), the facts to the [verifier](claim-verification.md).
