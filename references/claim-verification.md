@@ -6,7 +6,7 @@ This is a factual check, not a review: it gives no verdict on contribution, writ
 
 ## 1. List the claims
 
-Write `checks/claims-to-verify.json`: a list of atomic claims, each one checkable on its own.
+Write `checks/claims-draft.json`: a list of atomic claims, each one checkable on its own.
 
 ```json
 [{"id": "V01", "claim": "Recovery checks every affected file before changing any file.",
@@ -24,13 +24,13 @@ Write `checks/claims-to-verify.json`: a list of atomic claims, each one checkabl
 
 Finish the claim ledger first. Every factual sentence needs its source there, or a `not_factual` entry, before a verifier runs: sources added afterwards are chosen to fit sentences that are already fixed, and they hide the ones that had none. After the revision, update the ledger before the revision pass.
 
-Check every list before you send it, recheck, revision and final lists included:
+Check every list, recheck, revision and final lists included. The command writes the verifier's file, `checks/claims-to-verify.json`, only when the list passes:
 
 ```sh
-python /path/to/think-tank/scripts/research_workspace.py check-claims --manuscript /work/repo-article/paper.md --ledger /work/repo-article/claims.json --claims /work/repo-article/checks/claims-to-verify.json
+python /path/to/think-tank/scripts/research_workspace.py check-claims --manuscript /work/repo-article/paper.md --ledger /work/repo-article/claims.json --claims /work/repo-article/checks/claims-draft.json --output /work/repo-article/checks/claims-to-verify.json
 ```
 
-It reports claims that lean on unseen text, hold too much for one entry, tell the verifier what to accept or quote text that is not in the manuscript, factual sentences no claim covers (`uncovered_sentences`), and factual sentences the ledger gives no source (`sentences_without_ledger_source`). Fix them and rerun; exit 1 means something is left. For a later list, name the lists already verified with `--earlier`, so their quotes count as coverage.
+It reports claims that lean on unseen text, hold too much for one entry, tell the verifier what to accept or quote text that is not in the manuscript, factual sentences no claim covers (`uncovered_sentences`), and factual sentences the ledger gives no source (`sentences_without_ledger_source`). Exit 1 means something is left and no file was written: fix it and rerun. Never write or copy the `claims-to-verify` file yourself, and start no verifier without it, however small the list. For a later list, name the lists already verified with `--earlier`, so their quotes count as coverage.
 
 ## 2. Run the verifier blind
 
@@ -67,7 +67,7 @@ Rerun the evidence check after the changes. Freeze only when every verifier you 
 
 ## 4. After the revision
 
-The independent review sees the frozen draft; the delivered article is the revision. Give the verifier the claims the revision added or changed, in a new `checks/claims-to-verify-revision.json`, and record its answers in `checks/claim-verification-revision.json`. Resolve and recheck them as in step 3. This is a factual recheck of changed sentences, not a second review.
+The independent review sees the frozen draft; the delivered article is the revision. Give the verifier the claims the revision added or changed, in a new list checked the same way (`--output checks/claims-to-verify-revision.json`, with the earlier lists under `--earlier`), and record its answers in `checks/claim-verification-revision.json`. Resolve and recheck them as in step 3. This is a factual recheck of changed sentences, not a second review.
 
 **Stop rule:** verification is finished only when no factual sentence changed after the last verifier pass. Any later edit to one, even of wording, goes through another small pass (`checks/claim-verification-final.json`). Make layout and style edits before the last pass.
 

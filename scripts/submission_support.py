@@ -8,10 +8,12 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 import shutil
 import sys
+import tarfile
 import zipfile
 import xml.etree.ElementTree as ET
 
@@ -547,7 +549,7 @@ def _witness_kinds(selections):
 
 
 def _repository_key(url):
-    return re.sub(r"(?:\.git)?/*$", "", url.strip()).casefold()
+    return re.sub(r"^git\+|(?:\.git)?/*$", "", url.strip()).casefold()
 
 
 def _captured_repository(source, root):
@@ -568,6 +570,41 @@ def _captured_repository(source, root):
                     return _repository_key(url)
         folder = folder.parent
     return None
+
+
+def _packed_repository(source):
+    """Repository that a saved npm package (.tgz) names as its own, or None."""
+    if source.suffix.casefold() != ".tgz":
+        return None
+    try:
+        with tarfile.open(source, "r:gz") as package:
+            for member in package:
+                if member.isfile() and member.name == "package/package.json" and member.size <= 1024 * 1024:
+                    named = json.loads(package.extractfile(member).read().decode("utf-8-sig")).get("repository")
+                    url = named.get("url") if isinstance(named, dict) else named
+                    return _repository_key(url) if isinstance(url, str) and url.strip() else None
+    except (tarfile.TarError, OSError, EOFError, ValueError, AttributeError):
+        return None
+    return None
+
+
+def _left_out(root, plan, selections):
+    """Working files the plan does not select, by top folder; captured repositories are skipped."""
+    chosen = {row["path"] for row in selections}
+    groups = {}
+    for folder, names, files in os.walk(root):
+        here = Path(folder)
+        captured = here != root and ("sources" in names and "repository.json" in files
+                                     or "commits" in names and "history.json" in files)
+        names[:] = [] if captured else sorted(n for n in names if not n.startswith(".") and n != "node_modules")
+        if captured:
+            continue
+        for name in sorted(files):
+            path = here / name
+            relative = path.relative_to(root).as_posix()
+            if relative not in chosen and not name.startswith(".") and path.resolve() != plan.resolve():
+                groups.setdefault(relative.split("/")[0] + "/" if "/" in relative else "", []).append(relative)
+    return groups
 
 
 def _long_third_party_quotes(selections):
@@ -652,6 +689,8 @@ def prepare_bundle(plan, root, output_dir):
         rights = row.pop("rights")
         bound = kinds.get(row["path"], set())
         captured = _captured_repository(row["source"], root)
+        if captured is None and studied is not None and _packed_repository(row["source"]) == studied:
+            captured = studied  # The project's own published package.
         row["subject"] = rights != "author" and captured is not None and captured == studied
         # Another project's code stays theirs, even when a measurement of ours cites it.
         foreign = captured is not None and captured != studied
@@ -733,8 +772,14 @@ def prepare_bundle(plan, root, output_dir):
     outside = [row["path"] for row in selections
                if not row["copied"] and not row["subject"] and row["path"] not in unnamed]
     if outside:
-        pending.append(f"{len(outside)} third-party source(s) recorded by hash, not copied; give readers the citation: "
-                       + ", ".join(outside))
+        pending.append(f"{len(outside)} third-party source(s) recorded by hash, not copied; give readers the citation, or set "
+                       "\"rights\": \"author\" on any that is your own: " + ", ".join(outside))
+    left_out = _left_out(root, plan, selections)
+    if left_out:
+        pending.append(f"{sum(map(len, left_out.values()))} working file(s) are not in this bundle because the plan does not "
+                       "select them; add any that coauthors or readers need (review, change log, notes, measurement plan): "
+                       + "; ".join(", ".join(paths) if len(paths) <= 5 else f"{group or 'top level'} ({len(paths)} files)"
+                                   for group, paths in sorted(left_out.items())))
     long_quotes = _long_third_party_quotes(selections)
     if long_quotes:
         pending.append(f"Shorten third-party quotes over {THIRD_PARTY_QUOTE_WORDS} words in the claim ledger before "
@@ -786,6 +831,7 @@ def prepare_bundle(plan, root, output_dir):
               "article_type": article_type or None, "draft_status": draft_status,
               "recommendation_status": recommendation,
               "guidance_status": guidance_status, "missing_evidence": missing, "page_findings": page_findings,
+              "not_selected": sorted(path for paths in left_out.values() for path in paths),
               "claim_verification": verification["counts"],
               "selected_files": records, "approval_files": approval_files, "supplied_declarations": declarations,
               "supplied_confirmations": confirmations, "declaration_status": declaration_status, "pending": pending,

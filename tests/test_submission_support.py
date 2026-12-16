@@ -785,3 +785,44 @@ def test_only_the_studied_projects_snapshot_is_copied(tmp_path):
     files[3]["rights"] = "third_party"
     left, pending = bundle("marked", repository="https://github.com/owner/tool")
     assert left == ["other/sources/a.cpp"] and "remove that mark" not in pending
+
+
+def test_the_checklist_names_working_files_the_plan_leaves_out(tmp_path):
+    """The d1ce41c bundle lacked the review and the change log, and nothing said so."""
+    root = tmp_path / "source"
+    for name in ("review/review.json", "review/change-log.md", "shot/sources/a.py", ".git/config", "shot/manifest.json",
+                 *(f"docs/{n}.txt" for n in range(6))):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("x", encoding="utf-8")
+    put(root / "shot/repository.json", {"repository_url": "https://github.com/owner/tool"})
+    put(root / "article.md", "# Article\n")
+    files = [{"role": "manuscript", "path": "article.md"}]
+    plan = {"venue_id": "ieee-software", "title": "Test case", "files": files}
+    report = support.prepare_bundle(put(root / "plan.json", plan), root, tmp_path / "one")
+    item = next(item for item in report["pending"] if "not in this bundle" in item)
+    assert item.startswith("8 working file(s)") and item.endswith("docs/ (6 files); review/change-log.md, review/review.json")
+    assert len(report["not_selected"]) == 8
+    files += [{"role": "review", "path": f"review/{n}"} for n in ("review.json", "change-log.md")]
+    files += [{"role": "notes", "path": f"docs/{n}.txt"} for n in range(6)]
+    report = support.prepare_bundle(put(tmp_path / "all.json", plan), root, tmp_path / "two")
+    assert report["not_selected"] == ["plan.json"] and (tmp_path / "two/files/review/change-log.md").is_file()
+
+
+def test_the_projects_own_npm_package_is_not_third_party(tmp_path):
+    import io
+    import tarfile
+    root = tmp_path / "source"
+    root.mkdir()
+    put(root / "article.md", "# Article\n")
+    for name, url in (("own", {"url": "git+https://github.com/Owner/tool.git"}), ("other", "https://github.com/else/tool"), ("odd", 3)):
+        data = json.dumps({"repository": url}).encode()
+        with tarfile.open(root / (name + ".tgz"), "w:gz") as package:
+            member = tarfile.TarInfo("package/package.json")
+            member.size = len(data)
+            package.addfile(member, io.BytesIO(data))
+    (root / "broken.tgz").write_bytes(b"no archive")
+    names = ("own", "other", "odd", "broken")
+    plan = {"venue_id": "ieee-software", "title": "Test case", "repository": "https://github.com/owner/tool", "files": [
+        {"role": "manuscript", "path": "article.md"}, *({"role": "evidence_witness", "path": n + ".tgz"} for n in names)]}
+    report = support.prepare_bundle(put(tmp_path / "plan.json", plan), root, tmp_path / "out")
+    assert [row["path"] for row in report["selected_files"] if row["copied"]] == ["article.md", "own.tgz"]

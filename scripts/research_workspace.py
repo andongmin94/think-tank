@@ -280,11 +280,45 @@ SCENARIO = re.compile(r"\b(?:imagine|suppose|consider|example|hypothetical|inven
                       re.IGNORECASE)
 
 
-def _section_of(sentence: str, text: str) -> str:
-    for section in re.split(r"(?m)^#{1,6}\s.*$", text):
+# Where authors disclose their ties, and the words such a disclosure uses.
+DISCLOSURES = re.compile(r"\b(?:acknowledg|disclos|declar|conflicts?\b|competing|interests?\b|funding)", re.IGNORECASE)
+INTEREST = re.compile(
+    r"\b(?:employ\w*|fund(?:s|ed|ing)?|sponsor\w*|paid|pays|shares?|owns?|owned|makes?|made by|makers?|sells?|"
+    r"develops?|developed by|maintains?|maintainers?|affiliat\w*|competing|conflicts?|interests?)\b", re.IGNORECASE)
+# "Figure 1. ", "Table 2: " or "**Table 2.** " opens a caption; "Figure 1 shows" does not.
+CAPTION = re.compile(r"[*_]*(?:Figure|Fig\.|Table|Listing)\s+\d+(?:[.:][*_]*|[*_]+[.:]?)\s+")
+CAPTION_FACT = re.compile(
+    r"\b[0-9a-f]{7,40}\b|\b(?:always|every|never|only|no|none|nothing|all|most|least|both|neither)\b", re.IGNORECASE)
+CAPTION_KEY = re.compile(
+    r"\b(?:gr[ae]y|red|orange|yellow|green|blue|purple|black|white|colou?rs?|shad(?:ed|ing)|dark|light|bold|thick|thin|"
+    r"dashed|dotted|solid|hatched|filled|hollow|borders?|lines?|arrows?|boxe?s?|bars?|dots?|circles?|squares?|"
+    r"columns?|rows?|cells?|dash(?:es)?|symbols?|labels?)\b.*\b(?:marks?|denotes?|indicates?|means?|stands? for|shows?|"
+    r"gives?|lists?)\b", re.IGNORECASE)
+
+
+def _section_of(sentence: str, text: str) -> tuple[str, str]:
+    """Heading and body of the section that holds the sentence."""
+    parts = re.split(r"(?m)^#{1,6}[ \t]+(.*)$", text)
+    for heading, section in zip(["", *parts[1::2]], parts[::2], strict=True):
         if sentence in _flat(section):
-            return section
-    return ""
+            return heading.strip(), section
+    return "", ""
+
+
+def _caption_problem(sentence: str, text: str) -> str | None:
+    """A caption's title and its key to the marks state nothing; a result in a caption does."""
+    body = CAPTION.sub("", sentence, count=1)
+    for block in re.split(r"\n\s*\n", text.replace("\r\n", "\n")):
+        flat = _flat(block)
+        opening = CAPTION.match(flat)
+        if opening and sentence in flat:
+            if CITATION.search(body) or COUNTED.search(body) or CAPTION_FACT.search(body):
+                return "states a result, a count or a scope in the caption; bind it as a claim"
+            if not flat[opening.end():].startswith(body) and (
+                    not CAPTION_KEY.search(body) or re.search(r"\bthat\b", body)):
+                return "is neither the caption's title nor a key to its marks, columns or rows; bind it as a claim"
+            return None
+    return "not in a caption (a paragraph that opens with \"Figure 1.\" or \"Table 1.\")"
 
 
 def _dismissal_problem(sentence: str, reason: str, identifiers: set, text: str) -> str | None:
@@ -293,29 +327,34 @@ def _dismissal_problem(sentence: str, reason: str, identifiers: set, text: str) 
     A dismissal names its category. A recommendation that also says why
     something is so, or cites a source, states a fact next to the advice.
     """
-    category = re.match(r"\s*(pointer|question|recommendation|example|summary|author statement)\b", reason, re.IGNORECASE)
+    category = re.match(r"\s*(pointer|caption|question|recommendation|example|summary|author statement)\b", reason, re.IGNORECASE)
     if not category:
-        return ("start the reason with pointer, question, recommendation, example, summary (naming the claim ids it "
+        return ("start the reason with pointer, caption, question, recommendation, example, summary (naming the claim ids it "
                 "sums up) or author statement; anything else needs a claim")
     kind = category.group(1).lower()
     if kind == "question" and not re.search(r"\?[\"')\]]*$", sentence):
         return "not a question"
     if kind == "pointer" and not re.search(r"\b(?:Figure|Fig\.|Table|Section|Listing|Appendix)\b", sentence):
         return "points to no figure, table, listing or section"
+    if kind == "caption":
+        return _caption_problem(sentence, text)
     if kind == "recommendation" and (CITATION.search(sentence) or re.search(
             r"\b(?:because|since)\b|, (?:as|which)\b", sentence, re.IGNORECASE)):
         return "gives a reason or a source next to the advice; split the sentence or bind that part as a claim"
     if kind == "summary" and not set(re.findall(r"[\w.-]*\w", reason)) & {i for i in identifiers if isinstance(i, str)}:
         return "a summary must name the ids of the claims it sums up"
     if kind == "author statement":
-        if not AUTHOR_VOICE.search(sentence):
+        # "Anthropic makes one of the tools compared" is a disclosure without a "we" in it.
+        disclosure = DISCLOSURES.search(_section_of(sentence, text)[0]) and INTEREST.search(sentence) and not re.search(
+            r"`", sentence) and not CITATION.search(sentence)
+        if not AUTHOR_VOICE.search(sentence) and not disclosure:
             return "says nothing about the authors or their work; a statement about the project needs a claim"
         if COUNTED.search(sentence):
             return "gives a count; bind it as a claim to the record that shows it"
     if kind == "example":
         if CITATION.search(sentence) or re.search(r"`", sentence):
             return "cites a source or names code next to the example; bind that part as a claim"
-        if not SCENARIO.search(_section_of(sentence, text)):
+        if not SCENARIO.search(_section_of(sentence, text)[1]):
             return "its section never tells the reader that this is an example (\"Suppose\", \"For example\")"
     return None
 
@@ -336,12 +375,20 @@ CLAIM_WORDS = 35
 
 
 def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None = None,
-                 earlier: list[Path] | tuple = ()) -> dict:
-    """Problems in claims-to-verify files that would waste a verifier pass or hollow it out."""
+                 earlier: list[Path] | tuple = (), output: Path | None = None) -> dict:
+    """Problems in claim lists that would waste a verifier pass or hollow it out.
+
+    With output, the list for the verifier is written there only when nothing
+    is wrong, so a failed check leaves no file to send.
+    """
     from submission_support import ASSUMED
+    if output is not None:
+        output = _absolute(output)
+        if output.exists():
+            raise ValueError(f"{output.name} exists; a list that was sent stays as it was, so name a new file")
     text = _absolute(manuscript).read_text(encoding="utf-8-sig")
     flat = _flat(text)
-    problems, quotes, seen = [], [], set()
+    problems, quotes, seen, accepted = [], [], set(), []
     for path in [*earlier, *lists]:
         entries = json.loads(_absolute(path).read_text(encoding="utf-8-sig"))
         if not isinstance(entries, list) or not entries:
@@ -357,6 +404,7 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
             if path in earlier:
                 quotes.append(quote)  # Already verified; its sentence may have changed since.
                 continue
+            accepted.append(entry)
             if _flat(quote) not in flat:
                 found.append("manuscript_quote is not in the manuscript")
             elif _spans_sentences(quote):
@@ -383,7 +431,12 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
         without_source = [s for s in _unbound(text, [
             c["manuscript_quote"] for c in ledger.get("claims", [])
             if isinstance(c, dict) and isinstance(c.get("manuscript_quote"), str) and _names_source(c.get("sources"))]) if s not in dismissed]
-    return {"claims": len(seen), "verified": not (problems or uncovered or without_source), "problems": problems,
+    verified = not (problems or uncovered or without_source)
+    if output is not None and verified:
+        with output.open("x", encoding="utf-8", newline="\n") as stream:
+            stream.write(json.dumps(accepted, ensure_ascii=False, indent=2) + "\n")
+    return {"claims": len(seen), "verified": verified,
+            "output": str(output) if output is not None and verified else None, "problems": problems,
             "uncovered_sentences": uncovered, "sentences_without_ledger_source": without_source}
 
 
@@ -773,6 +826,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--earlier", type=Path, nargs="*", default=[], help="Lists verified before; they count for coverage only")
     c.add_argument("--ledger", type=Path, required=True,
                    help="Claim ledger: every factual sentence needs a source or a not_factual entry there first")
+    c.add_argument("--output", type=Path, help="New file for the verifier; written only when the check passes")
     c = commands.add_parser("compare")
     c.add_argument("--before", type=Path, required=True)
     c.add_argument("--after", type=Path, required=True)
@@ -803,7 +857,7 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "evidence":
             result = evidence(args.root, args.ledger, args.output_dir)
         elif args.command == "check-claims":
-            result = check_claims(args.manuscript, args.claims, args.ledger, args.earlier)
+            result = check_claims(args.manuscript, args.claims, args.ledger, args.earlier, args.output)
         elif args.command == "status":
             result = status(args.root, args.state, args.output_dir)
         elif args.command == "impact":

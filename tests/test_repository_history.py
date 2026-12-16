@@ -160,6 +160,44 @@ def test_a_dismissal_needs_a_category_that_fits_the_sentence(sentence, reason, r
     assert (workspace._dismissal_problem(sentence, reason, {"C1"}, text) is not None) is refused
 
 
+@pytest.mark.parametrize("sentence,reason,refused", [
+    ("What the second run did to each edit, by version.", "caption title", False),
+    ("Table 2: Evidence in Aider and dpkg.", "caption title", False),
+    ("How tools that edit projects treat later changes.", "caption title", False),
+    ("Gray marks content written by the tool.", "caption key", False),
+    ("All four journals also store a hash.", "caption", True),
+    ("Version v2 also stores a hash.", "caption", True),
+    ("Gray shows that v4 keeps the edit.", "caption key", True),
+    ("The last column gives 35 conditions.", "caption key", True),
+    ("Figure 1 shows how v4 works.", "caption", True),
+    ("Anthropic also makes Claude Code, one of the tools in Table 2.", "author statement: interest", False),
+    ("Frontron names Claude as a coauthor.", "author statement: interest", True),
+    ("Anthropic makes Claude Code.", "author statement: interest", True)])
+def test_captions_and_disclosures_can_be_dismissed_as_written(sentence, reason, refused):
+    """The d1ce41c draft bent such sentences out of shape to get past the check."""
+    text = ("## Runs\n\nAnthropic makes Claude Code.\n\nTable 1. What the second run did to each edit,\nby version. "
+            "All four journals also store a hash. Version v2 also stores a hash. Gray marks content written by the tool. "
+            "Gray shows that v4 keeps the edit. The last column gives 35 conditions.\n\nFigure 1 shows how v4 works.\n\n"
+            "Table 2: Evidence in Aider and dpkg.\n\n**Table 3.** How tools that edit projects treat later changes.\n\n## Acknowledgments\n\n"
+            "Anthropic also makes Claude Code, one of the tools in Table 2. Frontron names Claude as a coauthor.\n")
+    assert (workspace._dismissal_problem(sentence, reason, set(), text) is not None) is refused
+
+
+def test_a_failed_claim_check_leaves_no_list_to_send(tmp_path):
+    paper, draft, ledger, send = (tmp_path / n for n in ("p.md", "draft.json", "ledger.json", "send.json"))
+    paper.write_text("Every run ends.\n", encoding="utf-8")
+    source = {"path": "a", "start_line": 1, "end_line": 1, "quote": "q"}
+    ledger.write_text(json.dumps({"claims": [{"id": "C1", "manuscript_quote": "Every run ends.", "sources": [source]}]}), encoding="utf-8")
+    command = ["check-claims", "--manuscript", str(paper), "--claims", str(draft), "--ledger", str(ledger), "--output", str(send)]
+    entry = {"id": "V1", "claim": "It ends.", "manuscript_quote": "Every run ends.", "where": "a"}
+    draft.write_text(json.dumps([entry]), encoding="utf-8")
+    assert workspace.main(command) == 1 and not send.exists()
+    entry["claim"] = "Every Frontron run ends."
+    draft.write_text(json.dumps([entry]), encoding="utf-8")
+    assert workspace.main(command) == 0 and json.loads(send.read_text(encoding="utf-8")) == [entry]
+    assert workspace.main(command) == 2  # A list that was sent is never replaced.
+
+
 def test_a_quote_covers_one_sentence_and_survives_hard_wrapping(tmp_path):
     text = "The tool has 3 commands, e.g. Undo.\nIt never deletes\nuser files.\n\n| A | 1 |\n| B | 2 |\n"
     sentences = ["The tool has 3 commands, e.g. Undo.", "It never deletes user files.", "| A | 1 |", "| B | 2 |"]
