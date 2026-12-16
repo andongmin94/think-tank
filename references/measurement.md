@@ -15,7 +15,7 @@ Write `measurement-plan.md` before executing anything:
 1. List the article's central claims (from the outline) that a run could confirm or refute.
 2. For each claim, design the smallest experiment that would show it: input, steps, what to record, and the result that would contradict it.
 3. **Isolate conditions.** One variable per run: one kind of user edit per scenario, each on a fresh copy, so every table row is its own experiment.
-4. Include the failure cases the article discusses (interrupted operations, conflicting edits, unsupported setups), not only the happy path. Interrupt the real command (for example, kill the CLI during a write) when the article relies on recovery behaviour.
+4. Include the failure cases the article discusses (interrupted operations, conflicting edits, unsupported setups), not only the happy path. Interrupt the real command (for example, kill the CLI during a write) when the article relies on recovery behaviour. When the project is not a command-line tool, choose the smallest run that shows the behaviour without special devices: a known signal through an audio engine offline, a recorded request against a server, a scripted frame through a renderer.
 5. **Repeat timings** at least three times and report the median and range; one run is a smoke check, not a measurement.
 6. If execution of an **alternative** is also authorized, run at least one real alternative on the same input and steps, so the comparison is measured, not only documented.
 

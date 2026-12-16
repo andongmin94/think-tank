@@ -137,7 +137,7 @@ def capture_history(url: str, output_dir: Path, *, ref: str | None = None, follo
         for commit in commits:
             stream.write(f"{commit['sha'][:12]} {','.join(p[:12] for p in commit['parents']) or '-'} "
                          f"{commit['authored_at'][:10]} co-authors={len(commit['co_authors'])} "
-                         f"{'[non-English] ' if commit['message_non_english'] else ''}{commit['subject']}\n")
+                         f"{'[non-English message] ' if commit['message_non_english'] else ''}{commit['subject']}\n")
     if histories:
         (output_dir / "paths").mkdir()
     for history in histories:

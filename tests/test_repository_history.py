@@ -182,4 +182,29 @@ def test_claims_are_checked_before_a_verifier_sees_them(tmp_path):
                     encoding="utf-8")
     report = workspace.check_claims(paper, [good], earlier=[claims])
     assert report["verified"] is True
-    assert workspace.main(["check-claims", "--manuscript", str(paper), "--claims", str(claims)]) == 1
+
+    # The mix-live run filled the ledger only after verification; now the check needs it first.
+    ledger = tmp_path / "ledger.json"
+    sourced = [{"id": "C1", "manuscript_quote": "The tool keeps 3 files. It also deletes 2 logs.", "sources": [{"path": "a"}]},
+               {"id": "C2", "manuscript_quote": "Every run ends.", "sources": []}]
+    ledger.write_text(json.dumps({"claims": sourced}), encoding="utf-8")
+    report = workspace.check_claims(paper, [good], ledger, earlier=[claims])
+    assert report["sentences_without_ledger_source"] == ["Every run ends."] and report["verified"] is False
+    command = ["check-claims", "--manuscript", str(paper), "--claims", str(good), "--earlier", str(claims), "--ledger", str(ledger)]
+    assert workspace.main(command) == 1
+    sourced[1]["sources"] = [{"path": "b"}]
+    ledger.write_text(json.dumps({"claims": sourced}), encoding="utf-8")
+    assert workspace.main(command) == 0
+
+
+def test_table_headers_and_keywords_state_no_fact():
+    text = ("Keywords: JUCE 9; every tool\n\n| Question | JUCE 9.0.7 graph |\n| --- | --- |\n| Delay | Restarts 2 lines |\n\n"
+            "**Keywords:** 3 things\n\nKeywords matter in all 3 tools.\n")
+    assert workspace.factual_sentences(text) == ["| Delay | Restarts 2 lines |", "Keywords matter in all 3 tools."]
+
+
+def test_follow_can_be_repeated(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(history, "capture_history", lambda url, out, **options: seen.update(options) or {})
+    workspace.main(["history", "--url", URL, "--follow", "a.rs", "b.rs", "--follow", "c.rs", "--output-dir", str(tmp_path / "h")])
+    assert seen["follow"] == ["a.rs", "b.rs", "c.rs"]

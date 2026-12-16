@@ -634,6 +634,7 @@ def prepare_bundle(plan, root, output_dir):
     for row in selections:
         rights = row.pop("rights")
         bound = kinds.get(row["path"], set())
+        row["subject"] = rights != "author" and _is_own_material(row["source"], root)
         row["copied"] = rights == "author" or not (
             rights == "third_party" or row["role"] == "third_party"
             or (row["role"] == "evidence_witness" or bound) and row["role"] not in AUTHORED_ROLES
@@ -695,7 +696,16 @@ def prepare_bundle(plan, root, output_dir):
     # Only the authors can confirm what they did; no source and no verifier can.
     pending.extend("Author confirmation: " + sentence for sentence, reason in dismissed.items()
                    if re.match(r"\s*author statement\b", reason, re.IGNORECASE))
-    outside = [row["path"] for row in selections if not row["copied"]]
+    subject = [row for row in selections if row["subject"]]
+    withheld = [row["path"] for row in subject if not row["copied"]]
+    if len(withheld) < len(subject):
+        pending.append(f"Confirm that you may share {len(subject) - len(withheld)} copied file(s) of the studied project "
+                       "(its licence, or you own it)")
+    if withheld:
+        pending.append(f"{len(withheld)} file(s) of the studied project left out because the plan marks them third_party; "
+                       "if you own the project or its licence allows sharing, remove that mark and bundle again: "
+                       + ", ".join(withheld))
+    outside = [row["path"] for row in selections if not row["copied"] and not row["subject"]]
     if outside:
         pending.append(f"{len(outside)} third-party source(s) recorded by hash, not copied; give readers the citation: "
                        + ", ".join(outside))

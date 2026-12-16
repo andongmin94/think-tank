@@ -749,6 +749,12 @@ def test_third_party_witnesses_are_recorded_by_hash_and_not_copied(tmp_path):
     assert not any("docs/" in row["path"] for row in report["approval_files"])
     assert any("2 third-party source(s)" in item for item in report["pending"])
     assert any("over 100 words" in item and item.endswith("C1") for item in report["pending"])
+    assert any("share 1 copied file(s) of the studied project" in item for item in report["pending"])
+    # The mix-live plan marked the project's own code third_party, so the bundle left it out unnoticed.
+    files[4]["rights"] = "third_party"
+    report = support.prepare_bundle(put(tmp_path / "own.json", data), root, tmp_path / "own")
+    assert any("1 file(s) of the studied project left out" in item and "a.py" in item for item in report["pending"])
+    assert any(item.startswith("2 third-party source(s)") for item in report["pending"])
     files[2]["rights"] = "mine"
     with pytest.raises(ValueError, match="rights"):
         support.prepare_bundle(put(tmp_path / "bad.json", data), root, tmp_path / "bad")

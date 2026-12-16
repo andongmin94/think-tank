@@ -22,6 +22,29 @@ from _author_profile import normalize_profile
 from _publication_venues import EXPORT_VENUES
 
 
+def crowded_figures(text: str) -> list[str]:
+    """Figures and captions that run into the neighbouring text in the source.
+
+    Without a blank line the image, its caption and that text become one
+    paragraph. It then moves into the figure's frame, where Word clips it, while
+    the PDF still contains the words.
+    """
+    lines = mask_code(text).split("\n")
+    original = text.split("\n")
+    blank = [not line.strip() for line in original]
+    found = []
+    for index, line in enumerate(lines):
+        after = index + 1 < len(lines) and not blank[index + 1]
+        if re.fullmatch(r"!\[.*\]\(.*\)(?:\{[^}]*\})?\s*", line):
+            if index and not blank[index - 1] or after:
+                found.append(f"line {index + 1}: put a blank line before and after the image")
+        elif re.match(r"[*_]*(?:Figure|Fig\.)\s+\d+[.:]", line) and after:
+            # A caption wrapped in the source goes on in the next line; a long one-line caption does not.
+            if len(line) > 100 or re.match(r"\s*(?:```|~~~|\||#|!\[)", original[index + 1]):
+                found.append(f"line {index + 1}: put a blank line after the caption")
+    return found
+
+
 def _read_inputs(manuscript: Path, profile: Path | None):
     ensure_unlinked(manuscript)
     if manuscript.suffix.lower() != ".md":
@@ -30,6 +53,9 @@ def _read_inputs(manuscript: Path, profile: Path | None):
     text = source.decode("utf-8-sig")
     if not text.strip():
         raise ValueError("The canonical manuscript is empty")
+    crowded = crowded_figures(text.replace("\r\n", "\n"))
+    if crowded:
+        raise ValueError("Figure or caption runs into the text next to it and would be clipped; " + "; ".join(crowded))
     author_source = None
     if profile is not None:
         ensure_unlinked(profile)

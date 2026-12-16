@@ -10,7 +10,7 @@ Write `checks/claims-to-verify.json`: a list of atomic claims, each one checkabl
 
 ```json
 [{"id": "V01", "claim": "Recovery checks every affected file before changing any file.",
-  "type": "code", "where": "src/journal.ts",
+  "type": "code", "where": "src/recovery.py",
   "manuscript_quote": "Recovery checks every file first"}]
 ```
 
@@ -22,13 +22,15 @@ Write `checks/claims-to-verify.json`: a list of atomic claims, each one checkabl
 - A label is a claim too. "The first version had 2,775 lines" needs one entry for the count and one for "first".
 - Restate each claim so that it makes sense to someone who has not seen the article: name the tool, the version and the commit instead of "it", "both edits" or "the fourth". Do not paste the sentence when it leans on the one before. One fact per entry. `where` names the file, commit or document to start from; it is a hint, not the evidence.
 
-Check every list before you send it, recheck and revision lists included:
+Finish the claim ledger first. Every factual sentence needs its source there, or a `not_factual` entry, before a verifier runs: sources added afterwards are chosen to fit sentences that are already fixed, and they hide the ones that had none. After the revision, update the ledger before the revision pass.
+
+Check every list before you send it, recheck, revision and final lists included:
 
 ```sh
 python /path/to/think-tank/scripts/research_workspace.py check-claims --manuscript /work/repo-article/paper.md --ledger /work/repo-article/claims.json --claims /work/repo-article/checks/claims-to-verify.json
 ```
 
-It reports claims that lean on unseen text, hold too much for one entry, tell the verifier what to accept or quote text that is not in the manuscript, and factual sentences no claim covers. Fix them and rerun; exit 1 means something is left. For a later list, name the lists already verified with `--earlier`, so their quotes count as coverage.
+It reports claims that lean on unseen text, hold too much for one entry, tell the verifier what to accept or quote text that is not in the manuscript, factual sentences no claim covers (`uncovered_sentences`), and factual sentences the ledger gives no source (`sentences_without_ledger_source`). Fix them and rerun; exit 1 means something is left. For a later list, name the lists already verified with `--earlier`, so their quotes count as coverage.
 
 ## 2. Run the verifier blind
 
@@ -47,7 +49,7 @@ The verifier writes `checks/claim-verification.json`:
 
 ```json
 [{"id": "V01", "claim": "…", "verdict": "partly",
-  "evidence": "src/journal.ts:540-548",
+  "evidence": "src/recovery.py:540-548",
   "note": "Only when a conflict is found; an interruption inside the restore loop leaves a partial restore.",
   "resolution": ""}]
 ```

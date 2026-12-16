@@ -1171,3 +1171,23 @@ def test_float_fill_moves_the_wide_figure_anchor_past_following_text_and_balance
     assert host_text(0) == "Anchor before the figure."
     # Each following paragraph has 62 characters: 100 passes paragraphs 1 and 2.
     assert host_text(100).startswith("Following paragraph 3")
+
+
+@pytest.mark.parametrize("figure,problems", [
+    ("Text.\n\n![A](a.png){.wide}\n\nFigure 1. Short.\n\nMore.\n", 0),
+    ("Text.\n\n![A](a.png)\n\nFigure 1. A caption wrapped\nover two lines.\n\nMore.\n", 0),
+    ("Text with ![icon](i.png) inside.\n\n```\n![A](a.png)\nFigure 1. Code.\n```\n", 0),
+    ("Text.\n![A](a.png)\n\nFigure 1. Short.\n\nMore.\n", 1),
+    ("Text.\n\n![A](a.png)\nFigure 1. Short.\n\nMore.\n", 1),
+    ("Text.\n\n![A](a.png)\n\nFigure 1. Short.\n```\ncode\n```\n", 1),
+    ("Text.\n\n![A](a.png)\n\nFigure 1. " + "Long caption " * 9 + "\nMore text.\n", 1)])
+def test_a_figure_that_runs_into_its_neighbours_is_refused(tmp_path, figure, problems):
+    """Regression for the mix-live run: Word clipped the caption, though the PDF text still held it."""
+    assert len(exporter.crowded_figures(figure)) == problems
+    source = tmp_path / "paper.md"
+    source.write_bytes(figure.replace("\n", "\r\n").encode())
+    if problems:
+        with pytest.raises(ValueError, match="blank line"):
+            exporter.preflight(source, "ieee-software")
+    else:
+        exporter.preflight(source, "ieee-software")

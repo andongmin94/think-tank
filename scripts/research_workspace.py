@@ -199,8 +199,14 @@ def factual_sentences(text: str, everything: bool = False) -> list[str]:
         block = block.strip()
         if not block or block.startswith(("#", "![")):
             continue
+        if re.match(r"[*_]*keywords?\b[*_]*\s*[:.\u2014]", block, re.IGNORECASE):
+            continue
         if block.startswith("|"):
-            for row in block.splitlines():
+            rows = block.splitlines()
+            # The row above the rule names the columns; it states nothing itself.
+            if len(rows) > 1 and re.fullmatch(r"[|:\-\s]+", rows[1]):
+                rows = rows[1:]
+            for row in rows:
                 if not re.fullmatch(r"[|:\-\s]+", row) and HARD_MARKERS.search(row.replace("|", " ")):
                     found.append(row.strip())
             continue
@@ -311,15 +317,20 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
                 found.append(f"over {CLAIM_WORDS} words; split it into one fact per claim")
             if found:
                 problems.append({"id": entry["id"], "claim": claim[:120], "problems": found})
-    uncovered = _unbound(text, quotes)
+    uncovered, without_source = _unbound(text, quotes), []
     if ledger_path:
         ledger = json.loads(_absolute(ledger_path).read_text(encoding="utf-8-sig"))
         identifiers = {c.get("id") for c in ledger.get("claims", []) if isinstance(c, dict)}
         dismissed = {row["sentence"].strip() for row in ledger.get("not_factual", [])
                      if _dismissal_problem(row["sentence"].strip(), row["reason"], identifiers) is None}
         uncovered = [s for s in uncovered if s not in dismissed]
-    return {"claims": len(seen), "verified": not problems and not uncovered, "problems": problems,
-            "uncovered_sentences": uncovered}
+        # The ledger comes first: filled in after verification, its sources are
+        # picked to fit sentences that are already fixed.
+        without_source = [s for s in _unbound(text, [
+            c["manuscript_quote"] for c in ledger.get("claims", [])
+            if isinstance(c, dict) and isinstance(c.get("manuscript_quote"), str) and c.get("sources")]) if s not in dismissed]
+    return {"claims": len(seen), "verified": not (problems or uncovered or without_source), "problems": problems,
+            "uncovered_sentences": uncovered, "sentences_without_ledger_source": without_source}
 
 
 def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
@@ -689,7 +700,7 @@ def main(argv: list[str] | None = None) -> int:
     c = commands.add_parser("history", help="Retain the full commit history as commit cards and per-path histories")
     c.add_argument("--url", required=True)
     c.add_argument("--ref", help="Branch or full 40-character commit SHA; otherwise the remote default branch")
-    c.add_argument("--follow", nargs="*", default=[], help="Repository paths whose history (with line counts) to retain")
+    c.add_argument("--follow", nargs="*", action="extend", default=[], help="Repository paths whose history (with line counts) to retain")
     c.add_argument("--output-dir", type=Path, required=True)
     c = commands.add_parser("checkpoint")
     c.add_argument("--root", type=Path, required=True)
@@ -705,7 +716,8 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--manuscript", type=Path, required=True)
     c.add_argument("--claims", type=Path, nargs="+", required=True, help="The claims-to-verify file(s) about to be sent")
     c.add_argument("--earlier", type=Path, nargs="*", default=[], help="Lists verified before; they count for coverage only")
-    c.add_argument("--ledger", type=Path, help="Claim ledger whose not_factual entries excuse uncovered sentences")
+    c.add_argument("--ledger", type=Path, required=True,
+                   help="Claim ledger: every factual sentence needs a source or a not_factual entry there first")
     c = commands.add_parser("compare")
     c.add_argument("--before", type=Path, required=True)
     c.add_argument("--after", type=Path, required=True)
