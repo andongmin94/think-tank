@@ -108,3 +108,22 @@ def test_a_private_repository_is_refused(tmp_path):
 def test_no_line_break_character_lets_a_comment_fake_a_header():
     for mark in ("\u2028", "\x85", "\x0c", "\r"):
         assert records._lines(f"a{mark}=== COMMENT 3 by x ===") == ["a", " === COMMENT 3 by x ==="]
+
+
+def test_a_number_that_is_no_issue_is_tried_as_a_discussion_or_explained(tmp_path):
+    """pytest-asyncio run: discussion #587 came back as a bare 404."""
+    found = {"url": "https://github.com/o/r/discussions/9", "title": "Deprecating the override", "body": "Motivation.",
+             "createdAt": "2023-07-18T08:46:23Z", "closed": True, "author": {"login": "maintainer"}, "authorAssociation": "MEMBER",
+             "comments": {"totalCount": 101, "nodes": [{"url": "u1", "body": "We rely on it.", "createdAt": "2023-07-19T00:00:00Z",
+                                                        "author": {"login": "user"}, "authorAssociation": "NONE",
+                                                        "replies": {"totalCount": 1, "nodes": [{
+                                                            "url": "u2", "body": "Noted.", "createdAt": "2023-07-20T00:00:00Z",
+                                                            "author": {"login": "maintainer"}, "authorAssociation": "MEMBER"}]}}]}}
+    result = records.capture_records("https://github.com/o/r", [7, 9], tmp_path / "signed-in", fetch=fetch,
+                                     discussion=lambda repository, number: found)
+    text = (tmp_path / "signed-in/discussion-9.txt").read_text(encoding="utf-8")
+    assert text.startswith("RECORD: o/r discussion #9\n") and "=== REPLY 2 by maintainer (MEMBER) at 2023-07-20T00:00:00Z ===" in text
+    assert "NOT FETCHED: comments (only the first 100 comments)" in text and result["complete"] is False
+    without = records.capture_records("https://github.com/o/r", [7, 9], tmp_path / "anonymous", fetch=fetch)
+    assert "may" not in without["not_fetched"][0]["reason"] and "GitHub Discussion" in without["not_fetched"][0]["reason"]
+    assert "documentation pages" in without["not_fetched"][0]["reason"]
