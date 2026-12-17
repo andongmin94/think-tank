@@ -368,8 +368,7 @@ def test_impact_reuses_unchanged_literal_bindings_without_rewriting_notes(materi
 
 @pytest.mark.parametrize("field,value", [
     ("quote", "This sentence never occurred in the source."),
-    ("start_line", 1),
-    ("end_line", 3),
+    ("quote", "first\nclaim"),  # runs into the line before the named one
     ("end_line", 999),
 ])
 def test_impact_rechecks_inconsistent_prior_witnesses_with_unchanged_sources(materials, tmp_path, field, value):

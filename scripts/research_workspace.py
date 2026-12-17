@@ -5,6 +5,7 @@ All write commands require a new directory and leave existing inputs unchanged.
 """
 
 import argparse
+import bisect
 from datetime import datetime, timezone
 import difflib
 import hashlib
@@ -424,9 +425,18 @@ def _unbound(text: str, quotes: list[str], recorded: set[str] | None = None) -> 
 
 # What only the authors can know: their own reading, runs, interviews and use of AI.
 AUTHOR_VOICE = re.compile(
-    r"\b(?:we|our|ours|us|I|my|authors?|this (?:article|paper|study)|(?:AI|language|same) models?|generative)\b|"
+    r"\b(?:we|our|ours|us|I|my|authors?|writers?|(?:this|the) (?:article|paper|study)|(?:AI|language|same) models?|"
+    r"(?:drafting|AI) (?:agent|system|tool)s?|generative|here)\b|"
+    r"\b(?:was|were|is|are|been) (?:not |never )?(?:run|rerun|read|checked|tested|measured|compared|examined|inspected|searched|"
+    r"repeated|tried|attempted|contacted|asked|interviewed|verified|reviewed|studied|evaluated)\b|"
     r"\bno\b[^.]*\b(?:was|were) (?:carried out|conducted|performed|collected|run|made)\b", re.IGNORECASE)
 COUNTED = re.compile(r"(?<![\w.])\d[\d,]*\s+(?:[a-z-]+\s+){0,2}[a-z-]+s\b")
+# "Table 2 shows" and "Section 3 lists" number a place, not a count.
+LABELLED = re.compile(r"\b(?:Tables?|Figures?|Figs?\.|Sections?|Listings?|Appendix|Steps?)\s+\d+(?:\.\d+)*(?:(?:,| and)\s+\d+(?:\.\d+)*)*")
+
+
+def _counted(sentence: str) -> bool:
+    return bool(COUNTED.search(LABELLED.sub("", sentence)))
 SCENARIO = re.compile(r"\b(?:imagine|suppose|consider|example|hypothetical|invented|for instance|follow (?:one|an?))\b",
                       re.IGNORECASE)
 
@@ -463,7 +473,7 @@ def _caption_problem(sentence: str, text: str) -> str | None:
         flat = _flat(block)
         opening = CAPTION.match(flat)
         if opening and sentence in flat:
-            if CITATION.search(body) or COUNTED.search(body) or CAPTION_FACT.search(body):
+            if CITATION.search(body) or _counted(body) or CAPTION_FACT.search(body):
                 return "states a result, a count or a scope in the caption; bind it as a claim"
             if not flat[opening.end():].startswith(body) and (
                     not CAPTION_KEY.search(body) or re.search(r"\bthat\b", body)):
@@ -501,8 +511,9 @@ def _dismissal_problem(sentence: str, reason: str, identifiers: set, text: str) 
         disclosure = DISCLOSURES.search(_section_of(sentence, text)[0]) and INTEREST.search(sentence) and not re.search(
             r"`", sentence) and not CITATION.search(sentence)
         if not AUTHOR_VOICE.search(sentence) and not disclosure:
-            return "says nothing about the authors or their work; a statement about the project needs a claim"
-        if COUNTED.search(sentence):
+            return ("does not say that it is about the authors' own work (\"we\", \"the article\", \"was not run\"); "
+                    "a statement about the project needs a claim, and so does one that a script or log shows")
+        if _counted(sentence):
             return "gives a count; bind it as a claim to the record that shows it"
     if kind == "example":
         if CITATION.search(sentence) or re.search(r"`", sentence):
@@ -516,7 +527,40 @@ def _names_source(sources: object) -> bool:
     """Whether a ledger claim points at real lines; a placeholder is not a source."""
     return isinstance(sources, list) and bool(sources) and all(
         isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k].strip() for k in ("path", "quote"))
-        and type(s.get("start_line")) is int and type(s.get("end_line")) is int for s in sources)
+        and all(s.get(k) is None or type(s[k]) is int for k in ("start_line", "end_line")) for s in sources)
+
+
+def locate_quote(lines: list[str], quote: str) -> list[tuple[int, int]]:
+    """First and last line of every place where the quote stands, whitespace aside."""
+    starts, numbers, text = [], [], ""
+    for number, line in enumerate(lines, 1):
+        flat = _flat(line)
+        if flat:
+            text += " " if text else ""
+            starts.append(len(text))
+            numbers.append(number)
+            text += flat
+    needle = _flat(quote)
+    if not needle:
+        return []
+    line_at = lambda offset: numbers[bisect.bisect_right(starts, offset) - 1]  # noqa: E731
+    return [(line_at(m.start()), line_at(m.start() + len(needle) - 1)) for m in re.finditer(re.escape(needle), text)]
+
+
+def _witness_lines(lines: list[str], start: object, end: object, quote: str) -> tuple[object, object, str | None]:
+    """The witness's line range and what is wrong with it.
+
+    The quote is literal text of the named lines, whitespace aside. Without
+    line numbers it must stand in the file exactly once, and the report says where.
+    """
+    if start is None and end is None:
+        places = locate_quote(lines, quote)
+        if len(places) == 1:
+            return places[0][0], places[0][1], None
+        return None, None, "source_quote_mismatch" if not places else "source_quote_ambiguous"
+    if end > len(lines) or _flat(quote) not in _flat("\n".join(lines[start - 1:end])):
+        return start, end, "source_quote_mismatch"
+    return start, end, None
 
 
 # Openings that mean nothing to a verifier who cannot see the sentence before.
@@ -526,6 +570,12 @@ DANGLING = re.compile(
     r"the (?:former|latter|same|other|second|third|fourth|last|result|outcome|reason)|one of (?:them|these|those)|"
     r"none of (?:them|these|those)|here|there)\b", re.IGNORECASE)
 CLAIM_WORDS = 35
+
+
+def _claim_words(claim: str) -> int:
+    """Plain words only: a version, hash, path, number, URL or code name can be as long as it has to be."""
+    return sum(bool(re.fullmatch(r"[^\W\d_]+(?:['’-][^\W\d_]+)*", word.strip(".,;:!?()[]\"'“”‘’")))
+               for word in re.sub(r"`[^`]*`", " ", claim).split())
 
 
 def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None = None,
@@ -547,7 +597,7 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
     latex = _is_latex(manuscript)  # Markup hides its sentences; only the quotes are checked.
     prose = "" if latex else text
     references, headers = _without_references(prose)[1], _row_headers(prose)
-    problems, quotes, seen, accepted, recorded, novel = [], [], set(), [], set(), set()
+    problems, quotes, seen, accepted, recorded, novel, contexts = [], [], set(), [], set(), set(), []
     sentences = factual_sentences(prose, everything=True)
     for path in [*earlier, *lists]:
         entries = json.loads(_absolute(path).read_text(encoding="utf-8-sig"))
@@ -584,14 +634,28 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
                 found.append("tells the verifier to accept or assume something")
             if DANGLING.match(claim):
                 found.append("opens with a word that refers to text the verifier does not see; name the thing")
-            if len(claim.split()) > CLAIM_WORDS:
-                found.append(f"over {CLAIM_WORDS} words; split it into one fact per claim")
+            if entry.get("type") != "reference" and _claim_words(claim) > CLAIM_WORDS:
+                found.append(f"over {CLAIM_WORDS} words, not counting numbers, versions, hashes, paths and code; "
+                             "split it into one fact per claim")
+            context = entry.get("context")
+            if context is not None:
+                if not isinstance(context, str) or not _flat(context) or (
+                        _flat(context) not in flat and _flat(context) not in _flat(text)):
+                    found.append("context is not a passage of the manuscript")
+                else:
+                    contexts.append((entry["id"], claim, _flat(context)))
             if found:
                 problems.append({"id": entry["id"], "claim": claim[:120], "problems": found})
     for entry in accepted:
         if any(NOVELTY.search(s) and s not in novel and s not in references for s in entry["sentences"]):
             problems.append({"id": entry["id"], "claim": entry["claim"].strip()[:120], "problems": [
                 "its sentence says that something is new; add an entry of type novelty that keeps that statement"]})
+    # A passage that claims lean on is checked itself: every sentence of it stands in a claim.
+    anchors, marked = _anchors(quotes), factual_sentences(prose)
+    for identifier, claim, context in contexts:
+        if any(not _covered(s, anchors) for s in marked if s in context or context in s):
+            problems.append({"id": identifier, "claim": claim[:120], "problems": [
+                "its context holds a sentence that no claim quotes; the passage has to be verified too"]})
     uncovered, without_source = _unbound(prose, quotes, recorded), []
     if ledger_path:
         ledger = json.loads(_absolute(ledger_path).read_text(encoding="utf-8-sig"))
@@ -666,8 +730,9 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
                 raise ValueError("Source witness must be an object")
             path = _relative(root, source.get("path"))
             start, end, quote = source.get("start_line"), source.get("end_line"), source.get("quote")
-            if type(start) is not int or type(end) is not int or not 1 <= start <= end or not isinstance(quote, str) or not quote:
-                raise ValueError("Source witness requires positive start_line/end_line and a nonempty quote")
+            if not isinstance(quote, str) or not quote.strip() or (start is None) != (end is None) or (start is not None and (
+                    type(start) is not int or type(end) is not int or not 1 <= start <= end)):
+                raise ValueError("Source witness requires a nonempty quote and, when given, positive start_line and end_line")
             status = []
             if path not in snapshots:
                 data = path.read_bytes() if path.is_file() else None
@@ -676,12 +741,12 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
             if data is None:
                 status.append("missing_source")
             else:
-                lines = data.decode("utf-8-sig").splitlines()
-                if end > len(lines) or "\n".join(lines[start - 1:end]) != quote:
-                    status.append("source_quote_mismatch")
+                start, end, problem = _witness_lines(data.decode("utf-8-sig").splitlines(), start, end, quote)
+                if problem:
+                    status.append(problem)
                 if source.get("sha256") is not None and source["sha256"] != observed_hash:
                     status.append("source_hash_mismatch")
-            witnesses.append({**source, "observed_sha256": observed_hash, "issues": status})
+            witnesses.append({**source, "start_line": start, "end_line": end, "observed_sha256": observed_hash, "issues": status})
             issues.extend(status)
         output.append({**claim, "sources": witnesses, "issues": sorted(set(issues)), "bindings_match": not issues})
     if digest_file(manuscript) != initial:
@@ -721,7 +786,7 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
     for item in output:
         prose += ["## " + item["id"], "", item["claim"], "", "Kind: " + item["kind"],
                   "", "Binding status: " + ("matches" if item["bindings_match"] else ", ".join(item["issues"])), ""]
-        prose += [f"- {s['path']}:{s['start_line']}–{s['end_line']} ({', '.join(s['issues']) or 'matches'})" for s in item["sources"]]
+        prose += [f"- {s['path']}:{s['start_line'] or '?'}–{s['end_line'] or '?'} ({', '.join(s['issues']) or 'matches'})" for s in item["sources"]]
     prose += ["## Factual sentences without a claim", "",
               "Heuristic: sentences that cite, name a tool, code or number, or claim an order or a whole set, that no "
               "manuscript_quote covers. Bind each to a source in the ledger, cut it, or list it under the ledger's "
@@ -868,7 +933,7 @@ def impact(root: Path, evidence_path: Path, output_dir: Path, *, manuscript_name
             if data is not None:
                 try:
                     lines = data.decode("utf-8-sig").splitlines()
-                    matches = end <= len(lines) and "\n".join(lines[start - 1:end]) == quote
+                    matches = _witness_lines(lines, start, end, quote)[2] is None
                 except UnicodeDecodeError:
                     matches = False
                 if not matches:

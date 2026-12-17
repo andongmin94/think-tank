@@ -704,6 +704,12 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
                      and re.match(r"\s*cut\b", resolution, re.IGNORECASE) else
                      "not rechecked" if isinstance(resolution, str) and resolution.strip() else "unresolved")
             open_items.append(f"Claim verification: {identifier} ({entry['verdict']}) {state}: " + entry["claim"][:160])
+        elif (entry["verdict"] == "correct" and final is not None and isinstance(entry.get("context"), str)
+              and re.sub(r"\s+", " ", entry["context"]).strip() not in final and kept(entry)
+              and not any(closed(later, (identifier,)) for later in rechecked_by.get(identifier, []))):
+            # The verifier read the claim together with a passage that no longer stands as it did.
+            open_items.append(f"Claim verification: {identifier} was judged with a passage of the article that has "
+                              "changed since; recheck it with the passage as it is now: " + entry["claim"][:160])
     quotes = [entry["manuscript_quote"] for identifier, entry in entries.items()
               if entry["verdict"] == "correct" and identifier not in assumed and isinstance(entry.get("manuscript_quote"), str)]
     recorded = {sentence for identifier, entry in entries.items()

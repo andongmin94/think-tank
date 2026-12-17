@@ -54,7 +54,7 @@ Judge the article as the kind it is; the reviewer is told which. For a **softwar
 
 ## One independent review
 
-Give a separate reviewer, in a fresh context (a new subagent, not this conversation), the complete frozen article, the source snapshot, the history folder, saved documentation pages and primary bodies, the run scripts and logs, exact exported files when layout is in question, the kind of article and venue, and this rubric. Withhold the author's research notes, the study design and its challenge, the claim ledger, prior reviews, ratings, desired scores and preferred winners unless the user asked for a comparison needing them. Record the reviewer's model; when it is the same model family as the author (and, if so, as the studied code's AI co-author), say so in the review record.
+Give a separate reviewer, in a fresh context (a new subagent, not this conversation), the complete frozen article, the source snapshot, the history folder, the records folder, saved documentation pages and primary bodies, the run scripts and logs, exact exported files when layout is in question, the kind of article and venue, and this rubric. Withhold the author's research notes, the study design and its challenge, the claim ledger, prior reviews, ratings, desired scores and preferred winners unless the user asked for a comparison needing them. Record the reviewer's model; when it is the same model family as the author (and, if so, as the studied code's AI co-author), say so in the review record.
 
 Tell the reviewer to work in this order:
 

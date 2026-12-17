@@ -33,7 +33,7 @@ Reading many files of other people's repositories or a public service executes n
 ## Record and report
 
 - For every measurement keep the exact command, the commit, OS and tool versions, the date, the raw output log and a results table. Store them in the working folder and add each used result to the evidence ledger with kind `measured`.
-- In the article, state the environment, the number of runs, the flags and shortcuts that decide what the result means (a dry install, a file left outside the check), and any earlier run set that these runs replace, with the reason; do not generalise one machine or one sample project to all users. Distinguish your measurements from numbers the project reports.
+- In the article, state once, in the setup paragraph, the environment, the number of runs, the flags and shortcuts that decide what the result means (a dry install, a file left outside the check), and any earlier run set that these runs replace, XX one machine or one sample project to all users. Distinguish your measurements from numbers the project reports.
 - Report failures and surprises honestly, including measurements that contradict the documentation. Never edit the project to make a measurement pass.
 - Put in a results table only what was actually run. If a cell comes from a dry run, a different scenario or the project's documentation, label it so or leave it empty. If two conditions were applied together, say so and do not split them into separate rows.
 - State which commit or baseline every cited run belongs to, especially when a project's own validation predates the commit you analyse.
