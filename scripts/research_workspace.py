@@ -1065,6 +1065,10 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--ref", help="Branch, tag or full 40-character commit SHA; otherwise the remote default branch")
     c.add_argument("--follow", nargs="*", action="extend", default=[], help="Repository paths whose history (with line counts) to retain")
     c.add_argument("--output-dir", type=Path, required=True)
+    c = commands.add_parser("records", help="Save chosen public GitHub issues and pull requests, with comments and reviews, as quotable text")
+    c.add_argument("--url", required=True)
+    c.add_argument("--numbers", type=int, nargs="+", required=True, help="Issue and pull request numbers")
+    c.add_argument("--output-dir", type=Path, required=True)
     c = commands.add_parser("checkpoint")
     c.add_argument("--root", type=Path, required=True)
     c.add_argument("--state", type=Path, required=True)
@@ -1102,9 +1106,14 @@ def main(argv: list[str] | None = None) -> int:
             from _repository_snapshot import capture_repository
             result = capture_repository(args.url, args.output_dir, paths=args.paths, ref=args.ref,
                                         everything=args.everything)
+            if len(result["sources"]) > 20:  # The full list is in repository.json; hundreds of entries bury the summary.
+                result = {**result, "sources": f"{len(result['sources'])} files, listed in repository.json"}
         elif args.command == "history":
             from _repository_history import capture_history
             result = capture_history(args.url, args.output_dir, ref=args.ref, follow=args.follow)
+        elif args.command == "records":
+            from _records import capture_records
+            result = capture_records(args.url, args.numbers, _absolute(args.output_dir))
         elif args.command == "checkpoint":
             result = checkpoint(args.root, args.state, args.output_dir)
         elif args.command == "resume":
@@ -1124,7 +1133,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"error": str(exc)}, ensure_ascii=True), file=sys.stderr)
         return 2
     print(json.dumps(result, ensure_ascii=True, indent=2))
-    return 1 if result.get("verified") is False or result.get("bindings_match") is False else 0
+    return 1 if False in (result.get("verified"), result.get("bindings_match"), result.get("complete")) else 0
 
 
 if __name__ == "__main__":

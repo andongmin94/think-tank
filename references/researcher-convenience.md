@@ -49,6 +49,7 @@ Interpretation, identity and reading completeness are never certified. Exit 1: b
 - `unmatched_excerpts` lists code blocks whose lines do not stand together in a source the ledger cites. Whitespace and rewrapping do not matter, `…` marks an omission, and a comment on the first line may name the place. Diffs, commands and output are compared line by line. Copy the lines, cite their source, or, for invented code, add the block's first line (its whole text, if another block opens the same way) to `not_factual` with a reason starting `example`.
 - `plain_sentences` lists the remaining prose that carries no fact marker. It blocks nothing. Read each once and add a claim for any that says what the code, a tool, a person or a run does or did.
 - History claims bind to the cards written by `research_workspace.py history --url URL [--ref REF] [--follow PATH ...] --output-dir NEW` (`commits/<sha>.txt`, `paths/*.txt`), like any other source file.
+- Issue and pull request claims bind to the files written by `research_workspace.py records --url URL --numbers N [N ...] --output-dir NEW` ([what it saves](repository-to-draft.md#1-capture-and-read)), in the same way.
 - Put lengthy details in the companion; pinpoint consequential evidence in the article.
 - Repeated witnesses share one snapshot; all selected sources (initially missing ones too) are rechecked before writing. A change during inspection is an error: finish the intended version, then report anew.
 
