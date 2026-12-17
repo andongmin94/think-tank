@@ -73,7 +73,7 @@ def _fetcher():
 def _lines(text: object) -> list[str]:
     """Third-party text as short lines: no control characters, no line that could pass for one of ours."""
     lines = []
-    for line in str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+    for line in str(text or "").splitlines() or [""]:  # Every break that a reader of the file would see as one.
         line = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", line).rstrip()
         indent = re.match(r"\s*", line)[0]
         wrapped = textwrap.wrap(line, WIDTH, subsequent_indent=indent, break_long_words=False, break_on_hyphens=False,
@@ -140,6 +140,12 @@ def capture_records(url: str, numbers: list[int], output_dir: Path, *, fetch=Non
     if output_dir.exists():
         raise FileExistsError(f"Records output already exists: {output_dir}")
     fetch, via = (fetch, "supplied fetcher") if fetch else _fetcher()
+    try:
+        about = fetch(f"repos/{repository}")
+    except (ValueError, OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        about = {}  # The requests below say what is wrong.
+    if isinstance(about, dict) and about.get("private"):  # A signed-in `gh` can read these too.
+        raise ValueError("This repository is private; only public issues and pull requests are saved")
     texts, records, missing = {}, [], []
     for number in numbers:
         try:

@@ -90,6 +90,8 @@ def test_names_and_versions_do_not_count_towards_the_length_of_a_claim(tmp_path)
     ("Table 2 lists all checks; the authors made it from the logs.", "author statement", False),
     # About the project, whatever the label says.
     ("It never deletes user files.", "author statement", True),
+    ("Every generated file is checked against its recorded hash.", "author statement", True),
+    ("The release was tested on Linux.", "author statement", True),
     ("The crate ships a binary for one target only.", "author statement", True),
     ("The authors read 96 commits.", "author statement", True)])
 def test_an_author_statement_is_told_by_what_it_is_about_not_by_one_phrase(sentence, reason, refused):

@@ -96,3 +96,15 @@ def test_a_long_file_list_is_summarised_on_the_command_line(monkeypatch, tmp_pat
         "output_dir": "x", "sources": [{"path": f"f{i}"} for i in range(300)]})
     assert workspace.main(["repository", "--url", "https://github.com/o/r", "--all", "--output-dir", str(tmp_path / "s")]) == 0
     assert json.loads(capsys.readouterr().out)["sources"] == "300 files, listed in repository.json"
+
+
+def test_a_private_repository_is_refused(tmp_path):
+    with pytest.raises(ValueError, match="private"):
+        records.capture_records("https://github.com/o/r", [7], tmp_path / "records",
+                                fetch=lambda path: {"private": True} if path == "repos/o/r" else fetch(path))
+    assert not (tmp_path / "records").exists()
+
+
+def test_no_line_break_character_lets_a_comment_fake_a_header():
+    for mark in ("\u2028", "\x85", "\x0c", "\r"):
+        assert records._lines(f"a{mark}=== COMMENT 3 by x ===") == ["a", " === COMMENT 3 by x ==="]

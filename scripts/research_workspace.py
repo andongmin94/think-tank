@@ -427,7 +427,7 @@ def _unbound(text: str, quotes: list[str], recorded: set[str] | None = None) -> 
 AUTHOR_VOICE = re.compile(
     r"\b(?:we|our|ours|us|I|my|authors?|writers?|(?:this|the) (?:article|paper|study)|(?:AI|language|same) models?|"
     r"(?:drafting|AI) (?:agent|system|tool)s?|generative|here)\b|"
-    r"\b(?:was|were|is|are|been) (?:not |never )?(?:run|rerun|read|checked|tested|measured|compared|examined|inspected|searched|"
+    r"\b(?:was|were) (?:not|never) (?:run|rerun|read|checked|tested|measured|compared|examined|inspected|searched|"
     r"repeated|tried|attempted|contacted|asked|interviewed|verified|reviewed|studied|evaluated)\b|"
     r"\bno\b[^.]*\b(?:was|were) (?:carried out|conducted|performed|collected|run|made)\b", re.IGNORECASE)
 COUNTED = re.compile(r"(?<![\w.])\d[\d,]*\s+(?:[a-z-]+\s+){0,2}[a-z-]+s\b")
