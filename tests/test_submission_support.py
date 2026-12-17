@@ -870,6 +870,18 @@ def test_design_challenges_are_answered_in_a_changed_design(tmp_path):
     assert "select the design it challenged" in check(new, changed, disputed, files=())["open"][0]
     assert "does not hold its quote" in check(new, {**changed, "quote": "Something that is not there"}, disputed)["open"][0]
     assert "D2 unanswered" in check(new, changed, {"challenge": "D2", "status": "disputed"})["open"][0]
+    # The f3598a6 trial: a statement that was deleted, and a point that asked for nothing, had to be called disputed.
+    cut = {"challenge": "D1", "status": "cut", "quote": "The effect  is\nnew."}
+    kept = {"challenge": "D2", "status": "no_change", "reason": "It confirms the counts."}
+    found = check(new, cut, kept)
+    assert found["open"] == [] and "changed nothing for D2 (It confirms the counts.)" in found["notes"][0]
+    assert check(new, cut, kept, files=())["open"] == ["Design review r.json: select the design it challenged (design_sha256), unchanged"]
+    assert "D1 is marked cut, but its quote is still in the design" in check(
+        new, {**cut, "quote": "The effect is known; only its price"}, kept)["open"][0]
+    for quote in ("A sentence nobody ever wrote.", "new.", None):
+        assert "D1 is marked cut, but its quote is not a sentence of the challenged design" in check(
+            new, {**cut, "quote": quote}, kept)["open"][0]
+    assert "D2 unanswered" in check(new, cut, {"challenge": "D2", "status": "no_change"})["open"][0]
 
 
 def test_author_statements_reach_the_checklist_for_confirmation(tmp_path):

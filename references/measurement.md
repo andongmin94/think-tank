@@ -1,6 +1,6 @@
 # Authorized measurement: numbers you observed yourself
 
-By default the skill reads the input project and never executes it. Citing a project's own test reports is weaker evidence than running them. When the user explicitly authorizes execution, run the test from the [study design](study-design.md) before drafting, and report results with kind `measured`.
+By default the skill reads the input project and never executes it, and reads other projects only for the first look of the study design. Citing a project's own test reports is weaker evidence than running them. When the user explicitly authorizes execution, run the test from the [study design](study-design.md) before drafting, and report results with kind `measured`.
 
 ## Scope of the authorization
 
@@ -20,6 +20,15 @@ Write `measurement-plan.md` before executing anything:
 6. Run the strongest **alternative** from the design on the same input and steps, so the comparison is measured, not only documented. When it exists only as an idea ("merge instead of refusing"), a small prototype in the working folder is enough; say that it is one. Running another tool needs its own permission.
 
 Then run the plan, and record any deviation from it. Count every run, trials and screening included; when the total would pass what the user agreed to by more than a tenth, or a run needs something else installed or downloaded, stop and ask. Try one condition first and read its logs: did the failure really happen, is any state left over from the run before, and what do the flags you pass leave out?
+
+## Cases collected from outside the project
+
+Reading many files of other people's repositories or a public service executes nothing, but beyond the design's first look it needs the same agreement and the same count: the service, whose login is used, the number of requests, and that nothing is written (no stars, issues or messages). Add to the plan:
+
+- Draw cases without looking at the outcome; cases picked by outcome give no share.
+- A search service returns a capped list in an undocumented order. Draw across result pages and strata (size, date), record what fraction of the matches you could reach, and call the result a convenience sample, not a random one.
+- Before the full collection, check that each search term and classifier finds a known positive and rejects a known negative.
+- Where inclusion is a judgement (which changes count as fixes), write the rule first, have two independent readings apply it, use the cases on which they agree and report the agreement.
 
 ## Record and report
 

@@ -546,7 +546,9 @@ def _design_findings(selections):
 
     The last challenge counts. It has to show its searches, the closest work and
     a verdict, name the design it read by hash, and have an answer to each
-    point. The author writes the answers, so disputed ones are shown to the person.
+    point: changed (the quote is in the design), cut (the quote was in the
+    challenged design and is gone), disputed or no_change (with a reason). The
+    author writes the answers, so the last two are shown to the person.
     """
     reviews, answers, gaps, notes = [], {}, [], []
     rows = [row for row in selections if row["role"] == "design_review"]
@@ -595,7 +597,10 @@ def _design_findings(selections):
         gaps.append(label + "select the design it challenged (design_sha256), unchanged")
     elif verdict == "change" and challenged in {row["sha256"] for row in designs}:
         gaps.append(label + "asked for changes, but the design is still the one it challenged")
-    text = re.sub(r"\s+", " ", " ".join(row["source"].read_text(encoding="utf-8-sig", errors="replace") for row in designs))
+    def flat(found):
+        return re.sub(r"\s+", " ", " ".join(row["source"].read_text(encoding="utf-8-sig", errors="replace") for row in found))
+    text = flat(designs)
+    before = flat([row for row in [*rows, *designs] if row["sha256"] == challenged][:1])
     challenges = review.get("challenges")
     if not isinstance(challenges, list) or verdict == "change" and not challenges:
         gaps.append(label + "needs a challenges list that says what to change")
@@ -607,12 +612,18 @@ def _design_findings(selections):
         identifier, problem = challenge["id"], challenge["problem"][:200]
         answer = answers.get((path, identifier)) or (answers.get((None, identifier)) if len(reviews) == 1 else None) or {}
         status = answer.get("status")
+        quote = re.sub(r"\s+", " ", answer["quote"]).strip() if _filled(answer, "quote") else ""
         if status == "changed":
-            quote = re.sub(r"\s+", " ", answer["quote"]).strip() if _filled(answer, "quote") else ""
             if len(quote.split()) < 4 or quote not in text:
                 gaps.append(label + f"{identifier} is marked changed, but the design does not hold its quote: {problem}")
-        elif status == "disputed" and _filled(answer, "reason"):
-            notes.append(label + f"the author disputes {identifier} ({answer['reason'].strip()[:200]}): {problem}")
+        elif status == "cut":
+            if len(quote.split()) < 4 or quote in text or before and quote not in before:
+                gaps.append(label + f"{identifier} is marked cut, but its quote is "
+                            + ("still in the design" if quote and quote in text else "not a sentence of the challenged design")
+                            + f": {problem}")
+        elif status in ("disputed", "no_change") and _filled(answer, "reason"):
+            notes.append(label + ("the author disputes " if status == "disputed" else "the author changed nothing for ")
+                         + f"{identifier} ({answer['reason'].strip()[:200]}): {problem}")
         else:
             gaps.append(label + f"{identifier} unanswered: {problem}")
     return {"open": gaps, "notes": notes}
