@@ -140,3 +140,26 @@ def test_people_facing_export_makes_the_copy_for_a_docx_venue_and_not_for_a_late
     refused = subprocess.run([*cli, "--venue", "jmlr-mloss", "--docx-only", "--out", "copy-2"], cwd=manuscript.parent,
                              capture_output=True, encoding="utf-8", errors="replace", timeout=180, check=False)
     assert refused.returncode == 2 and "LaTeX" in refused.stderr and not (manuscript.parent / "copy-2").exists()
+
+
+def test_the_copy_writes_the_conversion_records_the_bundle_asks_for(manuscript, pandoc):
+    """neumorphism-ui run, 2026-12-17: the guide promised a conversion.json, and the agent had to run
+    record-conversion by hand for each output and remember the figure's SVG source."""
+    folder = manuscript.parent
+    (folder / "figures/parts.svg").write_text("<svg xmlns='http://www.w3.org/2000/svg'/>", encoding="utf-8")
+    (folder / "paper.bib").write_text("@misc{a, title={A}}\n", encoding="utf-8")
+    (folder / "notes.txt").write_text("extra\n", encoding="utf-8")
+    result = exporter.reading_copy(manuscript, folder / "reading-copy", pandoc=pandoc, docx_only=True, inputs=["notes.txt"])
+    assert result["conversion_records"] == ["reading-copy/conversion-docx/conversion.json"]
+    record = json.loads((folder / result["conversion_records"][0]).read_text(encoding="utf-8"))
+    assert record["mode"] == "host_prepared_conversion" and record["output"]["path"] == "reading-copy/reading-copy.docx"
+    assert {row["path"] for row in record["inputs"]} == {"paper.md", "figures/parts.png", "figures/parts.svg", "paper.bib", "notes.txt"}
+    import submission_support as support
+    selected = [{"role": role, "path": path, "sha256": exporter.digest_file(folder / path), "source": folder / path} for role, path in [
+        ("manuscript", "paper.md"), ("bibliography", "paper.bib"), ("figure", "figures/parts.png"), ("figure", "figures/parts.svg"),
+        ("conversion_input", "notes.txt"), ("editable_docx", "reading-copy/reading-copy.docx"),
+        ("conversion_record", result["conversion_records"][0])]]
+    assert support._conversion_gaps(selected, [selected[5]]) == []
+    # Outside the manuscript's folder a bundle could not name the files; the result says what to do.
+    outside = exporter.reading_copy(manuscript, folder.parent / "elsewhere", pandoc=pandoc, docx_only=True)
+    assert outside["conversion_records"] == [] and "record-conversion" in outside["conversion_note"]

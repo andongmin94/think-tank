@@ -241,6 +241,8 @@ def _export(args, words: dict) -> int:
                 print(words["inspect"])
                 for issue in result["page_issues"]:
                     print("  [X] " + issue)
+            for record in result["conversion_records"]:
+                print(f"  conversion_record: {record}")
         return 1 if result["page_issues"] else 0
     from export_manuscript import export
     result = export(manuscript, args.venue, output, docx_only=args.docx_only)
@@ -271,11 +273,13 @@ def main(argv: list[str] | None = None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--lang", choices=sorted(TEXT), help="Message language (default: system locale)")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("doctor", help="Show what this computer can do")
+    after = {"choices": sorted(TEXT), "default": argparse.SUPPRESS, "help": argparse.SUPPRESS}  # --lang works on either side.
+    commands.add_parser("doctor", help="Show what this computer can do").add_argument("--lang", **after)
     for name, help_text in (("new", "Start a manuscript from a skeleton"),
                             ("check", "Check a manuscript and explain how to fix problems"),
                             ("export", "Create the official-template Word file (and PDF with Word)")):
         command = commands.add_parser(name, help=help_text)
+        command.add_argument("--lang", **after)
         command.add_argument("manuscript", help="Markdown manuscript (.md); relative paths are fine")
         command.add_argument("--venue", choices=VENUES, default=DEFAULT_VENUE,
                              help=f"Target venue (default: {DEFAULT_VENUE})")

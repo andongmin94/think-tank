@@ -28,7 +28,7 @@ Follow [study-design.md](study-design.md): choose the kind of article (software,
 - **Commit selection:** search terms and paths (in every language the history uses), how many commits matched and how many you read in full, and the counterexamples you looked for, with what you found.
 - **Other tools:** every claim the article will make about another tool, with its current official documentation URL, the version and limits it states, the date you read it, and whether it agrees with the project's own notes. Save the page text you rely on.
 
-Record the venue decision, its conditions and the verdict you expect in one `venue-selection.md`. Read the current official author instructions and any applicable original template, and keep one `guidance.md` with source URLs, check date, article type, template version/hash/licence where applicable, required structure, length, citation/figure rules, declarations and output format. Mark partial or blocked access honestly. Do not add venues for this workflow.
+Record the venue decision, its conditions and the verdict you expect in one `venue-selection.md`. Read the current official author instructions, and the venue's original template when it is retained here or the user has agreed to its download; otherwise record its address and list filling it as an open item. Keep one `guidance.md` with source URLs, check date, article type, template version/hash/licence where applicable, required structure, length, citation/figure rules, declarations and output format. Mark partial or blocked access honestly. Do not add venues for this workflow.
 
 ## 3. Write
 
@@ -39,7 +39,7 @@ Start the claim ledger as you write: for each central statement, the literal sou
 ```sh
 python /path/to/think-tank/scripts/import_references.py --input /work/repo-article/paper.bib --output-dir /work/repo-article/imported
 python /path/to/think-tank/scripts/editorial_checks.py check --manuscript /work/repo-article/paper.md --output-dir /work/repo-article/checks/editorial
-python /path/to/think-tank/scripts/export_manuscript.py preflight --manuscript /work/repo-article/paper.md --venue SELECTED_ID
+python /path/to/think-tank/scripts/think_tank.py check /work/repo-article/paper.md --venue SELECTED_ID
 ```
 
 Fix what these report, treat each `insight_*` suggestion as a question, then freeze the draft: copy it to `review/paper-reviewed.md`, the file the reviewer gets.
@@ -58,7 +58,7 @@ python /path/to/think-tank/scripts/research_workspace.py evidence --root /work/r
 
 The report lists factual sentences, table rows and references without a claim, and code excerpts that differ from their cited source ([what counts](researcher-convenience.md#link-manuscript-claims-to-actual-evidence)): bind each, cut it, or record it under the ledger's `not_factual` with the reason it states nothing checkable. Anything left over keeps the bundle `incomplete`. Read the report's plain sentences once for facts the markers miss.
 
-Follow [claim-verification.md](claim-verification.md): a fresh-context verifier re-derives each claim from the sources, and every finding is cut, or fixed and rechecked. If a finding takes away the central result, do not patch around it: rewrite the conclusion to what is left and say so in the delivery note. Rerun the evidence, editorial and preflight checks on the final text, and update the quotes in `review/resolutions.json` that verification changed.
+Follow [claim-verification.md](claim-verification.md): a fresh-context verifier re-derives each claim from the sources, and every finding is cut, or fixed and rechecked. If a finding takes away the central result, do not patch around it: rewrite the conclusion to what is left and say so in the delivery note. Rerun the evidence, editorial and venue checks on the final text, and update the quotes in `review/resolutions.json` that verification changed.
 
 ## 6. Export the revision and inspect its pages
 
@@ -68,7 +68,7 @@ Export once, for the delivered revision:
 python /path/to/think-tank/scripts/export_manuscript.py export --manuscript /work/repo-article/paper.md --venue SELECTED_ID --output-dir /work/repo-article/exported
 ```
 
-The reviewer needs the frozen draft and sources, not a native export; render the draft only when the review must judge layout. For [EMSE](emse.md), [JMLR MLOSS](jmlr-mloss.md), [SPE](spe.md), [SCP OSP](scico-osp.md), [JSS](jsys.md), [IST](ist.md), [ASE](ase.md) and [JStatSoft](jstatsoft.md), there is no template export: make a plain reading copy with `export_manuscript.py reading-copy --manuscript … --output-dir NEW` ([what it writes](tools.md#host-prepared-cs-manuscripts)), or compile the official-style review PDF where the venue guide asks for one, and include the result as `editable_docx` or `review_pdf` alongside the evidence-bound `manuscript`. The reading copy is not the venue's template: say so in `missing_evidence` until the template is filled. For editable DOCX without Word, add `--docx-only`; native Word/PDF and page review then stay pending. JOSS uses genuine YAML metadata, `paper.bib` and referenced local figures; it does not render the publisher PDF. Bibliography import preserves supplied metadata; it neither verifies publications nor converts RIS to JOSS BibTeX. Keep failures visible and deliver the incomplete source when rendering or author facts are unavailable.
+The reviewer needs the frozen draft and sources, not a native export; render the draft only when the review must judge layout. For [EMSE](emse.md), [JMLR MLOSS](jmlr-mloss.md), [SPE](spe.md), [SCP OSP](scico-osp.md), [JSS](jsys.md), [IST](ist.md), [ASE](ase.md) and [JStatSoft](jstatsoft.md), there is no template export: make a plain reading copy with `export_manuscript.py reading-copy --manuscript … --output-dir NEW` ([what it writes](tools.md#host-prepared-cs-manuscripts)), or compile the official-style review PDF where the venue guide asks for one, and include the result as `editable_docx` or `review_pdf` alongside the evidence-bound `manuscript`. The reading copy is not the venue's template: say so in `missing_evidence` until the template is filled. It writes the `conversion.json` records itself; select them as `conversion_record`. For editable DOCX without Word, add `--docx-only`; native Word/PDF and page review then stay pending. JOSS uses genuine YAML metadata, `paper.bib` and referenced local figures; it does not render the publisher PDF. Bibliography import preserves supplied metadata; it neither verifies publications nor converts RIS to JOSS BibTeX. Keep failures visible and deliver the incomplete source when rendering or author facts are unavailable.
 
 Inspect every exported page ([how](tools.md#exact-file-verification)). Fix and re-export what you can; list the rest in `page_findings`.
 

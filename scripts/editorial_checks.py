@@ -250,12 +250,16 @@ def check_manuscript(text: str, references: list[dict] | None = None) -> dict:
     for match in re.finditer(r"\b(Tables?|Figures?|Figs?\.)\s+([A-Z]?[0-9]+(?:\s*(?:,|and|&)\s*[A-Z]?[0-9]+)*)", callout_body, re.I):
         kind = "figure" if match[1].lower().startswith("fig") else "table"
         callouts.update((kind, x.upper()) for x in re.findall(r"[A-Z]?[0-9]+", match[2], re.I))
+    # "the table below" calls out a table too, without its number.
+    unnumbered = {"figure" if match[1].lower().startswith("fig") else "table" for match in re.finditer(
+        r"\b(?:the|this) (?:following )?(table|figure)\b(?: (?:below|above))?", callout_body, re.I)
+        if "following" in match[0].lower() or match[0].lower().endswith(("below", "above"))}
     for kind, number in sorted(callouts - caption_counts.keys()):
         findings.append({"code": "callout_without_caption", "detail": f"Recognized {kind} {number} callout has no numbered text caption."})
     for (kind, number), count in sorted(caption_counts.items()):
         if count > 1:
             findings.append({"code": "duplicate_caption", "detail": f"Caption {kind} {number} occurs {count} times."})
-        if (kind, number) not in callouts:
+        if (kind, number) not in callouts and kind not in unnumbered:
             suggestions.append({"code": "caption_not_called_out", "detail": f"Caption {kind} {number} has no recognized body callout; inspect image/alternative notation manually."})
     suggestions.extend(_insight_suggestions(scan))
     if references is not None:

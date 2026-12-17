@@ -384,8 +384,27 @@ def export(manuscript: Path, venue_id: str, output_dir: Path, *,
             "visual_review_status": (report.get("page_qa") or {}).get("visual_review_status", "pending")}
 
 
+def _conversion_records(manuscript: Path, output_dir: Path, outputs: list[Path], extra: list[str], pandoc: str | None) -> list[str]:
+    """One record per output that the bundle accepts, binding the manuscript and what it is built from.
+
+    Beside the manuscript and its figures these are a figure's SVG source and a
+    bibliography of the manuscript's name, when they exist, and the files named in extra.
+    """
+    from submission_support import record_conversion
+    root = manuscript.parent.resolve()
+    images = image_sources(manuscript, manuscript.read_text(encoding="utf-8-sig"), binary=pandoc_binary(pandoc),
+                           resource_dir=None, reserved=set())
+    inputs = [manuscript.name, *images, *extra]
+    inputs += [name for name in (manuscript.with_suffix(".bib").name, *(str(Path(image).with_suffix(".svg").as_posix()) for image in images))
+               if (root / name).is_file()]
+    inputs = list(dict.fromkeys(inputs))
+    return [Path(record_conversion(root, inputs, output.relative_to(root).as_posix(),
+                                   output_dir / ("conversion-" + output.suffix[1:]))["output_dir"]).relative_to(root).as_posix()
+            + "/conversion.json" for output in outputs]
+
+
 def reading_copy(manuscript: Path, output_dir: Path, *, pandoc: str | None = None,
-                 resource_dir: Path | None = None, docx_only: bool = False) -> dict:
+                 resource_dir: Path | None = None, docx_only: bool = False, inputs: list[str] | None = None) -> dict:
     """Plain DOCX, Word PDF and page images for a venue without a retained template.
 
     For reading and page inspection only: the venue's own template is not applied.
@@ -410,6 +429,13 @@ def reading_copy(manuscript: Path, output_dir: Path, *, pandoc: str | None = Non
         result.update(pdf=str(pdf), pages=receipt["pages"]["page_count"], page_issues=receipt["pages"]["issues"],
                       page_images=str(output_dir / "pages"))
     _write_json(output_dir / "reading-copy.json", receipt)
+    if resource_dir is None and output_dir.is_relative_to(manuscript.parent.resolve()):
+        result["conversion_records"] = _conversion_records(manuscript, output_dir, [docx, *([] if docx_only else [pdf])],
+                                                           inputs or [], pandoc)
+    else:  # A bundle names its files relative to one folder; outside it there is nothing to bind.
+        result["conversion_records"] = []
+        result["conversion_note"] = ("No conversion record: the output folder is outside the manuscript's folder or the figures "
+                                     "come from another one. Run submission_support.py record-conversion before bundling.")
     return result
 
 
@@ -435,11 +461,13 @@ def main(argv: list[str] | None = None) -> int:
     command.add_argument("--pandoc", help="Existing absolute Pandoc executable; otherwise uses an installed Pandoc")
     command.add_argument("--resource-dir", type=Path, help="Existing absolute directory for authored relative media")
     command.add_argument("--docx-only", action="store_true", help="Create the DOCX without Word: no PDF and no page images")
+    command.add_argument("--inputs", nargs="*", default=[], help="Other authored files to bind in the conversion records, "
+                         "relative to the manuscript's folder (figures, their SVG sources and NAME.bib are bound already)")
     args = parser.parse_args(argv)
     try:
         if args.command == "reading-copy":
             result = reading_copy(args.manuscript, args.output_dir, pandoc=args.pandoc,
-                                  resource_dir=args.resource_dir, docx_only=args.docx_only)
+                                  resource_dir=args.resource_dir, docx_only=args.docx_only, inputs=args.inputs)
             passed = not result["page_issues"]
         elif args.command == "preflight":
             result = preflight(args.manuscript, args.venue, profile=args.profile, template_path=args.template,

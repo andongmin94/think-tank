@@ -166,7 +166,7 @@ def validate_manuscript(markdown: str, venue_id: str, author_metadata: dict | No
     slots = list(dict.fromkeys(SKELETON_SLOT.findall(prose)))
     acknowledgment = next((text for heading, text in parts.items()
                            if re.search(r"\backnowledg(?:e)?ments?\b", heading)), "")
-    ai_disclosed = bool(re.search(r"\b(?:artificial intelligence|generative AI|AI[- ]assist\w*|language model|OpenAI|ChatGPT|GPT(?:[- ]\d+(?:\.\d+)*(?:-[a-z0-9]+)*)?)\b", acknowledgment, re.I)
+    ai_disclosed = bool(re.search(r"\b(?:artificial intelligence|generative AI|AI[- ]assist\w*|AI (?:system|tool|model|agent|assistant)s?|language model|OpenAI|ChatGPT|Claude|Gemini|Copilot|GPT(?:[- ]\d+(?:\.\d+)*(?:-[a-z0-9]+)*)?)\b", acknowledgment, re.I)
                         and re.search(r"\b(?:draft\w*|edit\w*|analy\w*|research|writ\w*|generat\w*)\b", acknowledgment, re.I)
                         and re.search(r"\b(?:sections?|throughout|entire|abstract|introduction|manuscript|article|methods?|prose|writing)\b", acknowledgment, re.I))
     insights = sum(map(len, insight_blocks))

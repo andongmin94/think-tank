@@ -5,8 +5,9 @@
 Uses a headless browser that is already installed (no download), a temporary
 profile that is deleted afterwards, and never overwrites an existing PNG.
 The PNG is checked to have the SVG's size times the scale. The report gives
-the smallest text size as it will print at one-column and full page width in
-the IEEE magazine layout, with a warning when it falls below 8 pt.
+the smallest text size as it will print 3.4 inches wide (one column of a
+two-column layout) and 7 inches wide (a full page, or a one-column layout),
+with a warning when it falls below 8 pt.
 """
 import argparse
 import json
@@ -79,7 +80,8 @@ def svg_size(svg: Path) -> tuple[int, int]:
     return round(width), round(height)
 
 
-# Printed text width of the IEEE magazine templates (CS_Mag_7_22.docx), in points.
+# Printed widths in points: a column and the page of the IEEE magazine templates (CS_Mag_7_22.docx).
+# A one-column manuscript or reading copy prints a figure about as wide as the second.
 COLUMN_POINTS = 3.4 * 72
 FULL_WIDTH_POINTS = 7.0 * 72
 MINIMUM_POINTS = 8.0
@@ -119,11 +121,11 @@ def text_sizes(svg: Path) -> dict:
     warnings = []
     if full < MINIMUM_POINTS:
         needed = round(MINIMUM_POINTS * units / FULL_WIDTH_POINTS)
-        warnings.append(f"The smallest text ({smallest:g} px) prints at {full} pt even across both columns; "
+        warnings.append(f"The smallest text ({smallest:g} px) prints at {full} pt even at full page width; "
                         f"make it at least {needed} px or narrow the drawing")
     elif column < MINIMUM_POINTS:
-        warnings.append(f"The smallest text prints at {column} pt in one column; set the figure {{.wide}} "
-                        f"(it prints at {full} pt across both columns) or enlarge the text")
+        warnings.append(f"The smallest text prints at {column} pt in one column of a two-column layout; there, set the "
+                        f"figure {{.wide}} or enlarge the text. At full page width it prints at {full} pt")
     return {"smallest_text_px": smallest, "printed_points": {"column": column, "full_width": full},
             "warnings": warnings}
 
