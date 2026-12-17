@@ -188,6 +188,21 @@ def test_changed_column_names_and_citations_reopen_what_was_checked(tmp_path):
     assert workspace._unbound(text.replace("[1]", "[7]"), quotes, recorded) == ["It keeps 3 files [7]."]
 
 
+def test_a_claim_may_open_with_neither_when_it_names_both_things(tmp_path):
+    """Frontron run, 2026-12-17: "Neither the web-electron README nor the nextjs-electron README …" was refused."""
+    paper, claims = tmp_path / "p.md", tmp_path / "c.json"
+    paper.write_text("# T\n\nNeither README describes a removal command [6], [7].\n", encoding="utf-8")
+    entry = {"id": "V1", "manuscript_quote": "Neither README describes a removal command [6], [7]."}
+
+    def problems(claim):
+        claims.write_text(json.dumps([{**entry, "claim": claim}]), encoding="utf-8")
+        return str(workspace.check_claims(paper, [claims])["problems"])
+
+    assert "does not see" not in problems("Neither the web-electron README nor the nextjs-electron README describes a removal command.")
+    assert "does not see" in problems("Neither describes a removal command.")
+    assert "does not see" in problems("Neither README describes a removal command.")
+
+
 def test_latex_manuscripts_have_only_their_quotes_checked(tmp_path):
     paper, claims = tmp_path / "p.tex", tmp_path / "c.json"
     paper.write_text("\\documentclass[11pt]{article}\n\\section{Intro} It keeps 3 files.\n", encoding="utf-8")

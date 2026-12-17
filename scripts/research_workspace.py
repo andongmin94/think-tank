@@ -520,8 +520,9 @@ def _names_source(sources: object) -> bool:
 
 
 # Openings that mean nothing to a verifier who cannot see the sentence before.
+# "Neither the README nor the guide says" names both things itself.
 DANGLING = re.compile(
-    r"^(?:and |but |so |then |yet |also,? )?(?:it|its|they|them|their|this|that|these|those|he|she|both|neither|each of|"
+    r"^(?:and |but |so |then |yet |also,? )?(?:it|its|they|them|their|this|that|these|those|he|she|both|neither(?![^.;]* nor )|each of|"
     r"the (?:former|latter|same|other|second|third|fourth|last|result|outcome|reason)|one of (?:them|these|those)|"
     r"none of (?:them|these|those)|here|there)\b", re.IGNORECASE)
 CLAIM_WORDS = 35
