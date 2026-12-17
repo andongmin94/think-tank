@@ -26,7 +26,7 @@ Factual accuracy is checked separately, by a verifier who did not write the draf
 - For each main decision, state in one sentence what is new here and what is not.
 - Compare two or three alternatives practitioners actually use on the same few criteria: what each costs, what it guarantees, when it is the better choice. Every table cell is a claim and goes to the verifier.
 - Say when the described approach is the wrong choice.
-- A table of documentation-only cells is weak. When execution is authorized, run the strongest alternative on the same input ([measurement.md](measurement.md)); otherwise say the comparison is from documentation.
+- A table of documentation-only cells is weak evidence of how tools behave; for what a tool offers, in a software description, current documentation is enough. When execution is authorized, run the strongest alternative on the same input ([measurement.md](measurement.md)); otherwise say the comparison is from documentation.
 - A claim about another tool rests on its current official documentation, including the limits it states, not on the project's own notes. When they disagree, give the version each describes.
 
 ## Write lessons that could only come from this work

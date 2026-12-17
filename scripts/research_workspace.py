@@ -996,7 +996,7 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--output-dir", type=Path, required=True)
     c = commands.add_parser("history", help="Retain the full commit history as commit cards and per-path histories")
     c.add_argument("--url", required=True)
-    c.add_argument("--ref", help="Branch or full 40-character commit SHA; otherwise the remote default branch")
+    c.add_argument("--ref", help="Branch, tag or full 40-character commit SHA; otherwise the remote default branch")
     c.add_argument("--follow", nargs="*", action="extend", default=[], help="Repository paths whose history (with line counts) to retain")
     c.add_argument("--output-dir", type=Path, required=True)
     c = commands.add_parser("checkpoint")

@@ -8,7 +8,7 @@ Interview only when the user is an author or maintainer of the inspected project
 
 ## Prepare questions from evidence gaps
 
-After the [study design](study-design.md) has been challenged and before drafting, list the places where the article needs a reason or experience the records cannot supply. Ask 5–8 short, specific questions anchored to verified evidence, for example:
+When the choice of question itself turns on a missing reason, ask those two or three questions before the design ([study-design.md](study-design.md), step 1). Otherwise, after the design has been challenged and before drafting, list the places where the article needs a reason or experience the records cannot supply. Ask 5–8 short, specific questions anchored to verified evidence, for example:
 
 - "Commit 09ba995 adopted a framework-first design and fddec97 removed it twelve days later. What made you reverse it?"
 - "Which bug or incident cost you the most time, and what did you change afterwards?"

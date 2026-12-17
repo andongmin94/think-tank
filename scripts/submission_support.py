@@ -590,7 +590,7 @@ def _design_findings(selections):
     if verdict not in ("go", "change", "stop"):
         gaps.append(label + "verdict must be go, change or stop")
     elif verdict == "stop":
-        gaps.append(label + "the challenger advised against this study")
+        gaps.append(label + "the challenger advised against this article")
     designs = [row for row in selections if row["role"] == "study_design"]
     challenged = review.get("design_sha256")
     if not isinstance(challenged, str) or challenged not in {row["sha256"] for row in [*rows, *designs]}:

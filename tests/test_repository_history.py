@@ -77,6 +77,26 @@ def test_history_writes_commit_cards_path_line_counts_and_trailer_counts(tmp_pat
     assert (output / "manifest.json").is_file()
 
 
+def test_history_names_released_tags_outside_the_captured_line(tmp_path, repository, redirected):
+    """A trial project's abandoned rewrite was released but absent from main, and no tag could be captured."""
+    git(repository, "tag", "v2")
+    git(repository, "checkout", "--quiet", "-b", "rewrite", "HEAD~1")
+    (repository / "lib.rs").write_text("fn main() {}\n", encoding="utf-8")
+    git(repository, "add", "-A")
+    git(repository, "commit", "--quiet", "-m", "feat: rewrite")
+    git(repository, "tag", "-a", "v1", "-m", "released")
+    sha = git(repository, "rev-parse", "HEAD").decode().strip()
+    git(repository, "checkout", "--quiet", "main")
+    git(repository, "branch", "--quiet", "-D", "rewrite")
+    result = history.capture_history(URL, tmp_path / "main")
+    assert result["commit_count"] == 3 and result["tags_outside_this_history"] == ["v1"]
+    for number, ref in enumerate(("v1", sha)):
+        found = history.capture_history(URL, tmp_path / f"tag-{number}", ref=ref)
+        assert found["head_sha"] == sha and found["tags_outside_this_history"] == ["v2"]
+    with pytest.raises(ValueError, match="No branch or tag named v9"):
+        history.capture_history(URL, tmp_path / "none", ref="v9")
+
+
 def test_history_refuses_existing_output_before_git(tmp_path, monkeypatch):
     output = tmp_path / "existing"
     output.mkdir()

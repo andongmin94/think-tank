@@ -50,13 +50,15 @@ Judge the strongest useful manuscript the inspected project and primary evidence
 | `venue_fit` | A compelling article of the selected type for the venue's audience, scope and applicable article requirements. |
 | `limitations` | Specific, consequential limits and alternatives integrated into claims and advice. |
 
+Judge the article as the kind it is; the reviewer is told which. For a **software** description, `contribution` is a useful tool that the closest ones do not replace, `method` is how it works and how that was checked, and no new technique or hypothesis is required. For an **experience** article, `contribution` is a lesson that the recorded consequences support and the usual advice leaves out, `method` is how the episodes were found and chosen, counterexamples included, and one project is enough if the article claims no more than that. For a **study**, the table applies as written. Evidence, comparison and limitations are judged equally strictly in all three.
+
 ## One independent review
 
-Give a separate reviewer, in a fresh context (a new subagent, not this conversation), the complete frozen article, the source snapshot, the history folder, saved documentation pages and primary bodies, the run scripts and logs, exact exported files when layout is in question, and this rubric. Withhold the author's research notes, the study design and its challenge, the claim ledger, prior reviews, ratings, desired scores and preferred winners unless the user asked for a comparison needing them. Record the reviewer's model; when it is the same model family as the author (and, if so, as the studied code's AI co-author), say so in the review record.
+Give a separate reviewer, in a fresh context (a new subagent, not this conversation), the complete frozen article, the source snapshot, the history folder, saved documentation pages and primary bodies, the run scripts and logs, exact exported files when layout is in question, the kind of article and venue, and this rubric. Withhold the author's research notes, the study design and its challenge, the claim ledger, prior reviews, ratings, desired scores and preferred winners unless the user asked for a comparison needing them. Record the reviewer's model; when it is the same model family as the author (and, if so, as the studied code's AI co-author), say so in the review record.
 
 Tell the reviewer to work in this order:
 
-1. **Argument first.** Before reading the related-work passages, name the strongest alternative a competent reader would propose and the result that would overturn the conclusion. Does the article deal with both?
+1. **Argument first.** Before reading the related-work passages, name the strongest alternative a competent reader would propose and the result that would overturn the conclusion (for a software description, the tool a reader would use instead). Does the article deal with both?
 2. **Own search.** Look for closer earlier work by problem, by result and by mechanism, recent preprints included, and log each query, where it ran and what was opened. Do not rely on the author's saved pages alone.
 3. **Evidence.** Check the central claims and each table against the sources and logs, and ask which condition of the runs is missing. In a drafting run, sentence-by-sentence verification follows the revision; do not spend the review on it.
 

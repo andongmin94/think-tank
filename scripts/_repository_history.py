@@ -96,7 +96,7 @@ def capture_history(url: str, output_dir: Path, *, ref: str | None = None, follo
         hooks = temporary / "empty-hooks"
         hooks.mkdir()
         clone = temporary / "repository.git"
-        _git(["clone", "--quiet", "--bare", "--no-tags", "--no-recurse-submodules", f"--template={hooks}",
+        _git(["clone", "--quiet", "--bare", "--no-recurse-submodules", f"--template={hooks}",
               "--", normalized, str(clone)], cwd=temporary, hooks=hooks, timeout=600)
         revision = "HEAD"
         if ref is not None:
@@ -104,8 +104,16 @@ def capture_history(url: str, output_dir: Path, *, ref: str | None = None, follo
                 revision = ref.lower()
             else:
                 _git(["check-ref-format", "refs/heads/" + ref], cwd=temporary, hooks=hooks)
-                revision = "refs/heads/" + ref
+                names = _git(["for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags"],
+                             cwd=clone, hooks=hooks).decode("utf-8", "replace").splitlines()
+                revision = next((n for n in ("refs/heads/" + ref, "refs/tags/" + ref) if n in names), None)
+                if revision is None:
+                    raise ValueError(f"No branch or tag named {ref}")
         head = _git(["rev-parse", "--verify", revision + "^{commit}"], cwd=clone, hooks=hooks).decode("ascii").strip()
+        # A released line that was replaced is often missing from the default branch.
+        off_line = [name.removeprefix("refs/tags/") for name in _git(
+            ["for-each-ref", "--sort=creatordate", "--format=%(refname)", "--no-merged", head, "refs/tags"],
+            cwd=clone, hooks=hooks).decode("utf-8", "replace").splitlines()]
         raw = _git(["-c", "core.quotepath=false", "log", "--topo-order", "--numstat", "--no-renames",
                     "--format=" + CARD_FORMAT, head], cwd=clone, hooks=hooks, timeout=600).decode("utf-8", "replace")
         commits = _parse_log(raw)
@@ -160,7 +168,7 @@ def capture_history(url: str, output_dir: Path, *, ref: str | None = None, follo
         per_path[history["path"]] = {"commits": len(shas), "with_co_author": len(trailer_commits)}
     report = {
         "format_version": 1, "repository_url": normalized, "requested_ref": ref, "head_sha": head,
-        "retrieved_at": datetime.now(timezone.utc).isoformat(), "commit_count": len(commits),
+        "retrieved_at": datetime.now(timezone.utc).isoformat(), "commit_count": len(commits), "tags_outside_this_history": off_line,
         "non_english_messages": sum(c["message_non_english"] for c in commits),
         "co_author_trailers": {"commits_with_any": sum(bool(c["co_authors"]) for c in commits), "by_name": co_authors,
                                "per_followed_path": per_path},
@@ -171,5 +179,5 @@ def capture_history(url: str, output_dir: Path, *, ref: str | None = None, follo
     }
     _write(output_dir / "history.json", report)
     _manifest(output_dir)
-    return {"output_dir": str(output_dir), **{k: report[k] for k in ("head_sha", "commit_count", "non_english_messages")},
+    return {"output_dir": str(output_dir), **{k: report[k] for k in ("head_sha", "commit_count", "tags_outside_this_history", "non_english_messages")},
             "co_author_commits": report["co_author_trailers"]["commits_with_any"]}
