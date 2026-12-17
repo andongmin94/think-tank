@@ -68,3 +68,9 @@ def test_the_command_prints_what_it_left_out(work, tmp_path, capsys):
     assert workspace.main(["handover", "--root", str(work), "--role", "challenger", "--output-dir", str(tmp_path / "c")]) == 0
     out = capsys.readouterr().out
     assert '"withheld_from_this_role"' in out and '"notes"' in out
+
+
+def test_the_whole_workspace_is_not_a_further_file(work, tmp_path):
+    with pytest.raises(ValueError, match="relative to the root"):
+        hand_over(work, "reviewer", tmp_path / "r", include=["."])
+    assert not (tmp_path / "r").exists()

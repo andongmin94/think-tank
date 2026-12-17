@@ -71,7 +71,7 @@ def _gh_discussion(repository: str, number: int) -> dict:
     """A discussion exists only in GitHub's GraphQL API, which answers signed-in requests; the query reads and changes nothing."""
     owner, name = repository.split("/")
     result = subprocess.run(["gh", "api", "graphql", "--hostname", "github.com", "-f", "query=" + DISCUSSION,
-                             "-F", "owner=" + owner, "-F", "name=" + name, "-F", f"number={number}"],
+                             "-f", "owner=" + owner, "-f", "name=" + name, "-F", f"number={number}"],
                             capture_output=True, stdin=subprocess.DEVNULL, timeout=120,
                             env={**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"},
                             creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)

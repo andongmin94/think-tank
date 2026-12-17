@@ -284,3 +284,18 @@ def test_sentences_split_after_a_closing_quote_with_a_citation():
 def test_words_the_authors_quote_are_not_their_own_belief():
     text = '# T\n\nA maintainer wrote "I think this is fine" in the issue. We believe the fix holds.\n'
     assert workspace.first_person_statements(text) == ["We believe the fix holds."]
+
+
+@pytest.mark.parametrize("sentence,reason,listed", [
+    ("It never deletes user files.", "recommendation", True),
+    ("The tool deletes every file in 3 folders.", "recommendation", True),
+    ("Pin only the major version.", "recommendation", False),
+    ("The safer choice should be every maintainer's default.", "recommendation", False),
+    ("The tool fails in 47 of 52 projects.", "summary of C1", True),
+    ("It never deletes user files.", "summary of C1", True),
+    ("The tool fails in 3 of 10 projects.", "summary of C1", False),
+    ("Case M6 in Section 3.2 shows the failure.", "summary of C1", False)])
+def test_no_category_lets_a_fact_pass_in_silence(sentence, reason, listed):
+    claims = {"C1": "Version 2 failed in 3 of 10 projects."}
+    assert workspace._dismissal_problem(sentence, reason, claims, sentence) is None
+    assert bool(workspace._dismissal_doubt(sentence, reason, claims, sentence)) is listed

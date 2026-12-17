@@ -55,7 +55,7 @@ def hand_over(root: Path, role: str, output_dir: Path, *, claims: str | None = N
     chosen += [name for name in gets if "/" in name and (root / name).is_file()]
     for name in [*([claims] if claims else []), *include]:
         relative = Path(name)
-        if relative.is_absolute() or ".." in relative.parts or not (root / relative).exists():
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts or not (root / relative).exists():
             raise ValueError(f"Name files relative to the root: {name}")
         name = relative.as_posix()
         if name != claims and _matches(name, tuple(withheld)) and not _matches(name, gets):

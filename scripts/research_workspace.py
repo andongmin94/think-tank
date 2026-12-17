@@ -447,6 +447,9 @@ SCENARIO = re.compile(r"\b(?:imagine|suppose|consider|example|hypothetical|inven
 # "Figure 1. ", "Table 2: " or "**Table 2.** " opens a caption; "Figure 1 shows" does not.
 CAPTION = re.compile(r"[*_]*(?:Figure|Fig\.|Table|Listing)\s+\d+(?:[.:][*_]*|[*_]+[.:]?)\s+")
 CAPTION_KEY = re.compile(r"\b(?:marks?|denotes?|indicates?|means?|stands? for|shows?|gives?|lists?)\b", re.IGNORECASE)
+# Advice opens with a verb or says who should act; a sentence that opens with its subject states something.
+STATEMENT = re.compile(r"(?:the|it|its|this|that|these|those|they|an?|each|every|all|no|there)\b", re.IGNORECASE)
+ADVICE = re.compile(r"\b(?:should|must|ought|needs? to|recommend\w*|suggest\w*|advi[cs]e\w*|better|worth|can|could|may)\b", re.IGNORECASE)
 CATEGORY = re.compile(r"\s*(pointer|caption|question|recommendation|example|summary|author statement)\b", re.IGNORECASE)
 
 
@@ -499,8 +502,13 @@ def _dismissal_problem(sentence: str, reason: str, identifiers: set, text: str) 
     return None
 
 
-def _summed(reason: str, identifiers: set) -> bool:
-    return bool(set(re.findall(r"[\w.-]*\w", reason)) & {i for i in identifiers if isinstance(i, str)})
+def _summed(reason: str, identifiers: set | dict) -> set:
+    return set(re.findall(r"[\w.-]*\w", reason)) & {i for i in identifiers if isinstance(i, str)}
+
+
+def _claim_texts(claims: list) -> dict:
+    return {c["id"]: f"{c.get('claim', '')} {c.get('manuscript_quote', '')}" for c in claims
+            if isinstance(c, dict) and isinstance(c.get("id"), str)}
 
 
 def _dismissal_doubt(sentence: str, reason: str, identifiers: set, text: str) -> str | None:
@@ -524,9 +532,19 @@ def _dismissal_doubt(sentence: str, reason: str, identifiers: set, text: str) ->
         return None if caption[1] or (CAPTION_KEY.search(caption[0]) and not re.search(r"\bthat\b", caption[0])) else (
             "is neither the caption's title nor a key to its marks, columns or rows")
     if kind == "recommendation":
-        return "gives a reason next to the advice" if re.search(r"\b(?:because|since)\b|, (?:as|which)\b", sentence, re.IGNORECASE) else None
+        if re.search(r"\b(?:because|since)\b|, (?:as|which)\b", sentence, re.IGNORECASE):
+            return "gives a reason next to the advice"
+        return "reads as a statement, not as advice" if STATEMENT.match(sentence) and not ADVICE.search(sentence) else None
     if kind == "summary":
-        return None if _summed(reason, identifiers) else "names no ids of the claims it sums up"
+        named = _summed(reason, identifiers)
+        if not named:
+            return "names no ids of the claims it sums up"
+        # With the claims at hand, what the summary counts or generalises has to stand in one of them.
+        carried = " ".join(identifiers[i] for i in named) if isinstance(identifiers, dict) else sentence
+        extra = [w for w in re.findall(r"(?<![\w.])\d[\d.,]*\d|(?<![\w.])\d|\b(?:always|never|every|all|none|no|only)\b",
+                                      LABELLED.sub("", sentence), re.IGNORECASE)
+                 if not re.search(rf"(?<!\w){re.escape(w)}(?!\w)", carried, re.IGNORECASE)]
+        return f"says more than the claims it names ({', '.join(dict.fromkeys(extra))})" if extra else None
     if kind == "author statement":
         if not AUTHOR_VOICE.search(sentence):
             return "does not say that it is about the authors' own work"
@@ -710,7 +728,7 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
         ledger = json.loads(_absolute(ledger_path).read_text(encoding="utf-8-sig"))
         if not isinstance(ledger, dict) or not isinstance(ledger.get("claims"), list):
             raise ValueError("The claim ledger must be an object with a claims list")
-        identifiers = {c.get("id") for c in ledger.get("claims", []) if isinstance(c, dict)}
+        identifiers = _claim_texts(ledger.get("claims", []))
         dismissed, _, doubtful = _dismissals(ledger.get("not_factual", []), identifiers, text, uncovered)
         uncovered = [s for s in uncovered if s not in dismissed]
         # A reader judges what the wording does not settle: the verifier gets each doubtful dismissal once.
@@ -754,7 +772,7 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
     prose_text = "" if _is_latex(manuscript) else text  # Only quotes are checked in LaTeX markup.
     unbound = _unbound(prose_text, [c.get("manuscript_quote") for c in claims if isinstance(c, dict)
                               and isinstance(c.get("manuscript_quote"), str)])
-    reasons, refused, doubtful = _dismissals(dismissed, {c.get("id") for c in claims if isinstance(c, dict)}, text, unbound)
+    reasons, refused, doubtful = _dismissals(dismissed, _claim_texts(claims), text, unbound)
     output, identifiers, snapshots = [], set(), {}
     for claim in claims:
         if not isinstance(claim, dict) or not isinstance(claim.get("id"), str) or not claim["id"] or claim["id"] in identifiers:
