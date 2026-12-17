@@ -81,7 +81,13 @@ Read [JOSS guidance](joss.md) first: it holds the `paper.md` YAML and section ru
 - Editable DOCX: [EMSE Research Articles](emse.md), [SPE](spe.md), [SCP OSP](scico-osp.md), [JSS](jsys.md), [IST](ist.md).
 - Initial-review PDF in the official style: [JMLR MLOSS](jmlr-mloss.md) (cover letter kept separate), [ASE](ase.md), [JStatSoft](jstatsoft.md).
 - Before converting, check the Markdown against the venue's countable rules: `python scripts/think_tank.py check paper.md --venue ist` (abstract and keyword limits, structured abstract, highlights, word budget, required statement sections). Add `--repo FOLDER` (licence and replication script), `--pdf FILE` (pages of text before References) and `--tex FILE` (official LaTeX class or style) to check those too; without them the items stay pending. Declarations and forms stay human items.
-- These routes use neither the journal-specific `export_manuscript.py` converters nor the native Word finalizer.
+- These venues have no retained template here, so `export` and the native Word finalizer do not apply. For an editable DOCX, a Word PDF and a PNG of every page, run:
+
+```sh
+python /path/to/think-tank/scripts/export_manuscript.py reading-copy --manuscript /work/repo-article/paper.md --output-dir /work/repo-article/reading-copy
+```
+
+  `think_tank.py export paper.md --venue scico-osp` runs the same for the editable-DOCX venues. The output folder must be new. It holds `reading-copy.docx`, `reading-copy.pdf`, `pages/page-NNN.png` and `reading-copy.json`. Add `--docx-only` where Word is absent: no PDF, no page images, and page review stays pending. A figure followed by its own `Figure N.` paragraph gets one caption, as in the [official export](#manuscript-preflight-and-official-export); a `Table N.` caption stays with its table, table rows do not split, and code blocks print at 8 pt. **This is a plain copy for reading and page inspection, not the venue's official template**: every page says so in its header, it proves nothing about length or format in the template, and moving the text into the template stays a listed open item. Exit 1 means the automatic page checks found a problem (`page_issues`).
 
 After successful host conversion and inspection of the output against the authored inputs, record exact versions with `record-conversion`, listing all actual authored inputs: the evidence-bound manuscript, any separate LaTeX source, bibliography and figures. For a Markdown manuscript with a host-prepared TeX source:
 

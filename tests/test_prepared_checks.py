@@ -125,5 +125,7 @@ def test_cli_checks_prepared_venue_and_explains_export(tmp_path):
     checked = run("check", "paper.md", "--venue", "ist")
     assert checked.returncode == 0, checked.stdout + checked.stderr
     assert "Needs a person" in checked.stdout
-    exported = run("export", "paper.md", "--venue", "ist")
-    assert exported.returncode == 2 and "references/ist.md" in exported.stderr
+    # A venue that takes a LaTeX-built PDF has no export; the DOCX venues get a plain reading copy
+    # (tests/test_reading_copy.py).
+    exported = run("export", "paper.md", "--venue", "ase")
+    assert exported.returncode == 2 and "references/ase.md" in exported.stderr

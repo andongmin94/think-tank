@@ -58,7 +58,9 @@ TEXT = {
         "word_hint": "PDF export needs Microsoft Word on Windows or macOS; --docx-only works without it.",
         "error": "Error",
         "not_found": "File not found: {file}",
-        "no_export": "{venue} has no official Word template here; prepare its DOCX or PDF as described in references/{venue}.md, then bundle it.",
+        "no_export": "{venue} asks for a PDF in its own LaTeX style; compile it as described in references/{venue}.md, then bundle it.",
+        "reading_copy": "{venue} has no official template here. This is a plain copy for reading and page inspection, not the venue's official template; filling that template stays to be done (references/{venue}.md).",
+        "pages": "Page images",
     },
     "ko": {
         "check_title": "검사: {venue} | {file}",
@@ -91,7 +93,9 @@ TEXT = {
         "word_hint": "PDF 출력은 Windows나 macOS의 Microsoft Word가 필요해요. --docx-only는 Word 없이 돼요.",
         "error": "오류",
         "not_found": "파일을 찾을 수 없어요: {file}",
-        "no_export": "{venue}는 여기서 공식 Word 템플릿으로 출력하지 않아요. references/{venue}.md 안내대로 DOCX나 PDF를 준비한 뒤 묶으세요.",
+        "no_export": "{venue}는 자체 LaTeX 양식의 PDF를 요구해요. references/{venue}.md 안내대로 컴파일한 뒤 묶으세요.",
+        "reading_copy": "{venue}의 공식 템플릿은 여기에 없어요. 이 파일은 읽기와 페이지 확인용 일반 사본이고 공식 템플릿이 아니에요. 템플릿에 옮기는 일은 남아 있어요 (references/{venue}.md).",
+        "pages": "페이지 이미지",
     },
 }
 
@@ -217,12 +221,28 @@ def _check(args, words: dict) -> int:
 
 
 def _export(args, words: dict) -> int:
-    if args.venue in PREPARED_MANUSCRIPTS:
-        print(words["no_export"].format(venue=args.venue), file=sys.stderr)
-        return 2
-    from export_manuscript import export
     manuscript = _path(args.manuscript)
     output = _path(args.out) if args.out else _default_output(manuscript, args.venue)
+    if args.venue in PREPARED_MANUSCRIPTS:
+        if PREPARED_MANUSCRIPTS[args.venue][1] != ".docx":
+            print(words["no_export"].format(venue=args.venue), file=sys.stderr)
+            return 2
+        from export_manuscript import reading_copy
+        result = reading_copy(manuscript, output, docx_only=args.docx_only)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+        else:
+            print(words["reading_copy"].format(venue=args.venue))
+            print(f"{words['outputs']}: {result['output_dir']}")
+            print(f"  {words['docx']}: {result['docx']}")
+            print(f"  {words['pdf']}: {result['pdf'] or words['pdf_none']}")
+            if result["pdf"]:
+                print(f"  {words['pages']}: {result['page_images']}")
+                print(words["inspect"])
+                for issue in result["page_issues"]:
+                    print("  [X] " + issue)
+        return 1 if result["page_issues"] else 0
+    from export_manuscript import export
     result = export(manuscript, args.venue, output, docx_only=args.docx_only)
     report = json.loads(Path(result["format_report"]).read_text(encoding="utf-8"))
     if result.get("docx") and args.venue in {"ieee-software", "ieee-security-privacy"}:

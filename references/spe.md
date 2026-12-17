@@ -23,4 +23,4 @@ Publishing is free on the subscription route: without the open access option the
 
 ## Prepare files
 
-Write the Markdown manuscript from evidence, convert it to an editable DOCX (`pandoc paper.md -o paper.docx`) or compile LaTeX to a review PDF, and inspect it. Bundle with `submission_support.py bundle`: the Markdown as `manuscript`, the DOCX as `editable_docx`, and the recorded `conversion.json` as `conversion_record`. Keep the scope form, cover letter, author facts and declarations as pending items unless the authors supply them.
+Write the Markdown manuscript from evidence, make an editable DOCX and its PDF with [`export_manuscript.py reading-copy`](tools.md#host-prepared-cs-manuscripts) (a plain copy, not a Wiley template) or compile LaTeX to a review PDF, and inspect every page. Bundle with `submission_support.py bundle`: the Markdown as `manuscript`, the DOCX as `editable_docx`, and the recorded `conversion.json` as `conversion_record`. Keep the scope form, cover letter, author facts and declarations as pending items unless the authors supply them.

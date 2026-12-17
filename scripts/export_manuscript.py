@@ -13,8 +13,8 @@ from pathlib import Path
 import re
 import sys
 
-from _publication_convert import convert_docx, image_sources, pandoc_binary
-from _publication_checks import compliance_report, validate_manuscript
+from _publication_convert import READING_NOTICE, convert_docx, convert_reading_docx, image_sources, pandoc_binary
+from _publication_checks import compliance_report, render_pdf_pages, validate_manuscript
 from _publication_templates import official_template, word_pdf
 from _publication_files import digest_file, ensure_unlinked
 from _publication_text import mask_code
@@ -384,6 +384,35 @@ def export(manuscript: Path, venue_id: str, output_dir: Path, *,
             "visual_review_status": (report.get("page_qa") or {}).get("visual_review_status", "pending")}
 
 
+def reading_copy(manuscript: Path, output_dir: Path, *, pandoc: str | None = None,
+                 resource_dir: Path | None = None, docx_only: bool = False) -> dict:
+    """Plain DOCX, Word PDF and page images for a venue without a retained template.
+
+    For reading and page inspection only: the venue's own template is not applied.
+    """
+    ensure_unlinked(manuscript)
+    ensure_unlinked(output_dir)
+    if not manuscript.is_absolute() or not output_dir.is_absolute():
+        raise ValueError("Use absolute input and output paths")
+    if output_dir.exists():
+        raise FileExistsError("Output directory must be new: " + str(output_dir))
+    output_dir.mkdir(parents=True)
+    output_dir = output_dir.resolve()
+    docx, pdf = output_dir / "reading-copy.docx", output_dir / "reading-copy.pdf"
+    receipt = {"notice": READING_NOTICE, "official_template_applied": False, "submission_ready": False,
+               "docx": convert_reading_docx(manuscript, docx, pandoc=pandoc,
+                                            resource_dir=resource_dir or manuscript.parent.resolve())}
+    result = {"notice": READING_NOTICE, "output_dir": str(output_dir), "docx": str(docx), "pdf": None,
+              "pages": None, "page_issues": None, "official_template_applied": False, "submission_ready": False}
+    if not docx_only:
+        receipt["pdf"] = word_pdf(docx, pdf)
+        receipt["pages"] = render_pdf_pages(pdf, output_dir / "pages")
+        result.update(pdf=str(pdf), pages=receipt["pages"]["page_count"], page_issues=receipt["pages"]["issues"],
+                      page_images=str(output_dir / "pages"))
+    _write_json(output_dir / "reading-copy.json", receipt)
+    return result
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -400,9 +429,19 @@ def main(argv: list[str] | None = None) -> int:
             command.add_argument("--output-dir", type=Path, required=True)
             command.add_argument("--docx-only", action="store_true",
                                  help="Create official-template DOCX and reports without native Word/PDF; exit 0/1 reflects manuscript preflight, not native format approval")
+    command = commands.add_parser("reading-copy", help="Plain DOCX and Word PDF for reading; not an official template")
+    command.add_argument("--manuscript", type=Path, required=True)
+    command.add_argument("--output-dir", type=Path, required=True)
+    command.add_argument("--pandoc", help="Existing absolute Pandoc executable; otherwise uses an installed Pandoc")
+    command.add_argument("--resource-dir", type=Path, help="Existing absolute directory for authored relative media")
+    command.add_argument("--docx-only", action="store_true", help="Create the DOCX without Word: no PDF and no page images")
     args = parser.parse_args(argv)
     try:
-        if args.command == "preflight":
+        if args.command == "reading-copy":
+            result = reading_copy(args.manuscript, args.output_dir, pandoc=args.pandoc,
+                                  resource_dir=args.resource_dir, docx_only=args.docx_only)
+            passed = not result["page_issues"]
+        elif args.command == "preflight":
             result = preflight(args.manuscript, args.venue, profile=args.profile, template_path=args.template,
                                bibliography=args.bibliography, pandoc=args.pandoc, resource_dir=args.resource_dir)
             passed = result["prefilter_passed"]

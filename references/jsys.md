@@ -19,4 +19,4 @@ Open access is optional; the subscription route has no stated mandatory charge.
 
 ## Prepare files
 
-Bundle the Markdown source as `manuscript`, the editable DOCX (or LaTeX source plus PDF) as `editable_docx`, and the `conversion.json` as `conversion_record`. Highlights, declarations and the Open Science package remain pending until supplied.
+Make the editable DOCX and its PDF with [`export_manuscript.py reading-copy`](tools.md#host-prepared-cs-manuscripts) (a plain copy, not an Elsevier template) and inspect every page. Bundle the Markdown source as `manuscript`, the editable DOCX (or LaTeX source plus PDF) as `editable_docx`, and the `conversion.json` as `conversion_record`. Highlights, declarations and the Open Science package remain pending until supplied.

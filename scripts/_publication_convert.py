@@ -1,4 +1,4 @@
-"""Convert authored Markdown to the retained publisher Word template only."""
+"""Convert authored Markdown to the retained publisher Word template, or to a plain reading copy."""
 
 from datetime import datetime, timezone
 from io import BytesIO
@@ -121,6 +121,80 @@ def _format_docx(output: Path) -> None:
         actual = any(field.get(qn("w:instr")) == "PAGE" for field in section.footer._element.iter(qn("w:fldSimple")))
         if not actual:
             raise ValueError("Word page-number field differs from policy")
+
+
+READING_NOTICE = ("Plain copy for reading and page inspection. It is not in the venue's official template "
+                  "and is not a submission file.")
+
+
+def _reading_layout(output: Path) -> None:
+    """Keep tables and their captions together, shrink code, and print the notice on every page."""
+    from docx import Document
+    from docx.oxml import OxmlElement
+    from docx.oxml.ns import qn
+    from docx.shared import Pt
+    document = Document(output)
+    for table in document.tables:
+        for index, row in enumerate(table.rows):
+            properties = row._tr.get_or_add_trPr()
+            if properties.find(qn("w:cantSplit")) is None:
+                properties.append(OxmlElement("w:cantSplit"))
+            if index == 0 and len(table.rows) > 1:  # The header row stays with the first row below it.
+                for cell in row.cells:
+                    for paragraph in cell.paragraphs:
+                        paragraph.paragraph_format.keep_with_next = True
+    for paragraph in document.paragraphs:
+        following = paragraph._p.getnext()
+        if following is not None and following.tag == qn("w:tbl") and re.match(r"Table\s+\d+[.:]", paragraph.text):
+            paragraph.paragraph_format.keep_with_next = True
+    for paragraph in document.paragraphs:  # Code blocks only; inline code keeps the size of its sentence.
+        if paragraph.style.name == "Source Code":
+            for run in paragraph.runs:
+                run.font.size = Pt(8)
+    for section in document.sections:
+        section.header.is_linked_to_previous = False
+        header = section.header.paragraphs[0] if section.header.paragraphs else section.header.add_paragraph()
+        header.text = READING_NOTICE
+        for run in header.runs:
+            run.font.size = Pt(8)
+    document.save(output)
+
+
+def convert_reading_docx(markdown: Path, output: Path, *, pandoc: str | None = None,
+                         resource_dir: Path | None = None) -> dict:
+    """Plain Word copy of a manuscript whose venue has no retained template."""
+    ensure_unlinked(markdown)
+    ensure_unlinked(output)
+    if output.suffix.lower() != ".docx" or output.exists():
+        raise ValueError("The reading copy requires a new .docx output path")
+    if resource_dir is not None:
+        ensure_unlinked(resource_dir)
+        if not resource_dir.is_absolute() or not resource_dir.is_dir():
+            raise ValueError("Resource directory must be an existing absolute directory")
+    binary = pandoc_binary(pandoc)
+    original_sha = digest_file(markdown)
+    command = [str(binary), str(markdown.resolve()), "--from=" + WORD_MARKDOWN_READER,
+               "--standalone", "--fail-if-warnings", "--to=docx", "-o", str(output.resolve())]
+    if resource_dir is not None:
+        command += ["--resource-path", str(resource_dir.resolve())]
+    with TemporaryDirectory(prefix="think-tank-convert-") as temporary:
+        staged_filter = Path(temporary) / "author-control-markers.lua"
+        staged_filter.write_bytes(AUTHOR_MARKER_FILTER.encode("utf-8"))
+        command += ["--lua-filter", str(staged_filter)]
+        try:
+            result = subprocess.run(command, cwd=markdown.parent.resolve(), capture_output=True,
+                                    text=True, encoding="utf-8", errors="replace", timeout=120,
+                                    creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("Pandoc conversion timed out after 120 seconds") from exc
+    if result.returncode or not output.is_file():
+        raise ValueError(f"Pandoc failed ({result.returncode}): {result.stderr[:2000]}")
+    _format_docx(output)
+    _reading_layout(output)
+    if digest_file(markdown) != original_sha:
+        raise ValueError("The manuscript changed during conversion")
+    return {"engine": "Pandoc default Word styles, no publisher template", "pandoc_version": pandoc_version(binary),
+            "input_sha256": original_sha, "output_sha256": digest_file(output), "diagnostics": result.stderr}
 
 
 def pandoc_binary(explicit: str | None = None) -> Path:

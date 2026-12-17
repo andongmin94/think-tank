@@ -20,4 +20,4 @@ Open access is optional; the subscription route has no stated mandatory charge, 
 
 ## Prepare files
 
-Fill the official OSP template from the evidence ledger and the inspected revision (repository, licence, version, documentation). Bundle the Markdown source as `manuscript`, the filled template as `editable_docx`, and its `conversion.json` as `conversion_record`. The software archive, manual and highlights file stay pending until they exist.
+First make a plain copy with [`export_manuscript.py reading-copy`](tools.md#host-prepared-cs-manuscripts) and inspect every page; it shows the text, tables and figures, not the length in the OSP template. Then fill the official OSP template from the evidence ledger and the inspected revision (repository, licence, version, documentation); fetching the template needs the user's consent, and until it is filled that stays an open item in `missing_evidence`. Bundle the Markdown source as `manuscript`, the filled template (until then the reading copy) as `editable_docx`, and its `conversion.json` as `conversion_record`. The software archive, manual and highlights file stay pending until they exist.
