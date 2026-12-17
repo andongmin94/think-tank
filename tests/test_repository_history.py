@@ -305,51 +305,58 @@ def test_a_dismissed_sentence_needs_a_reason_and_reopens_when_edited(tmp_path):
         workspace.evidence(tmp_path, ledger, tmp_path / "e3")
 
 
-@pytest.mark.parametrize("sentence,reason,refused", [
-    ("So the check is not new.", "conclusion from two paragraphs", True),  # the a824e93 draft
-    ("Renaming should help, because the target then holds either content.", "recommendation", True),
-    ("Use a rename, as the package does [12].", "recommendation", True),
-    ("Compare every file before restoring any.", "recommendation", False),
-    ("The tool keeps all files.", "pointer to nothing", True),
-    ("Table 2 shows all results.", "pointer to a table", False),
-    ("Is any journal needed at all?", "question", False),
-    ("The check does not close every gap.", "summary", True),
-    ("The check does not close every gap.", "summary of C1", False),
-    ("We read all four versions.", "author statement: scope", False),
-    ("No listening test, measurement, or interview was carried out.", "author statement", False),
-    ("Claude Opus 5.5 (Anthropic), a generative AI model, drafted all sections.", "author statement: AI use", False),
-    ("It never deletes user files.", "author statement: our reading", True),
-    ("We read all 83 tracked files and 96 commits.", "author statement: scope", True),  # the mix-live draft
-    ("The user inserts a plug-in that adds 64 more.", "example: premise", False),
-    ("Every run writes 2 logs.", "example: invented", True),
-    ("The user calls `undo()` first.", "example: premise", True)])
-def test_a_dismissal_needs_a_category_that_fits_the_sentence(sentence, reason, refused):
+def dismissal(sentence, reason, identifiers, text):
+    """refused: stays unbound. listed: dismissed, but a reader has to judge it. clean: dismissed."""
+    if workspace._dismissal_problem(sentence, reason, identifiers, text) is not None:
+        return "refused"
+    return "listed" if workspace._dismissal_doubt(sentence, reason, identifiers, text) else "clean"
+
+
+@pytest.mark.parametrize("sentence,reason,outcome", [
+    ("So the check is not new.", "conclusion from two paragraphs", "refused"),  # the a824e93 draft
+    ("Renaming should help, because the target then holds either content.", "recommendation", "listed"),
+    ("Use a rename, as the package does [12].", "recommendation", "refused"),
+    ("Compare every file before restoring any.", "recommendation", "clean"),
+    ("The tool keeps all files.", "pointer to nothing", "listed"),
+    ("Table 2 shows all results.", "pointer to a table", "clean"),
+    ("Is any journal needed at all?", "question", "clean"),
+    ("The check does not close every gap.", "summary", "listed"),
+    ("The check does not close every gap.", "summary of C1", "clean"),
+    ("We read all four versions.", "author statement: scope", "clean"),
+    ("No listening test, measurement, or interview was carried out.", "author statement", "listed"),
+    ("Claude Opus 5.5 (Anthropic), a generative AI model, drafted all sections.", "author statement: AI use", "clean"),
+    ("It never deletes user files.", "author statement: our reading", "listed"),
+    ("We read all 83 tracked files and 96 commits.", "author statement: scope", "refused"),  # the mix-live draft
+    ("The user inserts a plug-in that adds 64 more.", "example: premise", "clean"),
+    ("Every run writes 2 logs.", "example: invented", "listed"),
+    ("The user calls `undo()` first.", "example: premise", "listed")])
+def test_a_dismissal_that_does_not_fit_its_category_is_refused_or_listed_never_silent(sentence, reason, outcome):
     text = ("# A\n\nConsider a worked example. The user inserts a plug-in\nthat adds 64 more. The user calls `undo()` first.\n\n"
             "# B\n\nEvery run writes 2 logs.\n")
-    assert (workspace._dismissal_problem(sentence, reason, {"C1"}, text) is not None) is refused
+    assert dismissal(sentence, reason, {"C1"}, text) == outcome
 
 
-@pytest.mark.parametrize("sentence,reason,refused", [
-    ("What the second run did to each edit, by version.", "caption title", False),
-    ("Table 2: Evidence in Aider and dpkg.", "caption title", False),
-    ("How tools that edit projects treat later changes.", "caption title", False),
-    ("Gray marks content written by the tool.", "caption key", False),
-    ("All four journals also store a hash.", "caption", True),
-    ("Version v2 also stores a hash.", "caption", True),
-    ("Gray shows that v4 keeps the edit.", "caption key", True),
-    ("The last column gives 35 conditions.", "caption key", True),
-    ("Figure 1 shows how v4 works.", "caption", True),
-    ("Anthropic also makes Claude Code, one of the tools in Table 2.", "author statement: interest", False),
-    ("Frontron names Claude as a coauthor.", "author statement: interest", True),
-    ("Anthropic makes Claude Code.", "author statement: interest", True)])
-def test_captions_and_disclosures_can_be_dismissed_as_written(sentence, reason, refused):
+@pytest.mark.parametrize("sentence,reason,outcome", [
+    ("What the second run did to each edit, by version.", "caption title", "clean"),
+    ("Table 2: Evidence in Aider and dpkg.", "caption title", "clean"),
+    ("How tools that edit projects treat later changes.", "caption title", "clean"),
+    ("Gray marks content written by the tool.", "caption key", "clean"),
+    ("All four journals also store a hash.", "caption", "listed"),
+    ("Version v2 also stores a hash.", "caption", "listed"),
+    ("Gray shows that v4 keeps the edit.", "caption key", "listed"),
+    ("The last column gives 35 conditions.", "caption key", "refused"),
+    ("Figure 1 shows how v4 works.", "caption", "listed"),
+    # A tie stated without "we" is a fact about a company; a reader decides whether it needs a claim.
+    ("Anthropic also makes Claude Code, one of the tools in Table 2.", "author statement: interest", "listed"),
+    ("Anthropic makes Claude Code.", "author statement: interest", "listed")])
+def test_captions_can_be_dismissed_as_written(sentence, reason, outcome):
     """The d1ce41c draft bent such sentences out of shape to get past the check."""
     text = ("## Runs\n\nAnthropic makes Claude Code.\n\nTable 1. What the second run did to each edit,\nby version. "
             "All four journals also store a hash. Version v2 also stores a hash. Gray marks content written by the tool. "
             "Gray shows that v4 keeps the edit. The last column gives 35 conditions.\n\nFigure 1 shows how v4 works.\n\n"
             "Table 2: Evidence in Aider and dpkg.\n\n**Table 3.** How tools that edit projects treat later changes.\n\n## Acknowledgments\n\n"
-            "Anthropic also makes Claude Code, one of the tools in Table 2. Frontron names Claude as a coauthor.\n")
-    assert (workspace._dismissal_problem(sentence, reason, set(), text) is not None) is refused
+            "Anthropic also makes Claude Code, one of the tools in Table 2.\n")
+    assert dismissal(sentence, reason, set(), text) == outcome
 
 
 def test_a_failed_claim_check_leaves_no_list_to_send(tmp_path):

@@ -397,6 +397,21 @@ def _dismissed_sentences(selections):
     return found
 
 
+def _doubtful_dismissals(selections):
+    """Dismissals that the selected evidence report could not tell from a fact, with the doubt."""
+    found = {}
+    for row in selections:
+        if row["role"] == "evidence" and row["source"].suffix.casefold() == ".json":
+            try:
+                listed = _json(row["source"]).get("doubtful_dismissals")
+            except ValueError:
+                continue
+            found.update({item["sentence"]: f"{item.get('reason', '')}; {item.get('doubt', '')}" for item in
+                          (listed if isinstance(listed, list) else [])
+                          if isinstance(item, dict) and isinstance(item.get("sentence"), str)})
+    return found
+
+
 def _evidence_gaps(selections):
     """Carry saved JSON evidence results forward; do not rerun source inspection."""
     reports = [row for row in selections if row["role"] == "evidence" and row["source"].suffix.casefold() == ".json"]
@@ -638,7 +653,8 @@ ASSUMED = re.compile(r"(?:^|[.;(]\s*)(?:please\s+)?(?:(?:assume|presume)\b|accep
                      r"the\s+authors?)\b|(?:take|treat)\s+(?:it|this|that|these|them)\s+as\b)", re.IGNORECASE)
 
 
-def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismissed: set[str] = frozenset()) -> dict:
+def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismissed: set[str] = frozenset(),
+                           doubtful: dict | None = None) -> dict:
     """Blind claim verification (references/claim-verification.md).
 
     A finding other than `correct` closes when the claim was cut (its quote is no longer in the manuscript), or when a
@@ -699,7 +715,13 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
     for identifier, entry in entries.items():
         if not closed(identifier):
             resolution = entry.get("resolution")
+            quote = entry.get("manuscript_quote")
+            before = next((other for other, earlier in entries.items() if other != identifier and earlier["verdict"] == "correct"
+                           and other not in assumed and earlier.get("manuscript_quote") == quote), None)
             state = ("told the verifier to accept or assume part of it" if identifier in assumed else
+                     # No further pass settles two readers who differ on an unchanged sentence.
+                     f"kept by the author against the correct verdict {before} on the same sentence; the human author decides"
+                     if before and isinstance(resolution, str) and re.match(r"\s*kept\b", resolution, re.IGNORECASE) else
                      "marked cut, but its quote is still in the manuscript" if isinstance(resolution, str)
                      and re.match(r"\s*cut\b", resolution, re.IGNORECASE) else
                      "not rechecked" if isinstance(resolution, str) and resolution.strip() else "unresolved")
@@ -710,9 +732,16 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
             # The verifier read the claim together with a passage that no longer stands as it did.
             open_items.append(f"Claim verification: {identifier} was judged with a passage of the article that has "
                               "changed since; recheck it with the passage as it is now: " + entry["claim"][:160])
-    quotes = [entry["manuscript_quote"] for identifier, entry in entries.items()
-              if entry["verdict"] == "correct" and identifier not in assumed and isinstance(entry.get("manuscript_quote"), str)]
-    recorded = {sentence for identifier, entry in entries.items()
+    flat = lambda value: re.sub(r"\s+", " ", value).strip()  # noqa: E731
+    judged = {flat(entry["manuscript_quote"]) for identifier, entry in entries.items() if entry.get("type") == "dismissal"
+              and isinstance(entry.get("manuscript_quote"), str) and closed(identifier)}
+    # A dismissal the wording does not settle stays open until a verifier has read the sentence.
+    open_items += [f"Dismissal not judged by a verifier ({doubt}); check-claims adds it to the next list, or bind it as a claim: "
+                   + sentence[:160] for sentence, doubt in (doubtful or {}).items()
+                   if flat(sentence) not in judged and (final is None or flat(sentence) in final)]
+    quotes = [entry["manuscript_quote"] for identifier, entry in entries.items() if entry.get("type") != "dismissal"
+              and entry["verdict"] == "correct" and identifier not in assumed and isinstance(entry.get("manuscript_quote"), str)]
+    recorded = {sentence for identifier, entry in entries.items() if entry.get("type") != "dismissal"
                 if entry["verdict"] == "correct" and identifier not in assumed and isinstance(entry.get("sentences"), list)
                 for sentence in entry["sentences"] if isinstance(sentence, str)}
     if entries:
@@ -922,7 +951,8 @@ def prepare_bundle(plan, root, output_dir):
     # Unresolved findings of the blind claim verifier keep the draft incomplete.
     dismissed = _dismissed_sentences(selections)
     verification = _verification_findings([row for row in selections if row["role"] == "claim_verification"],
-                                          [row for row in selections if row["role"] == "manuscript"], dismissed)
+                                          [row for row in selections if row["role"] == "manuscript"], dismissed,
+                                          _doubtful_dismissals(selections))
     missing.extend(verification["open"])
     venue = value["venue_id"]
     if venue in PREPARED_MANUSCRIPTS:

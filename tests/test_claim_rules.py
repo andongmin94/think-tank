@@ -80,22 +80,45 @@ def test_names_and_versions_do_not_count_towards_the_length_of_a_claim(tmp_path)
         "id": "R1", "type": "reference", "claim": plain, "manuscript_quote": "[1] A. Author, \"A long title,\" 2023."})
 
 
-@pytest.mark.parametrize("sentence,reason,refused", [
-    ("The article does not judge the maintainers.", "author statement: scope", False),
-    ("No comparison of build times is attempted here.", "author statement: scope", False),
-    ("The writers have no relation to the project.", "author statement", False),
-    ("The drafting agent chose all episodes.", "author statement: AI use", False),
-    ("The package was not run on macOS.", "author statement: runs", False),
-    ("Table 2 shows which check answers each question.", "pointer to the table", False),
-    ("Table 2 lists all checks; the authors made it from the logs.", "author statement", False),
-    # About the project, whatever the label says.
-    ("It never deletes user files.", "author statement", True),
-    ("Every generated file is checked against its recorded hash.", "author statement", True),
-    ("The release was tested on Linux.", "author statement", True),
-    ("The crate ships a binary for one target only.", "author statement", True),
-    ("The authors read 96 commits.", "author statement", True)])
-def test_an_author_statement_is_told_by_what_it_is_about_not_by_one_phrase(sentence, reason, refused):
-    assert (workspace._dismissal_problem(sentence, reason, set(), "# A\n\n" + sentence + "\n") is not None) is refused
+def dismissal(sentence, reason, text=None):
+    text = text or "# A\n\n" + sentence + "\n"
+    if workspace._dismissal_problem(sentence, reason, set(), text) is not None:
+        return "refused"
+    return "listed" if workspace._dismissal_doubt(sentence, reason, set(), text) else "clean"
+
+
+@pytest.mark.parametrize("sentence,reason,outcome", [
+    ("The article does not judge the maintainers.", "author statement: scope", "clean"),
+    ("This draft, its figure, its fixture and its run scripts were produced by Claude Fable 5.2.", "author statement", "clean"),
+    ("Table 2 shows which check answers each question.", "pointer to the table", "clean"),
+    ("The sections below describe the two episodes.", "pointer: roadmap", "clean"),
+    ("Table 2 lists all checks; the authors made it from the logs.", "author statement", "clean"),
+    # No word list decides these: they are dismissed as the author asked, and a reader judges them.
+    ("Every reason attributed to that account is quoted from the records.", "author statement: method", "listed"),
+    ("No comparison of build times is attempted here.", "author statement: scope", "listed"),
+    ("The package was not run on macOS.", "author statement: runs", "listed"),
+    ("It never deletes user files.", "author statement", "listed"),
+    ("Every generated file is checked against its recorded hash.", "author statement", "listed"),
+    ("The release was tested on Linux.", "author statement", "listed"),
+    ("The crate ships a binary for one target only.", "author statement", "listed"),
+    # A clear sign of a fact about the world is refused under any label.
+    ("The authors read 96 commits.", "author statement", "refused"),
+    ("The fix landed in commit 3fa6ac2f0e1b.", "author statement", "refused"),
+    ("The article follows the usual advice [4].", "author statement", "refused"),
+    ("The lesson is the article's.", "the authors' view", "refused")])
+def test_a_dismissal_is_refused_only_on_a_clear_sign_and_otherwise_listed(sentence, reason, outcome):
+    """Four runs in a row reworded sentences of the paper to get past a word list (pytest-asyncio, vulture, 2026-12-17)."""
+    assert dismissal(sentence, reason) == outcome
+
+
+@pytest.mark.parametrize("sentence", [
+    "What a suite wrote to run all tests and fixtures in one event loop.",
+    "A dash means the tool reported nothing; a number is the exit code.",
+    '"run" marks cells observed in Section 3.2.'])
+def test_a_caption_title_and_its_key_are_dismissed_with_scope_words_in_them(sentence):
+    text = ("# A\n\nTable 1. What a suite wrote to run all tests and fixtures in one event loop. A dash means the tool reported "
+            'nothing; a number is the exit code. "run" marks cells observed in Section 3.2.\n')
+    assert dismissal(sentence, "caption", text) == "clean"
 
 
 PAPER = ("# T\n\n## Setup\n\nEach run started from a fresh clone with `--frozen-lockfile` set.\n\n"
@@ -137,3 +160,127 @@ def test_changing_the_stated_passage_reopens_the_claims_judged_with_it(tmp_path)
                                   {**RESULT, "id": "W2", "rechecks": "V2", "verdict": "correct", "context": changed,
                                    "sentences": [RESULT["manuscript_quote"]]}]), encoding="utf-8")
     assert not any("judged with a passage" in item for item in support._verification_findings(rows, papers)["open"])
+
+
+LISTED = "It never deletes user files."
+DOUBT_PAPER = "# T\n\nWe read the code. " + LISTED + " The tool keeps 3 files.\n"
+
+
+def doubtful_setup(tmp_path):
+    root = tmp_path / "work"
+    root.mkdir()
+    (root / "paper.md").write_text(DOUBT_PAPER, encoding="utf-8")
+    (root / "src.txt").write_text("keeps 3 files\n", encoding="utf-8")
+    ledger = root / "claims.json"
+    ledger.write_text(json.dumps({"manuscript": "paper.md", "claims": [{
+        "id": "C1", "claim": "The tool keeps 3 files.", "kind": "observed_static", "manuscript_quote": "The tool keeps 3 files.",
+        "sources": [{"path": "src.txt", "quote": "keeps 3 files"}]}],
+        "not_factual": [{"sentence": LISTED, "reason": "author statement: our reading"}]}), encoding="utf-8")
+    draft = root / "draft.json"
+    draft.write_text(json.dumps([{"id": "V1", "claim": "The tool keeps 3 files.", "manuscript_quote": "The tool keeps 3 files."}]),
+                     encoding="utf-8")
+    return root, ledger, draft
+
+
+def test_a_doubtful_dismissal_is_reported_sent_to_the_verifier_and_open_in_the_bundle_until_judged(tmp_path):
+    root, ledger, draft = doubtful_setup(tmp_path)
+    result = workspace.evidence(root, ledger, tmp_path / "evidence")
+    assert result["unbound_factual_sentences"] == 0 and result["refused_dismissals"] == 0 and result["doubtful_dismissals"] == 1
+    assert "## Dismissals a reader has to judge" in (tmp_path / "evidence/evidence.md").read_text(encoding="utf-8")
+    sent = root / "sent.json"
+    checked = workspace.check_claims(root / "paper.md", [draft], ledger, output=sent)
+    assert checked["verified"] is True and checked["doubtful_dismissals"][0]["sentence"] == LISTED
+    entries = json.loads(sent.read_text(encoding="utf-8"))
+    judge = entries[-1]
+    assert judge["type"] == "dismissal" and judge["manuscript_quote"] == LISTED and judge["id"] == workspace.dismissal_id(LISTED)
+    # Once sent, it is not sent again; and it never counts as a checked claim.
+    later = root / "later.json"
+    later.write_text(json.dumps([{"id": "V2", "claim": "The authors of the article read the code of the tool.",
+                                  "manuscript_quote": "We read the code."}]), encoding="utf-8")
+    again = root / "sent-2.json"
+    workspace.check_claims(root / "paper.md", [later], ledger, [sent], output=again)
+    assert [e["id"] for e in json.loads(again.read_text(encoding="utf-8"))] == ["V2"]
+
+    doubtful = {LISTED: "author statement; does not say that it is about the authors' own work"}
+    paper, record = [{"source": root / "paper.md", "path": "paper.md"}], root / "v.json"
+    rows = [{"source": record, "path": "v.json"}]
+
+    def open_items(verdict):
+        record.write_text(json.dumps([{**entries[0], "verdict": "correct"}, {**judge, "verdict": verdict}]), encoding="utf-8")
+        return support._verification_findings(rows, paper, {LISTED: "author statement"}, doubtful)["open"]
+
+    record.write_text(json.dumps([{**entries[0], "verdict": "correct"}]), encoding="utf-8")
+    unjudged = support._verification_findings(rows, paper, {LISTED: "author statement"}, doubtful)["open"]
+    assert len(unjudged) == 1 and unjudged[0].startswith("Dismissal not judged by a verifier")
+    assert open_items("correct") == []
+    assert any("unresolved" in item for item in open_items("wrong"))
+
+
+def test_a_changed_context_is_reported_when_the_next_list_is_checked_not_at_bundle_time(tmp_path):
+    """pytest-asyncio run: a pass of 27 claims went on this link alone, found only by the bundle."""
+    context = "Each run started from a fresh clone with `--frozen-lockfile` set."
+    first = tmp_path / "first.json"
+    first.write_text(json.dumps([{**SETUP, "sentences": [SETUP["manuscript_quote"]]},
+                                 {**RESULT, "context": context, "sentences": [RESULT["manuscript_quote"]]}]), encoding="utf-8")
+    paper, new = tmp_path / "p.md", tmp_path / "new.json"
+    paper.write_text(PAPER.replace("a fresh clone", "the same clone"), encoding="utf-8")
+    changed = "Each run started from the same clone with `--frozen-lockfile` set."
+    setup = {**SETUP, "id": "W1", "rechecks": "V1", "claim": SETUP["claim"].replace("a fresh", "the same"), "manuscript_quote": changed}
+    new.write_text(json.dumps([setup]), encoding="utf-8")
+    report = workspace.check_claims(paper, [new], earlier=[first])
+    assert [(row["id"], "context passage is no longer" in row["problems"][0]) for row in report["problems"]] == [("V2", True)]
+    new.write_text(json.dumps([setup, {**RESULT, "id": "W2", "rechecks": "V2", "context": changed}]), encoding="utf-8")
+    assert workspace.check_claims(paper, [new], earlier=[first])["problems"] == []
+    # vulture run: the recheck stands in a list that is itself an earlier one by the last pass.
+    second, last = tmp_path / "second.json", tmp_path / "last.json"
+    second.write_text(json.dumps([{**e, "sentences": [e["manuscript_quote"]]} for e in json.loads(new.read_text(encoding="utf-8"))]),
+                      encoding="utf-8")
+    last.write_text(json.dumps([{**setup, "id": "Z1"}]), encoding="utf-8")
+    assert workspace.check_claims(paper, [last], earlier=[first, second])["problems"] == []
+
+
+def test_refusals_are_clear_signs_and_a_summary_that_names_its_claims_is_exempt():
+    """neumorphism-ui and vulture runs: dismissals verified before must not be refused by the new check."""
+    def state(sentence, reason, ids=("V1",)):
+        if workspace._dismissal_problem(sentence, reason, set(ids), sentence):
+            return "refused"
+        return "listed" if workspace._dismissal_doubt(sentence, reason, set(ids), sentence) else "clean"
+    assert state("The sample says nothing about the other 67 items.", "summary: sums up V1") == "clean"
+    assert state("The sample says nothing about the other 67 items.", "summary of the section") == "refused"
+    assert state("It is taken from each tool's documentation [1]–[4] and from the runs in Section 3.", "pointer to Section 3") == "listed"
+    assert state("We ran Vulture on itsdangerous at commit `672971d`.", "author statement: what we ran") == "listed"
+    assert state("Vulture changed this in commit `672971d`.", "author statement: what we ran") == "refused"
+    assert state("The release was tested on Linux.", "author statement") == "listed"
+    assert state("It never deletes user files.", "pointer to the design") == "listed"
+
+
+def test_a_record_made_before_two_sentences_were_split_still_covers_each(tmp_path):
+    """pytest-asyncio run, after the split at `release."[12] A renamed`: its verified records name the joined sentence."""
+    first, second = 'The plan says: "Both names will work in this release."[12]', "A renamed method allows that order."
+    paper = tmp_path / "paper.md"
+    paper.write_text(f"# T\n\n{first} {second}\n", encoding="utf-8")
+    quotes = ['"Both names will work in this release."', second]
+    assert workspace._unbound(paper.read_text(encoding="utf-8"), quotes, {f"{first} {second}"}) == []
+    assert workspace._unbound(paper.read_text(encoding="utf-8"), quotes, {"Another sentence."}) == [first]
+    assert workspace.SENTENCE_END.split('He answered: "Did it ever work?" [9]. The same reports followed.') == [
+        'He answered: "Did it ever work?" [9].', "The same reports followed."]
+
+
+def test_a_kept_disagreement_on_an_unchanged_sentence_goes_to_the_human_author(tmp_path):
+    paper, record = tmp_path / "paper.md", tmp_path / "v.json"
+    paper.write_text(PAPER, encoding="utf-8")
+    record.write_text(json.dumps([{**SETUP, "verdict": "correct"}, {**RESULT, "verdict": "correct"},
+                                  {**RESULT, "id": "X9", "verdict": "partly", "note": "Four of five is not most.",
+                                   "resolution": "kept: the log lists five projects and four passes"}]), encoding="utf-8")
+    opened = support._verification_findings([{"source": record, "path": "v.json"}], [{"source": paper, "path": "paper.md"}])["open"]
+    assert len(opened) == 1 and "against the correct verdict V2" in opened[0] and "human author decides" in opened[0]
+
+
+def test_sentences_split_after_a_closing_quote_with_a_citation():
+    text = '# T\n\nThe note says "deprecated in this release."[12] A renamed fixture keeps 2 names.\n'
+    assert workspace.factual_sentences(text) == ['The note says "deprecated in this release."[12]', "A renamed fixture keeps 2 names."]
+
+
+def test_words_the_authors_quote_are_not_their_own_belief():
+    text = '# T\n\nA maintainer wrote "I think this is fine" in the issue. We believe the fix holds.\n'
+    assert workspace.first_person_statements(text) == ["We believe the fix holds."]
