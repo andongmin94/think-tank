@@ -201,6 +201,8 @@ def _new(args, words: dict) -> int:
 
 def _check(args, words: dict) -> int:
     manuscript = _path(args.manuscript)
+    if manuscript.is_dir():
+        raise ValueError(f"{manuscript} is a folder; name the manuscript file in it (for example paper.md)")
     if args.venue in PREPARED_MANUSCRIPTS:
         from _prepared_checks import validate_prepared
         report = validate_prepared(manuscript.read_text(encoding="utf-8-sig"), args.venue,

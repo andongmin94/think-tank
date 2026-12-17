@@ -31,7 +31,10 @@ def _generated(path: str) -> bool:
 
 
 def _non_english(text: str) -> bool:
-    return any(ord(character) > 0x2FF and character.isalpha() for character in text)
+    """A fifth of the words in another script: a name in an English message is not, Korean around English identifiers is."""
+    words = [word for word in text.split() if any(character.isalpha() for character in word)]
+    foreign = sum(any(ord(character) > 0x2FF and character.isalpha() for character in word) for word in words)
+    return foreign > 0 and foreign * 5 >= len(words)
 
 
 def _parse_log(raw: str) -> list[dict]:

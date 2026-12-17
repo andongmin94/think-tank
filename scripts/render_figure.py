@@ -93,7 +93,7 @@ def _font_size(element) -> float | None:
     return _length(match[1] if match else element.get("font-size"))
 
 
-def text_sizes(svg: Path) -> dict:
+def text_sizes(svg: Path, wide: bool = False) -> dict:
     """Smallest SVG text size and what it prints at in a column or across the page.
 
     Sizes are read from font-size attributes and inline styles, inherited from
@@ -123,14 +123,14 @@ def text_sizes(svg: Path) -> dict:
         needed = round(MINIMUM_POINTS * units / FULL_WIDTH_POINTS)
         warnings.append(f"The smallest text ({smallest:g} px) prints at {full} pt even at full page width; "
                         f"make it at least {needed} px or narrow the drawing")
-    elif column < MINIMUM_POINTS:
+    elif column < MINIMUM_POINTS and not wide:
         warnings.append(f"The smallest text prints at {column} pt in one column of a two-column layout; there, set the "
                         f"figure {{.wide}} or enlarge the text. At full page width it prints at {full} pt")
     return {"smallest_text_px": smallest, "printed_points": {"column": column, "full_width": full},
             "warnings": warnings}
 
 
-def render(svg: Path, png: Path, *, scale: float = 2.0, browser: str | None = None) -> dict:
+def render(svg: Path, png: Path, *, scale: float = 2.0, browser: str | None = None, wide: bool = False) -> dict:
     svg, png = svg.absolute(), png.absolute()
     ensure_unlinked(svg)
     ensure_unlinked(png)
@@ -167,7 +167,7 @@ def render(svg: Path, png: Path, *, scale: float = 2.0, browser: str | None = No
             raise ValueError(f"Rendered size {actual} does not match the SVG size {expected}")
         shutil.copyfile(shot, png)
     return {"svg": str(svg), "png": str(png), "size_px": list(actual), "scale": scale,
-            "browser": str(binary), "svg_size": [width, height], "text": text_sizes(svg)}
+            "browser": str(binary), "svg_size": [width, height], "text": text_sizes(svg, wide)}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -176,9 +176,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("png", type=Path)
     parser.add_argument("--scale", type=float, default=2.0, help="Pixel density multiplier (default 2)")
     parser.add_argument("--browser", help="Path to an installed Chrome, Edge or Chromium")
+    parser.add_argument("--wide", action="store_true", help="The figure is set {.wide} or the layout has one column: no one-column warning")
     args = parser.parse_args(argv)
     try:
-        result = render(args.svg, args.png, scale=args.scale, browser=args.browser)
+        result = render(args.svg, args.png, scale=args.scale, browser=args.browser, wide=args.wide)
     except (OSError, ValueError, ET.ParseError) as exc:
         print(json.dumps({"error": str(exc)}, ensure_ascii=True), file=sys.stderr)
         return 2

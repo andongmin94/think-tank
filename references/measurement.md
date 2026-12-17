@@ -28,7 +28,7 @@ Reading many files of other people's repositories or a public service executes n
 - Draw cases without looking at the outcome; cases picked by outcome give no share.
 - A search service returns a capped list in an undocumented order. Draw across result pages and strata (size, date), record what fraction of the matches you could reach, and call the result a convenience sample, not a random one.
 - Before the full collection, check that each search term and classifier finds a known positive and rejects a known negative.
-- Where inclusion is a judgement (which changes count as fixes), write the rule first, have two independent readings apply it, use the cases on which they agree and report the agreement.
+- Where inclusion is a judgement (which changes count as fixes), write the rule first, have two independent readers apply it (a fresh-context agent given only the rule and the cases counts as one, named as such in the article), use the cases on which they agree and report the agreement.
 
 ## Record and report
 

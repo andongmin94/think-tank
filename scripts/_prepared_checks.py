@@ -47,11 +47,11 @@ PREPARED_RULES = {
     },
     "scico-osp": {
         "publication": "Science of Computer Programming (Original Software Publication)", "guide": "references/scico-osp.md",
-        "checked_at": "2026-11-26", "abstract_words": (1, 250), "keywords": (1, 7),
+        "checked_at": "2026-12-17", "abstract_words": (1, 250), "keywords": (1, 7),
         "highlights": {"required": True, "count": (3, 5), "max_chars": 85},
         "statements": ELSEVIER_STATEMENTS,
         "license": "osi",
-        "pending": ["Fill the official OSP template (about six pages) without changing its formatting, and include the software's documentation."],
+        "pending": ["Fill the official OSP template (three to six pages of abstract and running text, metadata table C1-C9) without changing its formatting, and include the software's documentation."],
     },
     "jsys": {
         "publication": "Journal of Systems and Software", "guide": "references/jsys.md", "checked_at": "2026-11-26",
@@ -205,7 +205,7 @@ def validate_prepared(markdown: str, venue_id: str, *, repo: Path | None = None,
                            f"Include {label}." if not present else f"Found {label}."))
 
     body = "\n".join(text for heading, text in parts.items() if heading not in {"references"})
-    items.append(_item("placeholders", "failed" if EDITORIAL_MARKERS.search(body) else "passed",
+    items.append(_item("placeholders", "failed" if EDITORIAL_MARKERS.search(mask_code(body)) else "passed",
                        "Resolve TODO/TBD/FIXME and placeholder markers."))
     slots = list(dict.fromkeys(SKELETON_SLOT.findall(prose)))
     items.append(_item("unfilled_slots", "failed" if slots else "passed",

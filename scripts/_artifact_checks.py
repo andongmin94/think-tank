@@ -69,7 +69,7 @@ def detect_license(repo: Path) -> tuple[str | None, str]:
     for name in _LICENSE_FILES:
         path = repo / name
         if path.is_file():
-            text = path.read_text(encoding="utf-8", errors="replace")
+            text = " ".join(path.read_text(encoding="utf-8", errors="replace").split())  # Licence files wrap where they like.
             for identifier, pattern in _TEXT_SIGNATURES:
                 if re.search(pattern, text, re.I):
                     return identifier, name
