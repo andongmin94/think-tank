@@ -7,6 +7,7 @@ verifier that sees the draft or the ledger repeats the author's reading.
 
 import fnmatch
 import json
+import os
 from pathlib import Path
 import shutil
 
@@ -18,14 +19,21 @@ PAGES = ("literature*", "guidance*")
 ROLES = {
     # The challenger searches for itself: the author's notes and saved literature would steer it.
     "challenger": {"gets": (*SOURCES, "design/study-design.md"),
-                   "withheld": ("notes*", "literature*", "review*", "checks*", "evidence*", "design/*", "bundle-plan.json")},
-    "reviewer": {"gets": (*SOURCES, *PAGES, "review/paper-reviewed.md", "figures*", "venue-selection.md"),
-                 "withheld": ("notes*", "design*", "checks*", "evidence*", "review/*", "bundle-plan.json")},
+                   "withheld": ("notes*", "literature*", "review*", "checks*", "evidence*", "design/*", "bundle-plan.json", "progress.md")},
+    # venue-selection.md records the verdict the author expects: the reviewer gets the venue's rules in guidance.md.
+    "reviewer": {"gets": (*SOURCES, *PAGES, "review/paper-reviewed.md", "figures*"),
+                 "withheld": ("notes*", "design*", "checks*", "evidence*", "review/*", "bundle-plan.json", "progress.md", "venue-selection.md")},
     # The verifier reaches each answer from the sources: no draft, no ledger, no earlier verdicts.
     "verifier": {"gets": (*SOURCES, *PAGES),
-                 "withheld": ("notes*", "design*", "review*", "evidence*", "exported*", "reading-copy*", "bundle-plan.json",
+                 "withheld": ("notes*", "design*", "review*", "evidence*", "exported*", "reading-copy*", "bundle-plan.json", "progress.md",
                               "checks/claims-draft*", "checks/claim-verification*")},
 }
+
+
+def _long(path: Path) -> str:
+    """A path Windows can copy past 260 characters (captured test fixtures nest deeply)."""
+    text = str(path)
+    return "\\\\?\\" + text if os.name == "nt" and not text.startswith("\\\\") else text
 
 
 def _matches(name: str, patterns: tuple) -> bool:
@@ -71,10 +79,10 @@ def hand_over(root: Path, role: str, output_dir: Path, *, claims: str | None = N
         ensure_unlinked(source)
         target.parent.mkdir(parents=True, exist_ok=True)
         if source.is_dir():
-            shutil.copytree(source, target)
-            files += sum(path.is_file() for path in target.rglob("*"))
+            shutil.copytree(_long(source), _long(target))
+            files += sum(len(names) for _, _, names in os.walk(_long(target)))
         else:
-            shutil.copyfile(source, target)
+            shutil.copyfile(_long(source), _long(target))
             files += 1
     tops = {name.split("/")[0] for name in chosen}
     left = sorted(entry.name for entry in root.iterdir() if entry.name not in tops and entry.resolve() != output_dir.resolve())

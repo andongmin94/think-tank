@@ -6,6 +6,8 @@ Order: capture → kind of article and design, challenged by a fresh context wit
 
 The argument is criticised first and the sentences are verified last, so that no effort goes into checking a paragraph that is later cut.
 
+Keep `progress.md` in the work directory and add a line whenever a stage ends: the date, the stage, the files it left, and what comes next. For each verification pass, also name its claims and verdict files and the findings it closed. Work can stop at any point (a usage limit, a closed conversation); another agent resumes from this file and the files it names, and checks them with the commands of each stage instead of redoing them. It is a log, not evidence: no reader gets it.
+
 ## 1. Capture and read
 
 Inspect the tracked tree and local instructions before choosing files. Read the README, relevant implementation, tests and any retained experiments. Work in a new directory outside the installed skill. Use absolute paths; replace example paths with actual files:

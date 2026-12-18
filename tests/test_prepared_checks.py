@@ -129,3 +129,14 @@ def test_cli_checks_prepared_venue_and_explains_export(tmp_path):
     # (tests/test_reading_copy.py).
     exported = run("export", "paper.md", "--venue", "ase")
     assert exported.returncode == 2 and "references/ase.md" in exported.stderr
+
+
+@pytest.mark.parametrize("filler", ["To be supplied by the authors.", "<The authors' actual declaration.>",
+                                    "Unconfirmed: the authors must confirm this.", ""])
+def test_a_statement_waiting_for_the_authors_is_pending_not_passed(filler):
+    """validate-pyproject run, 2026-12-18: 'To be supplied by the authors' passed the competing-interest check."""
+    draft = compliant("scico-osp").replace(STATEMENT_TEXT["competing_interests"],
+                                           "## Declaration of Competing Interest\n\n" + filler + "\n")
+    report = validate_prepared(draft, "scico-osp")
+    assert status(report, "competing_interests") == ["pending"]
+    assert status(validate_prepared(compliant("scico-osp"), "scico-osp"), "competing_interests") == ["passed"]

@@ -360,7 +360,8 @@ def write_report(manuscript: Path, output_dir: Path, references_json: Path | Non
     lines = ["# Local editorial checks", "", result["scope"], "", "## Structural findings", ""]
     lines += ["- " + x["code"] + ": " + x["detail"] for x in result["structural_findings"]] or ["No supported structural finding."]
     lines += ["", "## Suggestions requiring human judgment", ""]
-    lines += ["- " + x["code"] + ": " + x["detail"] for x in result["manual_review_suggestions"]] or ["No heuristic suggestion."]
+    lines += ["- " + x["code"] + (f" ({x['acronym']})" if x.get("acronym") else "") + ": " + x["detail"]
+              for x in result["manual_review_suggestions"]] or ["No heuristic suggestion."]
     lines += ["", result["metadata_scope"], ""]
     with (output_dir / "editorial-report.md").open("x", encoding="utf-8", newline="\n") as stream:
         stream.write("\n".join(lines))

@@ -54,7 +54,7 @@ Judge the article as the kind it is; the reviewer is told which. For a **softwar
 
 ## One independent review
 
-Start a separate reviewer in a fresh context (a new subagent, not this conversation), in a folder made by `research_workspace.py handover --root ROOT --role reviewer --output-dir NEW`: the frozen article, the sources, saved pages, run scripts and logs, without the notes, the design and its challenge, the ledger and prior reviews (`--include` adds exported files when layout is in question). Tell it the kind of article and the venue and give it this rubric, with no ratings, desired scores or preferred winners unless the user asked for a comparison needing them. Record the reviewer's model; when it is the same model family as the author (and, if so, as the studied code's AI co-author), say so in the review record.
+Start a separate reviewer in a fresh context (a new subagent, not this conversation), in a folder made by `research_workspace.py handover --root ROOT --role reviewer --output-dir NEW`: the frozen article, the sources, saved pages, run scripts and logs, without the notes, the design and its challenge, `venue-selection.md` (it records the verdict you expect), the ledger and prior reviews (`--include` adds exported files when layout is in question). Tell it the kind of article and the venue and give it this rubric, with no ratings, desired scores or preferred winners unless the user asked for a comparison needing them. Record the reviewer's model; when it is the same model family as the author (and, if so, as the studied code's AI co-author), say so in the review record.
 
 Tell the reviewer to work in this order:
 

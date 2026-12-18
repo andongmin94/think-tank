@@ -39,11 +39,12 @@ def test_each_role_gets_its_sources_and_not_what_would_lead_it(work, tmp_path):
     hand_over(work, "challenger", tmp_path / "c")
     assert files(tmp_path / "c") == sorted([*sources, "design/study-design.md"])
     hand_over(work, "reviewer", tmp_path / "r")
-    assert files(tmp_path / "r") == sorted([*sources, "literature/page.txt", "review/paper-reviewed.md", "figures/f.png", "venue-selection.md"])
+    assert files(tmp_path / "r") == sorted([*sources, "literature/page.txt", "review/paper-reviewed.md", "figures/f.png"])
     result = hand_over(work, "verifier", tmp_path / "v", claims="checks/claims-to-verify.json", include=["checks/run-paragraphs.md"])
     assert files(tmp_path / "v") == sorted([*sources, "literature/page.txt", "checks/claims-to-verify.json", "checks/run-paragraphs.md"])
     assert {"claims.json", "paper.md", "notes", "design", "review", "evidence"} <= set(result["withheld_from_this_role"])
     assert result["not_copied"] == ["figures", "tools", "venue-selection.md"]
+    assert "venue-selection.md" in hand_over(work, "reviewer", tmp_path / "r2")["withheld_from_this_role"]
 
 
 @pytest.mark.parametrize("role,claims,include", [
@@ -74,3 +75,14 @@ def test_the_whole_workspace_is_not_a_further_file(work, tmp_path):
     with pytest.raises(ValueError, match="relative to the root"):
         hand_over(work, "reviewer", tmp_path / "r", include=["."])
     assert not (tmp_path / "r").exists()
+
+
+def test_a_reader_folder_copies_paths_past_the_windows_limit(work, tmp_path):
+    """validate-pyproject run, 2026-12-18: captured test fixtures nested past 260 characters stopped the copy."""
+    deep = work / "source-snapshot-all" / "sources" / "/".join(["very-long-folder-name-for-a-fixture"] * 8) / "case.toml"
+    import os
+    os.makedirs("\\\\?\\" + str(deep.parent) if os.name == "nt" else deep.parent, exist_ok=True)
+    with open("\\\\?\\" + str(deep) if os.name == "nt" else deep, "w", encoding="utf-8") as handle:
+        handle.write("x")
+    result = hand_over(work, "challenger", tmp_path / "c")
+    assert result["file_count"] == 8

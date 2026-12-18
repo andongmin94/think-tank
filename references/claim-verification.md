@@ -81,7 +81,7 @@ Otherwise the author never closes their own finding. An `unverifiable` claim bac
 
 Rerun the evidence check after the changes. Wait until every verifier you started has finished and you have read its file before you export.
 
-**Stop rule:** verification is finished only when no factual sentence changed after the last verifier pass. Any later edit to one, even of wording, goes through another small pass (`checks/claims-to-verify-final.json`, with the earlier lists under `--earlier`, and `checks/claim-verification-final.json`). Make layout and style edits before the last pass, and read the revision once for repetition then: each limit stands once where it matters and at most once more in the limitations, and phrases such as "for this article" go where the setup already says it. An edit to the ledger that leaves the article's sentence alone needs no pass.
+**Stop rule:** verification is finished only when no factual sentence changed after the last verifier pass. Any later edit to one, even of wording, goes through another small pass (`checks/claims-to-verify-final.json`, with the earlier lists under `--earlier`, and `checks/claim-verification-final.json`; name later passes `-final2`, `-final3` and keep them all, since each closes the findings of the one before; the rule against piling up numbered outputs is about reruns that replace a result, and a pass replaces none). Record each pass in `progress.md`. Make layout and style edits before the last pass, and read the revision once for repetition then: each limit stands once where it matters and at most once more in the limitations, and phrases such as "for this article" go where the setup already says it. An edit to the ledger that leaves the article's sentence alone needs no pass.
 
 ## 4. Bundle
 

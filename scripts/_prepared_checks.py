@@ -98,6 +98,20 @@ def _section(parts: dict[str, str], pattern: str) -> tuple[str, str] | None:
     return None
 
 
+# Text that holds a statement's place until the authors give it.
+AWAITING = re.compile(r"(?i)\bto be (?:supplied|confirmed|provided|added|completed|written|given)\b|\bunconfirmed\b"
+                      r"|\b(?:authors?|maintainers?) (?:must|will|to) (?:supply|confirm|provide|add|give|declare)\b")
+
+
+def _statement_text(parts: dict[str, str], prose: str, pattern: str) -> str | None:
+    """The statement's text under its heading or after its label, or None when there is neither."""
+    found = _section(parts, pattern)
+    if found is not None:
+        return found[1]
+    label = re.search(rf"(?mi)^\s*(\*\*|__)?\s*({pattern})\b[^\n]*?[:.]([^\n]*)", prose)
+    return label.group(3) if label else None
+
+
 def _labelled(prose: str, pattern: str) -> bool:
     """A statement given as a bold or plain label paragraph instead of a heading."""
     return re.search(rf"(?mi)^\s*(\*\*|__)?\s*({pattern})\b[^\n]*?[:.]", prose) is not None
@@ -200,9 +214,14 @@ def validate_prepared(markdown: str, venue_id: str, *, repo: Path | None = None,
                            f"limit {spec['max']:,}. {spec['note']}"))
 
     for identifier, pattern, label in rules.get("statements", ()):
-        present = _section(parts, pattern) is not None or _labelled(prose, pattern)
-        items.append(_item(identifier, "passed" if present else "failed",
-                           f"Include {label}." if not present else f"Found {label}."))
+        text = _statement_text(parts, prose, pattern)
+        if text is None:
+            items.append(_item(identifier, "failed", f"Include {label}."))
+        elif not re.sub(r"[\W_]+", "", text) or AWAITING.search(text) or SKELETON_SLOT.search(text):
+            items.append(_item(identifier, "pending", f"Found {label}, but its text waits for the authors' actual statement.",
+                               stage="submission"))
+        else:
+            items.append(_item(identifier, "passed", f"Found {label}."))
 
     body = "\n".join(text for heading, text in parts.items() if heading not in {"references"})
     items.append(_item("placeholders", "failed" if EDITORIAL_MARKERS.search(mask_code(body)) else "passed",
