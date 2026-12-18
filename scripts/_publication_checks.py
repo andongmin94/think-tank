@@ -191,7 +191,9 @@ def validate_manuscript(markdown: str, venue_id: str, author_metadata: dict | No
              _item("reference_count", "passed" if entries and (reference_max is None or len(entries) <= reference_max) and numbers == list(range(1, len(entries) + 1)) else "failed",
                    f"Canonical references: {len(entries)}; sequential unique labels required. " + (f"Maximum {reference_max}." if reference_max is not None else "No reference cap established by the checked guidance."), source=source),
              _item("keywords", "passed" if limits["min_keywords"] <= len(keywords) <= limits["max_keywords"] and len({k.casefold() for k in keywords}) == len(keywords) else "failed",
-                   f"Provide {limits['min_keywords']}–{limits['max_keywords']} distinct keywords as a Keywords: paragraph (skill preparation policy).", source=source),
+                   f"Provide {limits['min_keywords']}–{limits['max_keywords']} distinct keywords as a Keywords: paragraph (skill preparation policy)."
+                   + (" A bold or italic 'Keywords' label is not read: write a plain 'Keywords:' line."
+                      if not keyword_lines and re.search(r"(?mi)^\s*(\*\*|__|\*|_)\s*Keywords\b", prose) else ""), source=source),
              _item("self_attestation", "failed" if SELF_COUNTS.search(body_prose) else "passed", "Numeric compliance claims and generated reference-count self-attestations must not remain in manuscript prose."),
              _item("escaped_prose", "failed" if re.search(r"\\n(?:\\n|## |[-*] |Keywords:)", prose) else "passed",
                    "Use real paragraph breaks in prose; code escapes are preserved."),

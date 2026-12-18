@@ -98,6 +98,10 @@ def _section(parts: dict[str, str], pattern: str) -> tuple[str, str] | None:
     return None
 
 
+# A bold label is not read as the keyword line, and the abstract count then includes it.
+BOLD_KEYWORDS = re.compile(r"(?mi)^\s*(\*\*|__|\*|_)\s*Keywords\b")
+BOLD_KEYWORDS_NOTE = " A bold or italic 'Keywords' label is not read: write a plain 'Keywords:' line."
+
 # Text that holds a statement's place until the authors give it.
 AWAITING = re.compile(r"(?i)\bto be (?:supplied|confirmed|provided|added|completed|written|given)\b|\bunconfirmed\b"
                       r"|\b(?:authors?|maintainers?) (?:must|will|to) (?:supply|confirm|provide|add|give|declare)\b")
@@ -183,7 +187,8 @@ def validate_prepared(markdown: str, venue_id: str, *, repo: Path | None = None,
     if "keywords" in rules:
         low, high = rules["keywords"]
         items.append(_item("keywords", "passed" if low <= len(set(k.casefold() for k in keywords)) <= high else "failed",
-                           f"Found {len(keywords)} keywords; {rules['publication']} asks for {low}–{high} in a 'Keywords:' line."))
+                           f"Found {len(keywords)} keywords; {rules['publication']} asks for {low}–{high} in a 'Keywords:' line."
+                           + (BOLD_KEYWORDS_NOTE if not keyword_lines and BOLD_KEYWORDS.search(prose) else "")))
 
     if "highlights" in rules:
         spec = rules["highlights"]

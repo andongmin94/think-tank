@@ -534,7 +534,7 @@ def test_bundle_refuses_duplicate_destination_and_output_inside_root(tmp_path):
     put(root / "a.md", "# A")
     entry = {"role": "manuscript", "path": "a.md"}
     plan = put(tmp_path / "plan.json", {"venue_id": "ieee-software", "title": "A", "files": [entry, entry]})
-    with pytest.raises(ValueError, match="Duplicate"):
+    with pytest.raises(ValueError, match="selected twice"):
         support.prepare_bundle(plan, root, tmp_path / "out")
     with pytest.raises(ValueError, match="outside"):
         support.prepare_bundle(plan, root, root / "out")

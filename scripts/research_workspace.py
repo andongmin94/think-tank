@@ -19,6 +19,13 @@ from _publication_files import digest_file, ensure_unlinked
 KINDS = {"source_declared", "observed_static", "derived", "proposed", "measured", "author_stated"}
 
 
+
+def _rechecked(entry: dict) -> list:
+    """The earlier ids an entry rechecks: one id, or a list when one rewritten sentence answers several findings."""
+    named = entry.get("rechecks")
+    return [named] if isinstance(named, str) else [n for n in named if isinstance(n, str)] if isinstance(named, list) else []
+
+
 def _absolute(path: Path) -> Path:
     if not path.is_absolute():
         raise ValueError("Use absolute input and output paths")
@@ -190,11 +197,15 @@ NOVELTY = re.compile(
 NOVELTY_CLAIM = re.compile(r"\b(?:no|nobody|none|not|never|first|new|novel|earlier|previous|prior)\b", re.IGNORECASE)
 # A sentence ends here, unless the full stop belongs to an abbreviation. A citation
 # (`.^6^ Next`, `.[6] Next`) may stand between the full stop and the next sentence, and
-# so may a closing quotation mark (`release."[12] A renamed`).
+# so may a closing quotation mark (`release."[12] A renamed`), or the end of a bold or italic
+# run-in label (`**Setup.** The`). A sentence may open with a lowercase tool name (`. tomlkit's`)
+# when the full stop ends neither an abbreviation nor a single letter or digit.
 SENTENCE_END = re.compile(
-    r"(?:(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!\bvs\.)(?<!\bal\.)(?<!\bcf\.)(?<!\bFig\.)|(?<=[.!?]\*\*)|(?<=[.!?][\"”’])(?!\s+\[\d)|"
+    r"(?:(?:(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!\bvs\.)(?<!\bal\.)(?<!\bcf\.)(?<!\bFig\.)|(?<=[.!?]\*\*)|(?<=[.!?]__)"
+    r"|(?<=[.!?]\*)|(?<=[.!?]_)|(?<=[.!?][\"”’])(?!\s+\[\d)|"
     + "|".join(rf"(?<=[.!?]{q}\^[\d,–-]{{{n}}}\^)|(?<=[.!?]{q}\[[\d,–-]{{{n}}}\])" for n in range(1, 10) for q in ("", r"[\"”’]"))
-    + r")\s+(?=[A-Z\"(`\[])")
+    + r")\s+(?=[A-Z\"(`\[*_])"
+    r"|(?<=[\w`)\]’'][.!?])(?<!\b\w\.)(?<!\betc\.)(?<!\bapprox\.)(?<!\bresp\.)(?<!\bincl\.)(?<!\bvol\.)(?<!\bvs\.)(?<!\bal\.)(?<!\bcf\.)(?<!\bca\.)(?<!\bno\.)(?<!\bpp\.)(?<!\bed\.)(?<!\beds\.)(?<!\bviz\.)(?<!\bFig\.)(?<!\bSec\.)(?<!\bEq\.)(?<!\bCh\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bw\.r\.t\.)(?<!\ba\.k\.a\.)\s+(?=[a-z]))")
 LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d{1,2}[.)])\s+")
 REFERENCE_LABEL = re.compile(r"(?m)^ {0,3}(?:[-*+]\s+)?(?=(?:\[\d+\]|\d+\.)\s)")
 REFERENCE_HEADING = re.compile(
@@ -669,7 +680,8 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
                 if entry.get("type") == "dismissal":
                     judged.add(_flat(quote))  # A verifier has seen this dismissal; it covers nothing.
                     continue
-                leaning.pop(entry.get("rechecks"), None)  # Read again since, with the passage of that time.
+                for prior in _rechecked(entry):  # Read again since, with the passage of that time.
+                    leaning.pop(prior, None)
                 stale = entry.get("context")
                 if isinstance(stale, str) and _flat(stale) not in flat and _flat(stale) not in _flat(text) and (
                         _flat(quote) in flat or _flat(quote) in _flat(text)):
@@ -694,7 +706,8 @@ def check_claims(manuscript: Path, lists: list[Path], ledger_path: Path | None =
                 quotes.append(quote)
             if any(isinstance(entry.get(k), str) and ASSUMED.search(entry[k]) for k in ("claim", "where")):
                 found.append("tells the verifier to accept or assume something")
-            leaning.pop(entry.get("rechecks"), None)
+            for prior in _rechecked(entry):
+                leaning.pop(prior, None)
             if DANGLING.match(claim):
                 found.append("opens with a word that refers to text the verifier does not see; name the thing")
             if entry.get("type") != "reference" and _claim_words(claim) > CLAIM_WORDS:

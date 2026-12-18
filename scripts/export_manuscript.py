@@ -429,7 +429,8 @@ def reading_copy(manuscript: Path, output_dir: Path, *, pandoc: str | None = Non
         result.update(pdf=str(pdf), pages=receipt["pages"]["page_count"], page_issues=receipt["pages"]["issues"],
                       page_images=str(output_dir / "pages"))
     _write_json(output_dir / "reading-copy.json", receipt)
-    if resource_dir is None and output_dir.is_relative_to(manuscript.parent.resolve()):
+    base = manuscript.resolve().parent
+    if output_dir.resolve().is_relative_to(base) and (resource_dir is None or Path(resource_dir).resolve().is_relative_to(base)):
         result["conversion_records"] = _conversion_records(manuscript, output_dir, [docx, *([] if docx_only else [pdf])],
                                                            inputs or [], pandoc)
     else:  # A bundle names its files relative to one folder; outside it there is nothing to bind.

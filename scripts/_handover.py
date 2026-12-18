@@ -14,18 +14,21 @@ import shutil
 from _publication_files import ensure_unlinked
 
 # Folders every reader gets: the captured code, its history, the saved issues, and what was run.
-SOURCES = ("source-snapshot*", "history*", "records*", "measurements*", "runs*")
+SOURCES = ("source-snapshot*", "history*", "records*", "measurement*", "runs*", "run-*")
 PAGES = ("literature*", "guidance*")
+# The design's argument, its challenge and the answers lead a reader; a calculation under design/ (a power
+# analysis, its script and output) is a source the challenger and the verifier may be given with --include.
+DESIGN_TEXTS = ("design/study-design*", "design/design-review*", "design/responses*", "design/*.md")
 ROLES = {
     # The challenger searches for itself: the author's notes and saved literature would steer it.
     "challenger": {"gets": (*SOURCES, "design/study-design.md"),
-                   "withheld": ("notes*", "literature*", "review*", "checks*", "evidence*", "design/*", "bundle-plan.json", "progress.md")},
+                   "withheld": ("notes*", "literature*", "review*", "checks*", "evidence*", *DESIGN_TEXTS, "bundle-plan.json", "progress.md")},
     # venue-selection.md records the verdict the author expects: the reviewer gets the venue's rules in guidance.md.
     "reviewer": {"gets": (*SOURCES, *PAGES, "review/paper-reviewed.md", "figures*"),
                  "withheld": ("notes*", "design*", "checks*", "evidence*", "review/*", "bundle-plan.json", "progress.md", "venue-selection.md")},
     # The verifier reaches each answer from the sources: no draft, no ledger, no earlier verdicts.
     "verifier": {"gets": (*SOURCES, *PAGES),
-                 "withheld": ("notes*", "design*", "review*", "evidence*", "exported*", "reading-copy*", "bundle-plan.json", "progress.md",
+                 "withheld": ("notes*", *DESIGN_TEXTS, "review*", "evidence*", "exported*", "reading-copy*", "bundle-plan.json", "progress.md",
                               "checks/claims-draft*", "checks/claim-verification*")},
 }
 
@@ -66,8 +69,10 @@ def hand_over(root: Path, role: str, output_dir: Path, *, claims: str | None = N
         if relative.is_absolute() or not relative.parts or ".." in relative.parts or not (root / relative).exists():
             raise ValueError(f"Name files relative to the root: {name}")
         name = relative.as_posix()
-        if name != claims and _matches(name, tuple(withheld)) and not _matches(name, gets):
-            raise ValueError(f"A {role} does not get {name}: it would lead the reading")
+        inside = [path.relative_to(root).as_posix() for path in (root / relative).rglob("*")] if (root / relative).is_dir() else []
+        for candidate in (name, *inside):
+            if candidate != claims and _matches(candidate, tuple(withheld)) and not _matches(candidate, gets):
+                raise ValueError(f"A {role} does not get {candidate}: it would lead the reading")
         if claims and name == claims and not fnmatch.fnmatch(relative.name, "claims-to-verify*.json"):
             raise ValueError("--claims names a claims-to-verify file written by check-claims, not a draft list")
         chosen.append(name)
@@ -86,7 +91,11 @@ def hand_over(root: Path, role: str, output_dir: Path, *, claims: str | None = N
             files += 1
     tops = {name.split("/")[0] for name in chosen}
     left = sorted(entry.name for entry in root.iterdir() if entry.name not in tops and entry.resolve() != output_dir.resolve())
+    def held(name):
+        inside = [path.relative_to(root).as_posix() for path in (root / name).rglob("*")] if (root / name).is_dir() else []
+        return any(_matches(candidate, tuple(withheld)) for candidate in (name, *inside))
     return {"output_dir": str(output_dir.resolve()), "role": role, "copied": chosen, "file_count": files,
-            "withheld_from_this_role": [name for name in left if _matches(name, tuple(withheld))],
-            "not_copied": [name for name in left if not _matches(name, tuple(withheld))],
-            "note": "Add a file from not_copied with --include when this reader needs it. Give the reader this folder only."}
+            "withheld_from_this_role": [name for name in left if held(name)],
+            "not_copied": [name for name in left if not held(name)],
+            "note": "Add a file from not_copied with --include when this reader needs it; from a withheld folder only a "
+                    "calculation or record the claims rest on (design/power.txt), never its text. Give the reader this folder only."}

@@ -686,10 +686,12 @@ def _verification_findings(rows: list[dict], manuscripts: list[dict] = (), dismi
             entries[entry["id"]] = entry
     rechecked_by = {}
     for entry in entries.values():
-        if entry.get("rechecks") is not None:
-            if entry["rechecks"] not in entries or entry["rechecks"] == entry["id"]:
+        named = entry.get("rechecks")
+        for earlier in ([named] if isinstance(named, str) else named if isinstance(named, list) else
+                        [] if named is None else [None]):
+            if earlier not in entries or earlier == entry["id"]:
                 raise ValueError(f"claim_verification: {entry['id']} rechecks an unknown entry")
-            rechecked_by.setdefault(entry["rechecks"], []).append(entry["id"])
+            rechecked_by.setdefault(earlier, []).append(entry["id"])
     assumed = {identifier for identifier, entry in entries.items() if entry["verdict"] == "correct" and any(
         isinstance(entry.get(key), str) and ASSUMED.search(entry[key]) for key in ("claim", "where"))}
 
@@ -896,7 +898,7 @@ def prepare_bundle(plan, root, output_dir):
         source = _inside_file(root, entry.get("path"))
         name = source.relative_to(root).as_posix()
         if name.casefold() in names:
-            raise ValueError("Duplicate selected file destination")
+            raise ValueError(f"{name} is selected twice; one file takes one role in the bundle plan")
         names.add(name.casefold())
         roles.add(role)
         rights = entry.get("rights")

@@ -163,3 +163,10 @@ def test_the_copy_writes_the_conversion_records_the_bundle_asks_for(manuscript, 
     # Outside the manuscript's folder a bundle could not name the files; the result says what to do.
     outside = exporter.reading_copy(manuscript, folder.parent / "elsewhere", pandoc=pandoc, docx_only=True)
     assert outside["conversion_records"] == [] and "record-conversion" in outside["conversion_note"]
+
+
+def test_naming_the_manuscript_folder_as_resource_dir_keeps_the_record(manuscript, pandoc):
+    """tomlkit run, 2026-12-18: --resource-dir set to the manuscript's own folder dropped the conversion record."""
+    folder = manuscript.parent
+    result = exporter.reading_copy(manuscript, folder / "reading-copy", pandoc=pandoc, docx_only=True, resource_dir=folder)
+    assert result["conversion_records"] == ["reading-copy/conversion-docx/conversion.json"]
