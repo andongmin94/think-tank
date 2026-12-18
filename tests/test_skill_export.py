@@ -667,6 +667,11 @@ def test_retained_publisher_styles_columns_and_citations(tmp_path, venue):
     assert [[cell.text for cell in row.cells] for row in checked.tables[0].rows] == expected_cells
     assert checked.tables[0].rows[0]._tr.get_or_add_trPr().find(qn("w:tblHeader")) is not None
     assert next(p for p in checked.paragraphs if p.text.startswith("Table 1.")).style.name == "TableCaption"
+    # filelock run: the text below a table sat directly against its last row.
+    spacer = checked.tables[0]._tbl.getnext()
+    spacing = spacer.find(qn("w:pPr")).find(qn("w:spacing"))
+    assert int(spacing.get(qn("w:line"))) >= 120 and spacer.find(qn("w:pPr")).find(qn("w:sectPr")) is None
+    assert spacer.getnext().find(qn("w:pPr")).find(qn("w:sectPr")) is not None
 
 
 @pytest.mark.parametrize("venue", ["ieee-software", "ieee-security-privacy"])

@@ -200,12 +200,19 @@ NOVELTY_CLAIM = re.compile(r"\b(?:no|nobody|none|not|never|first|new|novel|earli
 # so may a closing quotation mark (`release."[12] A renamed`), or the end of a bold or italic
 # run-in label (`**Setup.** The`). A sentence may open with a lowercase tool name (`. tomlkit's`)
 # when the full stop ends neither an abbreviation nor a single letter or digit.
+_BEFORE_NUMBER = [form for word in (
+    "no", "nos", "vol", "vols", "vs", "al", "cf", "ca", "approx", "resp", "incl", "etc", "pp", "ed", "eds", "fig", "figs", "sec",
+    "secs", "eq", "eqs", "ch", "chap", "tab", "ref", "refs", "ver", "art", "app", "jan", "feb", "mar", "apr", "jun", "jul",
+    "aug", "sep", "sept", "oct", "nov", "dec", r"e\.g", r"i\.e") for form in (word, word.capitalize())]
 SENTENCE_END = re.compile(
     r"(?:(?:(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!\bvs\.)(?<!\bal\.)(?<!\bcf\.)(?<!\bFig\.)|(?<=[.!?]\*\*)|(?<=[.!?]__)"
     r"|(?<=[.!?]\*)|(?<=[.!?]_)|(?<=[.!?][\"”’])(?!\s+\[\d)|"
     + "|".join(rf"(?<=[.!?]{q}\^[\d,–-]{{{n}}}\^)|(?<=[.!?]{q}\[[\d,–-]{{{n}}}\])" for n in range(1, 10) for q in ("", r"[\"”’]"))
     + r")\s+(?=[A-Z\"(`\[*_])"
-    r"|(?<=[\w`)\]’'][.!?])(?<!\b\w\.)(?<!\betc\.)(?<!\bapprox\.)(?<!\bresp\.)(?<!\bincl\.)(?<!\bvol\.)(?<!\bvs\.)(?<!\bal\.)(?<!\bcf\.)(?<!\bca\.)(?<!\bno\.)(?<!\bpp\.)(?<!\bed\.)(?<!\beds\.)(?<!\bviz\.)(?<!\bFig\.)(?<!\bSec\.)(?<!\bEq\.)(?<!\bCh\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bw\.r\.t\.)(?<!\ba\.k\.a\.)\s+(?=[a-z]))")
+    r"|(?<=[\w`)\]’'][.!?])(?<!\b\w\.)(?<!\betc\.)(?<!\bapprox\.)(?<!\bresp\.)(?<!\bincl\.)(?<!\bvol\.)(?<!\bvs\.)(?<!\bal\.)(?<!\bcf\.)(?<!\bca\.)(?<!\bno\.)(?<!\bpp\.)(?<!\bed\.)(?<!\beds\.)(?<!\bviz\.)(?<!\bFig\.)(?<!\bSec\.)(?<!\bEq\.)(?<!\bCh\.)(?<!\be\.g\.)(?<!\bi\.e\.)(?<!\bw\.r\.t\.)(?<!\ba\.k\.a\.)\s+(?=[a-z])"
+    # A sentence may also open with a number or a version (`. 3.29.5, which`), unless the number belongs to the
+    # word before the full stop (`No. 5`, `Figs. 2`, `Jan. 5`, `Smith et al. 2020`).
+    r"|(?<=[\w`)\]’'][.!?])(?<!\b\w\.)" + "".join(rf"(?<!\b{word}\.)" for word in _BEFORE_NUMBER) + r"\s+(?=\d))")
 LIST_ITEM = re.compile(r"\s*(?:[-*+]|\d{1,2}[.)])\s+")
 REFERENCE_LABEL = re.compile(r"(?m)^ {0,3}(?:[-*+]\s+)?(?=(?:\[\d+\]|\d+\.)\s)")
 REFERENCE_HEADING = re.compile(

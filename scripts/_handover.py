@@ -14,7 +14,7 @@ import shutil
 from _publication_files import ensure_unlinked
 
 # Folders every reader gets: the captured code, its history, the saved issues, and what was run.
-SOURCES = ("source-snapshot*", "history*", "records*", "measurement*", "runs*", "run-*")
+SOURCES = ("source-snapshot*", "snapshot*", "history*", "records*", "measurement*", "runs*", "run-*")
 PAGES = ("literature*", "guidance*")
 # The design's argument, its challenge and the answers lead a reader; a calculation under design/ (a power
 # analysis, its script and output) is a source the challenger and the verifier may be given with --include.

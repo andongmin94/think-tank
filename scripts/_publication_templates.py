@@ -314,12 +314,13 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str,
     full_width = int(reference.sections[0].page_width - reference.sections[0].left_margin
                      - reference.sections[0].right_margin)
 
-    def span_full_width(first, last):
+    def span_full_width(first, last, gap=0):
         """Give first..last the template's one-column width, then resume two columns.
 
         A sectPr ends the section containing its paragraph, so a hairline
         paragraph before ``first`` closes the two-column text and one after
-        ``last`` closes the full-width section, keeping breaks off prose.
+        ``last`` closes the full-width section, keeping breaks off prose. ``gap`` (points)
+        keeps the text that follows off the last line of a table.
         """
         boundary = OxmlElement("w:p")
         properties = boundary.get_or_add_pPr()
@@ -330,8 +331,19 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str,
         properties.append(deepcopy(body))
         first.addprevious(boundary)
         after = OxmlElement("w:p")
-        after.get_or_add_pPr().append(deepcopy(front))
+        after_properties = after.get_or_add_pPr()
+        if gap:
+            # Word gives the break paragraph no height right after a table, so the space needs its own paragraph.
+            spacer = OxmlElement("w:p")
+            for target, line in ((spacer.get_or_add_pPr(), str(gap * 20)), (after_properties, "1")):
+                spacing = OxmlElement("w:spacing")
+                for name, value in (("before", "0"), ("after", "0"), ("line", line), ("lineRule", "exact")):
+                    spacing.set(qn("w:" + name), value)
+                target.append(spacing)
+        after_properties.append(deepcopy(front))
         last.addnext(after)
+        if gap:
+            last.addnext(spacer)
 
     def numbered_figure_caption(paragraph):
         return re.match(r"^(?:Figure|Fig\.)\s*\d+[.:]", paragraph.text.strip()) is not None
@@ -555,7 +567,7 @@ def apply_official_styles(output: Path, template: Path, *, citation_style: str,
             anchor = table._tbl
         # Keep the section break off scientific prose. Word can otherwise
         # distribute the last line of a justified paragraph before the table.
-        span_full_width(anchor, table._tbl)
+        span_full_width(anchor, table._tbl, gap=10)
         width = full_width
         for column in table.columns:
             column.width = width // len(table.columns)

@@ -87,3 +87,24 @@ def test_a_file_selected_twice_is_named(tmp_path):
     (tmp_path.parent / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
     with pytest.raises(ValueError, match="notes.md is selected twice"):
         support.prepare_bundle(tmp_path.parent / "plan.json", tmp_path, tmp_path.parent / (tmp_path.name + "-bundle"))
+
+
+def test_snapshots_of_other_releases_go_to_every_reader(study, tmp_path):
+    """filelock run: snapshots/ held the code of eleven releases and no reader got it by default."""
+    path = study / "snapshots/3.20.3/sources/a.py"
+    path.parent.mkdir(parents=True)
+    path.write_text("x", encoding="utf-8")
+    for role, extra in (("challenger", {}), ("reviewer", {}), ("verifier", {"claims": "checks/claims-to-verify.json"})):
+        assert "snapshots" in hand_over(study, role, tmp_path / f"s-{role}", **extra)["copied"]
+
+
+@pytest.mark.parametrize("text, count", [
+    ("Table 2 supports the step only in part. 3.29.5, which rechecks, ran.", 2),
+    ("It failed in 2015. 24 issues followed.", 2),
+    ("See Fig. 3 and No. 5, approx. 12 in Jan. 5 by Smith et al. 2020.", 1),
+    ("See Figs. 2 and 3, cf. 4, p. 9, pp. 10.", 1),
+    ("Table 2. 5 runs each.", 1),
+])
+def test_a_sentence_may_open_with_a_version_number(text, count):
+    """filelock run: "in part. 3.29.5, which …" was one sentence, and the author reworded it to pass."""
+    assert len(workspace.SENTENCE_END.split(text)) == count
