@@ -77,7 +77,7 @@ Adding a clause to the sentence is the last fix to consider. A missing condition
 
 An unchanged sentence already judged `correct` is not sent again. If a later verifier still marks it, decide on the evidence it cites: fix the sentence, or answer `kept: …`, and run no further pass for it; the bundle lists the disagreement for the human author.
 
-Otherwise the author never closes their own finding. An `unverifiable` claim backed by evidence the author extracted goes back too: give the verifier the source itself (for an earlier commit, a snapshot at that commit), not the author's extract. If the recheck is again not `correct`, fix it once more or cut it. Do not soften a wrong claim into a vague one.
+Otherwise the author never closes their own finding. An `unverifiable` claim backed by evidence the author extracted goes back too: give the verifier the source itself (for an earlier commit, a snapshot at that commit), not the author's extract. If the recheck is again not `correct`, cut the sentence when no result or advice rests on it (background, an aside, how a library behaves in a rare case); otherwise fix it once more, or state only what the verifier itself confirmed. Do not soften a wrong claim into a vague one.
 
 Rerun the evidence check after the changes. Wait until every verifier you started has finished and you have read its file before you export.
 

@@ -188,7 +188,9 @@ SCOPE_WORDS = re.compile(r"\b(?:always|every|never|none|nothing|all|any|neither|
 # A statement that something is new. Restated as a description it would pass unchecked.
 _WORK = r"(?:work|stud(?:y|ies)|papers?|articles?|comparisons?|evaluations?|measurements?|tools?)"
 NOVELTY = re.compile(
-    r"\bwe (?:add|contribute)\b|\bour contribution\b|\bnovel(?:ty)?\b|\b(?:is|are) new\b(?! (?:in|since|with|to|and|for)\b)|"
+    r"\bwe (?:add|contribute)\b|\bour contribution\b|\bnovelty\b|\b(?:is|are|was|were) novel\b|"
+    # "a novel method", not the book: "compares one novel with the kernel".
+    r"\bnovel\s+(?!(?:with|by|in|of|to|is|was|has|from|that|which|about|for|on|as|at|than|against|(?:and|or) (?:an?|the|one))\b)(?=[\w`])|\b(?:is|are) new\b(?! (?:in|since|with|to|and|for)\b)|"
     r"\bnew here\b|\bfirst to (?:compare|show|measure|study|report|describe|propose|evaluate|examine)\b|"
     r"\b(?:the|this) first " + _WORK + r"\b|\bto (?:the best of )?our knowledge\b|"
     r"\b(?:nobody|no one) (?:has|have|had)\b|\b(?:found|know of|aware of) no " + r"(?:\w+ ){0,2}" + _WORK + r"\b|"
@@ -618,6 +620,16 @@ def locate_quote(lines: list[str], quote: str) -> list[tuple[int, int]]:
     return [(line_at(m.start()), line_at(m.start() + len(needle) - 1)) for m in re.finditer(re.escape(needle), text)]
 
 
+def _source_lines(data: bytes, path: Path) -> list[str]:
+    """A source's lines as an editor or grep counts them: a form feed in a PDF's text starts no line."""
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"{path.name} is not UTF-8 ({path}): save it as UTF-8 and cite that copy") from exc
+    lines = re.split(r"\r\n|\r|\n", text)
+    return lines[:-1] if lines[-1] == "" else lines
+
+
 def _witness_lines(lines: list[str], start: object, end: object, quote: str) -> tuple[object, object, str | None]:
     """The witness's line range and what is wrong with it.
 
@@ -826,7 +838,7 @@ def evidence(root: Path, ledger_path: Path, output_dir: Path) -> dict:
             if data is None:
                 status.append("missing_source")
             else:
-                start, end, problem = _witness_lines(data.decode("utf-8-sig").splitlines(), start, end, quote)
+                start, end, problem = _witness_lines(_source_lines(data, path), start, end, quote)
                 if problem:
                     status.append(problem)
                 if source.get("sha256") is not None and source["sha256"] != observed_hash:
@@ -1023,9 +1035,8 @@ def impact(root: Path, evidence_path: Path, output_dir: Path, *, manuscript_name
             matches = False
             if data is not None:
                 try:
-                    lines = data.decode("utf-8-sig").splitlines()
-                    matches = _witness_lines(lines, start, end, quote)[2] is None
-                except UnicodeDecodeError:
+                    matches = _witness_lines(_source_lines(data, path), start, end, quote)[2] is None
+                except ValueError:
                     matches = False
                 if not matches:
                     issues.append("source_quote_mismatch")

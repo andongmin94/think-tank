@@ -147,6 +147,9 @@ def _reading_layout(output: Path) -> None:
         following = paragraph._p.getnext()
         if following is not None and following.tag == qn("w:tbl") and re.match(r"Table\s+\d+[.:]", paragraph.text):
             paragraph.paragraph_format.keep_with_next = True
+    for image, caption in zip(document.paragraphs, document.paragraphs[1:], strict=False):  # A figure stays with its caption.
+        if image._p.xpath(".//w:drawing") and re.match(r"(?:Figure|Fig\.)\s+\d+[.:]", caption.text):
+            image.paragraph_format.keep_with_next = True
     for paragraph in document.paragraphs:  # Code blocks only; inline code keeps the size of its sentence.
         if paragraph.style.name == "Source Code":
             for run in paragraph.runs:

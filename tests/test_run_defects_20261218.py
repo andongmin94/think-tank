@@ -8,6 +8,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 import _prepared_checks as prepared
+from editorial_checks import _names_printed
 import research_workspace as workspace
 import submission_support as support
 from _handover import hand_over
@@ -108,3 +109,58 @@ def test_snapshots_of_other_releases_go_to_every_reader(study, tmp_path):
 def test_a_sentence_may_open_with_a_version_number(text, count):
     """filelock run: "in part. 3.29.5, which …" was one sentence, and the author reworded it to pass."""
     assert len(workspace.SENTENCE_END.split(text)) == count
+
+
+@pytest.mark.parametrize("text, new", [
+    ("He also compares one novel with the Linux kernel.", False),
+    ("The corpus holds a novel and a manual.", False),
+    ("We present a novel method.", True),
+    ("The idea is novel.", True),
+    ("It is a novel and simple method.", True),
+    ("The novelty lies in the order.", True),
+])
+def test_a_book_is_no_claim_of_novelty(text, new):
+    """diff-match-patch run: "one novel with the Linux kernel" asked for a novelty entry nobody could write."""
+    assert bool(workspace.NOVELTY.search(text)) is new
+
+
+def _ledger(root, source, quote, line):
+    (root / "paper.md").write_text("# T\n\nThe tool writes 3 files.\n", encoding="utf-8")
+    (root / "s.txt").write_bytes(source)
+    (root / "claims.json").write_text(json.dumps({"manuscript": "paper.md", "claims": [{
+        "id": "C1", "kind": "observed_static", "claim": "It writes 3 files.", "manuscript_quote": "The tool writes 3 files.",
+        "sources": [{"path": "s.txt", "start_line": line, "end_line": line, "quote": quote}]}]}), encoding="utf-8")
+
+
+def test_line_numbers_agree_with_an_editor_after_a_form_feed(tmp_path):
+    """diff-match-patch run: text taken from a PDF has form feeds, and every later line was off."""
+    _ledger(tmp_path, b"one\n\x0ctwo\r\nwrites 3 files\n", "writes 3 files", 3)
+    report = workspace.evidence(tmp_path, tmp_path / "claims.json", tmp_path / "out")
+    claim = json.loads((tmp_path / "out/evidence.json").read_text(encoding="utf-8"))["claims"][0]
+    assert claim["issues"] == [] and report
+
+
+def test_a_source_that_is_not_utf8_is_named(tmp_path):
+    _ledger(tmp_path, b"Schulthei\xdf writes 3 files\n", "writes 3 files", 1)
+    with pytest.raises(ValueError, match="s.txt is not UTF-8"):
+        workspace.evidence(tmp_path, tmp_path / "claims.json", tmp_path / "out")
+
+
+def test_the_reviewer_is_not_told_to_include_a_refused_file(study, tmp_path):
+    assert "power" not in hand_over(study, "reviewer", tmp_path / "r")["note"]
+    assert "power" in hand_over(study, "challenger", tmp_path / "c")["note"]
+
+
+@pytest.mark.parametrize("authors, entry, printed", [
+    ("{Google}", "[1] Google, diff-match-patch, 2019.", True),
+    ("Fraser, Neil", "[4] N. Fraser, Fuzzy Patch, 2006.", True),
+    ("Fraser, Neil", "[4] Neil Fraser, Fuzzy Patch, 2006.", True),
+    ("Schultheiß, Alexander and Boll, Alexander", "[5] A. Schultheiß, A. Boll, Decades, 2026.", True),
+    ("Schultheiß, Alexander and Boll, Alexander", "[5] A. Schultheiß, et al., Decades, 2026.", True),
+    ("Fraser, Neil", "[4] J. Frazer, Fuzzy Patch, 2006.", False),
+    ("Fraser, Neil", "[4] P. Fraser, Fuzzy Patch, 2006.", False),
+    ("{Google}", "[1] Microsoft, diff-match-patch, 2019.", False),
+])
+def test_bibtex_names_are_compared_as_names(authors, entry, printed):
+    """diff-match-patch run: all nine references were reported, because braces and name order were compared literally."""
+    assert _names_printed([authors], entry) is printed

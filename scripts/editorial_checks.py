@@ -11,6 +11,7 @@ import hashlib
 import json
 from pathlib import Path
 import re
+import unicodedata
 import sys
 from urllib.parse import unquote, urlsplit, urlunsplit
 
@@ -131,6 +132,30 @@ def _url(value: str) -> str:
     parsed = urlsplit(value)
     return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path,
                        parsed.query, parsed.fragment))
+
+
+def _names_printed(authors: list[str], entry: str) -> bool:
+    """Whether the entry prints every supplied author, in either order and with initials or full names.
+
+    BibTeX joins names with "and", writes "Family, Given" and braces an
+    organisation. After "et al." or "and others" only the first name is expected.
+    """
+    def fold(value):
+        return re.sub(r"\s+", " ", unicodedata.normalize("NFKC", value)).strip().casefold()
+    entry = fold(entry)
+    names = [name.strip() for value in authors for name in re.split(r"\s+and\s+(?![^{}]*\})", value) if name.strip()]
+    names = [name for name in names if fold(name) != "others"]
+    if re.search(r"\bet al\b|\band others\b", entry):
+        names = names[:1]
+    for name in names:
+        plain = fold(re.sub(r"[{}]", "", name))
+        if plain in entry:
+            continue
+        family, _, given = plain.partition(",") if "," in plain else (plain.split(" ")[-1], "", plain.split(" ")[0])
+        near = rf"\b{re.escape(given.strip()[:1])}[\w.' -]{{0,40}}\b{re.escape(family.strip())}\b|\b{re.escape(family.strip())}\b,? {re.escape(given.strip()[:1])}"
+        if name.startswith("{") or not given.strip() or not re.search(near, entry):
+            return False
+    return True
 
 
 def _findings_for_duplicates(values: list[tuple[int, str]], code: str, label: str) -> list[dict]:
@@ -288,14 +313,14 @@ def check_manuscript(text: str, references: list[dict] | None = None) -> dict:
                                  "detail": "Supplied metadata has no numbered manuscript entry."})
                 continue
             actual = next(x["text"] for x in entries if x["id"] == number)
-            title = re.sub(r"\s+", " ", item.get("title", "")).strip().casefold()
+            title = re.sub(r"\s+", " ", re.sub(r"[{}]", "", item.get("title", ""))).strip().casefold()
             titles.append((number, title))
             if title and title not in re.sub(r"\s+", " ", actual).casefold():
                 suggestions.append({"code": "metadata_title_not_found", "reference_id": number,
                                     "detail": "The supplied title is not a literal normalized substring of this reference; check variants manually."})
-            if authors and any(value.strip().casefold() not in actual.casefold() for value in authors if value.strip()):
+            if not _names_printed(authors, actual):
                 suggestions.append({"code": "metadata_author_not_found", "reference_id": number,
-                                    "detail": "A supplied name is not printed literally in this entry; initials and abbreviated author lists need manual comparison."})
+                                    "detail": "A supplied name is not printed in this entry, by family name and first initial; organisations and abbreviated author lists need manual comparison."})
             if year is not None and not re.search(r"(?<![0-9])" + str(year) + r"(?![0-9])", actual):
                 suggestions.append({"code": "metadata_year_not_found", "reference_id": number,
                                     "detail": "Supplied year is not printed in this reference entry; publication and access dates need manual comparison."})

@@ -97,5 +97,6 @@ def hand_over(root: Path, role: str, output_dir: Path, *, claims: str | None = N
     return {"output_dir": str(output_dir.resolve()), "role": role, "copied": chosen, "file_count": files,
             "withheld_from_this_role": [name for name in left if held(name)],
             "not_copied": [name for name in left if not held(name)],
-            "note": "Add a file from not_copied with --include when this reader needs it; from a withheld folder only a "
-                    "calculation or record the claims rest on (design/power.txt), never its text. Give the reader this folder only."}
+            "note": "Add a file from not_copied with --include when this reader needs it"
+                    + ("" if role == "reviewer" else "; from a withheld folder only a calculation or record the claims rest on "
+                       "(design/power.txt), never its text") + ". Give the reader this folder only."}

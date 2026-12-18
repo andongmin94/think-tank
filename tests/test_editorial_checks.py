@@ -343,7 +343,7 @@ Sources [1, 2].
 
 def test_metadata_author_year_and_url_are_literal_manual_comparisons():
     result = editorial.check_manuscript("# Article\n[1]\n## References\n[1] A. Writer, A title, 2024. https://example.org/one\n",
-                                        [{"id": 1, "title": "A title", "authors": ["Alice Writer"],
+                                        [{"id": 1, "title": "A title", "authors": ["Alice Reader"],
                                           "year": 2025, "url": "https://example.org/two"}])
     assert {"metadata_author_not_found", "metadata_year_not_found", "metadata_url_not_printed"} <= codes(result, "manual_review_suggestions")
     assert not result["structural_findings"]

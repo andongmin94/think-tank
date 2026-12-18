@@ -88,6 +88,8 @@ def test_docx_only_copy_says_what_it_is_and_calls_no_word(manuscript, tmp_path, 
     assert len(document.inline_shapes) == 1
     caption = next(p for p in document.paragraphs if p.text.startswith("Table 1."))
     assert caption.paragraph_format.keep_with_next is True
+    image = next(p for p in document.paragraphs if p._p.xpath(".//w:drawing"))
+    assert image.paragraph_format.keep_with_next is True  # A page break used to part a figure from its caption.
     table = document.tables[0]
     assert all(row._tr.trPr is not None and row._tr.trPr.find(qn("w:cantSplit")) is not None for row in table.rows)
     assert all(p.paragraph_format.keep_with_next for cell in table.rows[0].cells for p in cell.paragraphs)
