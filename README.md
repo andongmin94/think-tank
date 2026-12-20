@@ -309,8 +309,8 @@ uv pip install --python .venv/Scripts/python.exe -r requirements-llm.txt
 ```
 
 - **기본 모델** · `../base`를 사용 권한이 있는 로컬 모델 폴더로 바꾸세요. Transformers 내장 인과 언어 모델의 비양자화 `config.json`, `tokenizer.json`과 `model.safetensors` 또는 표준 분할 파일 및 인덱스가 필요합니다. 자동 다운로드, 원격 코드, 피클 가중치를 사용하지 않습니다.
-- **학습 자료** · UTF-8 텍스트는 한 줄에 한 문서를 넣습니다. `.jsonl`은 행마다 `{"text":"문서"}` 또는 `{"prompt":"질문","completion":"응답"}`을 씁니다. 질문·응답 쌍에서는 질문을 손실 계산에서 제외합니다. 빈 줄을 뺀 첫 레코드부터 다섯 개마다 한 개를 검증용으로 남깁니다. 검증 지표 `loss`는 평가 대상 토큰당 평균 음의 로그우도입니다.
-- **학습 방식** · 기본값 `lora`는 선형층에 LoRA(rank 8, alpha 16)를 적용하고 어댑터 가중치만 저장합니다. `full`은 전체 모델을 갱신합니다. 두 방식 모두 각 장치에 기본 모델이 들어가야 합니다. [설계 JSON](examples/ddp_lm.json)의 `task`는 `causal_lm`이며 `max_length`는 8~32,768 토큰 범위에서 모델의 문맥 길이에 맞춥니다.
+- **학습 자료** · UTF-8 텍스트는 한 줄에 한 문서를 넣습니다. `.jsonl`은 행마다 `{"text":"문서"}` 또는 `{"prompt":"질문","completion":"응답"}`을 씁니다. 한 행은 최대 4 MiB입니다. 질문·응답 쌍에서는 질문을 손실 계산에서 제외하고, 배치의 패딩도 제외합니다. 작업자별 유효 토큰 수에 비례해 기울기를 합칩니다. 빈 줄을 뺀 첫 레코드부터 다섯 개마다 한 개를 검증용으로 남깁니다. 검증 지표 `loss`는 평가 대상 토큰당 평균 음의 로그우도입니다.
+- **학습 방식** · 기본값 `lora`는 선형층에 LoRA(rank 8, alpha 16)를 적용하고 어댑터 가중치만 저장합니다. `full`은 전체 모델을 갱신합니다. 두 방식 모두 FP32로 계산하며, 작업자마다 기본 모델 한 벌과 학습 상태를 담을 메모리가 필요합니다. [설계 JSON](examples/ddp_lm.json)의 `task`는 `causal_lm`이며 `max_length`는 8~32,768 토큰 범위에서 모델의 문맥 길이에 맞춥니다.
 
 다음은 [예제 지시문과 응답](examples/ddp_sft.jsonl)으로 학습하고 같은 조건으로 처음부터 검산한 뒤 새 폴더로 내보내는 명령입니다.
 
@@ -322,6 +322,31 @@ python scripts/ddp_train.py export "../DDP LoRA" "../PEFT 어댑터" --ddp-model
 
 `export`는 기본 모델과 결과 가중치의 해시를 대조합니다. LoRA 결과는 원래 기본 모델과 함께 쓸 PEFT 어댑터로, 전체 학습 결과는 Transformers 모델 폴더로 내보냅니다. 논문 연구 결과라면 첫 인자에 연구 폴더 아래의 `scholar` 폴더를 지정하세요.
 
+PEFT 어댑터를 불러올 때는 학습에 사용한 기본 모델을 직접 지정합니다. 아래 코드는 로컬 파일만 읽습니다.
+
+```python
+import torch
+from peft import PeftModel
+from transformers import AutoModelForCausalLM
+
+base = AutoModelForCausalLM.from_pretrained(
+    "../base", local_files_only=True, use_safetensors=True, trust_remote_code=False,
+    use_kernels=False, dtype=torch.float32, attn_implementation="eager",
+)
+model = PeftModel.from_pretrained(base, "../PEFT 어댑터", local_files_only=True).eval()
+```
+
+**실행 검증** · [SmolLM2-135M](https://huggingface.co/HuggingFaceTB/SmolLM2-135M/tree/93efa2f097d58c2a74874c7e644dbc9b0cee75a2)에 예제 20건을 사용했습니다. CPU·Gloo 작업자 2개로 16건을 학습하고 나머지 4건의 응답 토큰당 평균 음의 로그우도(NLL)를 측정했습니다. 학습 전 NLL은 4.755590이었습니다.
+
+| 방식 | 학습 파라미터 수 | 학습 설정 | 내보낸 뒤 다시 읽은 NLL |
+| --- | ---: | --- | ---: |
+| LoRA | 2,442,240 | AdamW, 학습률 0.0002, 8단계 | 1.721462 |
+| 전체 | 134,515,008 | SGD, 학습률 0.00005, 3단계 | 4.236540 |
+
+두 경우 모두 내보낸 텐서가 학습 결과와 일치했습니다. 학습 조건이 다르고 예제가 작아 두 방식의 성능 우열을 판단하기에는 부족합니다. 별도 LoRA 실행은 15단계에서 멈춰 새 포트로 재참여한 뒤 20단계까지 이어서 학습했고, 처음부터 20단계를 실행한 결과와 가중치 해시가 같았습니다. Windows CUDA·Gloo에서도 RTX 3090 Ti 한 장을 두 작업자가 공유해 CNN과 두 파인튜닝 방식의 학습 및 재검산을 확인했습니다.
+
+전용 환경에 `pytest`와 선택 패키지를 설치하고 `THINK_TANK_TEST_DDP=1`, `THINK_TANK_TEST_LM=1`을 설정하면 `python -m pytest -q tests/test_ddp_workloads.py`로 사용자 모델과 분할 가중치 로딩, 토큰 마스킹, 학습과 내보내기를 검사할 수 있습니다. 테스트는 작은 모델을 로컬에서 생성합니다.
+
 #### 여러 서버에서 논문 연구하기
 
 **신뢰하는 격리 사설망에서만 사용하세요.** [PyTorch 분산 통신](https://github.com/pytorch/pytorch/blob/main/SECURITY.md#distributed-computing)에는 자체 인증과 암호화가 없습니다. 기본 분류·회귀에서는 주 서버가 설계와 작업자별 수치 데이터를 전송합니다. 로컬 모듈과 LLM에서는 각 서버가 입력을 직접 준비하고 내용 해시를 대조합니다. 서버 간에는 학습 설계와 모델 파라미터·기울기, 재개에 필요한 체크포인트 등이 오갑니다. 지정한 포트는 작업자들이 처음 만날 때 사용하며 이후 각 서버 간 직접 통신도 가능해야 합니다. Think Tank는 원격 배포나 방화벽 변경을 하지 않습니다.
@@ -330,7 +355,7 @@ python scripts/ddp_train.py export "../DDP LoRA" "../PEFT 어댑터" --ddp-model
 
 **주 서버**에서 연구 폴더를 만들고 실행합니다. 기존 연구 폴더라면 `init`을 생략하세요. 아래 명령의 `LOCAL_BASE`와 `LOCAL_CORPUS.jsonl`을 각 서버에 준비한 모델과 자료의 로컬 경로로 바꾸세요. 서버마다 경로는 달라도 파일 내용과 자료 형식은 같아야 합니다.
 
-질문에는 민감한 내용이나 경로를 쓰지 마세요. Codex에는 질문과 공개 문헌, 선택한 학습 방식과 분산 설정, 생성한 JSON 설계, 검증 손실과 원고를 제공합니다. 로컬 모듈 소스·입력 경로·코퍼스·기본 모델 파일을 Codex나 다른 서버에 배포하지 않습니다. `scholar.json`의 `ddp_config.workload`에는 작업 종류와 입력 SHA-256, LLM의 경우 파인튜닝 방식을 기록합니다. 로컬 입력은 `--allow-data`나 단독 학습의 `--csv`와 함께 사용할 수 없습니다.
+질문에는 민감한 내용이나 경로를 쓰지 마세요. Codex에는 질문과 공개 문헌, 선택한 학습 방식과 분산 설정, 생성한 JSON 설계, 검증 손실과 원고를 제공합니다. 로컬 모듈 소스·입력 경로·코퍼스·기본 모델 파일을 Codex나 다른 서버에 배포하지 않습니다. `scholar.json`의 `ddp_config.workload`에는 작업 종류와 입력 SHA-256, LLM의 경우 파인튜닝 방식과 문서 형식도 기록합니다. 같은 내용이라도 `.jsonl`을 다른 확장자로 바꾸면 일반 텍스트가 되므로 재개와 검산에 사용할 수 없습니다. 로컬 입력은 `--allow-data`나 단독 학습의 `--csv`와 함께 사용할 수 없습니다.
 
 ```sh
 python scripts/research.py init "../DDP 연구" --question "로컬 인과 언어 모델을 LoRA로 파인튜닝한 뒤 유보한 응답 토큰당 평균 음의 로그우도가 3 미만인지 검정하고 평가 계산을 대조해 줘."

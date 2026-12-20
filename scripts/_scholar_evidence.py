@@ -361,7 +361,8 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                           f"Module SHA-256 {workload['module_sha256']}."])
         else:
             method = "LoRA (rank 8, alpha 16)" if workload["finetune"] == "lora" else "full fine-tuning"
-            lines.extend([f"The local causal language model used {method} and a maximum sequence length of "
+            data_format = "JSONL" if workload["data_format"] == "jsonl" else "plain text"
+            lines.extend([f"The local causal language model used {method} on {data_format} records and a maximum sequence length of "
                           f"{local_spec['max_length']} tokens. Every fifth nonempty record starting with the first "
                           "was held out. The validation loss was the mean negative log likelihood per scored token. "
                           "For prompt-completion pairs the prompt was masked.",

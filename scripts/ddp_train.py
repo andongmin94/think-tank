@@ -1,4 +1,4 @@
-"""Trusted DDP training of a declarative dense network, with no remote code or object deserialization."""
+"""Run DDP with a dense network, trusted local PyTorch module, or offline causal language model."""
 
 import argparse
 from array import array
@@ -81,6 +81,11 @@ def _agree(value, transport):
 def _participants(config, transport):
     code = [digest_file(Path(p)) for p in (__file__, host.__file__, training.__file__)]
     identity = [config, code, torch.__version__, platform.python_version(), np.__version__]
+    if work := config.get("workload"):
+        code.extend([digest_file(Path(host.workload.__file__)), digest_file(Path(fine.__file__))])
+        if work["kind"] == "causal_lm":
+            from importlib.metadata import version
+            identity.extend(version(k) for k in ("transformers", "peft", "tokenizers"))
     _agree(sha256(json.dumps(identity, sort_keys=True).encode()).digest(), transport)
     if config["device"] == "cpu":
         return []
@@ -221,10 +226,10 @@ def _network(spec, outputs):
     return torch.nn.Sequential(*layers)
 
 
-def _parallel(model, device, transport):
+def _parallel(model, device, transport, *, dynamic=False):
     ddp = torch.nn.parallel.DistributedDataParallel
     if device == transport:
-        return ddp(model, device_ids=[0] if device != "cpu" else None)
+        return ddp(model, device_ids=[0] if device != "cpu" else None, find_unused_parameters=dynamic)
 
     # Gloo in some CUDA builds (notably Windows) supports CPU collectives only.
     # DDP rebuilds buckets with a broadcast even when a gradient hook is installed.
@@ -240,6 +245,15 @@ def _parallel(model, device, transport):
                 t.copy_(value)
             return work
 
+        def allreduce(self, tensors, opts):
+            # DDP's unused-parameter map is also a CUDA tensor for a conditional model.
+            for t in tensors:
+                value = t.cpu()
+                work = dist.all_reduce(value, op=opts.reduceOp, async_op=True)
+                work.wait()
+                t.copy_(value)
+            return work
+
     def average(state, bucket):
         values = bucket.buffer().cpu()
         dist.all_reduce(values)
@@ -247,14 +261,16 @@ def _parallel(model, device, transport):
         result.set_result(values.div_(dist.get_world_size()).to(device))
         return result
 
-    # No buffers in this dense network. Synchronize parameters on CPU before handing control to DDP.
+    # Stage initial model state and later bucket broadcasts on CPU.
     with torch.no_grad():
-        for tensor in model.parameters():
+        for tensor in (*model.parameters(), *model.buffers()):
+            if not tensor.numel():
+                continue
             cpu = tensor.cpu()
             dist.broadcast(cpu, 0)
             tensor.copy_(cpu)
     group = StagedGroup(dist.get_rank(), dist.get_world_size())
-    wrapper = ddp(model, device_ids=[0], process_group=group, init_sync=False)
+    wrapper = ddp(model, device_ids=[0], process_group=group, init_sync=False, find_unused_parameters=dynamic)
     wrapper.register_comm_hook(None, average)
     return wrapper
 
@@ -279,7 +295,8 @@ def _batches(rows, batch, start, stop):
 def _fingerprint(model):
     result = sha256()
     for tensor in model.parameters():
-        result.update(training.fingerprint(tensor))
+        if tensor.requires_grad:
+            result.update(training.fingerprint(tensor))
     return result.digest()
 
 
@@ -323,76 +340,94 @@ def _stop_check(transport, deadline):
         raise WorkerError("DDP 학습 시간이 만료되었습니다. 같은 설정으로 재개하세요.")
 
 
-def _fit(spec, outputs, train, valid, batch, device, transport, slot, save, aggregate, hours):
+def _fit(spec, outputs, train, valid, batch, device, transport, slot, save, aggregate, hours, local=None):
     deadline = time.monotonic() + hours * 3600
     torch.manual_seed(42)
     random.seed(42)
     np.random.seed(42)
-    model = _network(spec, outputs).to(device)
+    if local:
+        task = fine.LocalTask(*local, spec, device, transport, _agree)
+        model, checkpoint = task.model, task.state
+        train, batch = task.train, task.batch
+    else:
+        task = None
+        checkpoint = model = _network(spec, outputs).to(device)
     initial = _fingerprint(model)
     opt = (torch.optim.AdamW if spec["optimizer"] == "adamw" else torch.optim.SGD)(
-        model.parameters(), lr=spec["learning_rate"])
+        (p for p in model.parameters() if p.requires_grad), lr=spec["learning_rate"])
     updates = 0
     state = training.Training(int(device != "cpu"), slot, lambda m: updates, ValueError)
     try:
-        restored = state.restore(model, opt)
+        restored = state.restore(checkpoint, opt)
     except ValueError as exc:
         raise WorkerError("체크포인트 복원에 실패했습니다. 설정과 파일을 확인하세요.") from exc
     if restored > spec["steps"]:
         raise WorkerError("체크포인트가 계획한 단계 수를 초과했습니다.")
-    wrapper = _parallel(model, device, transport)
+    wrapper = _parallel(model, device, transport, dynamic=spec["task"] == "module")
     loss_fn = torch.nn.CrossEntropyLoss() if outputs > 1 else torch.nn.MSELoss()
     for step, idx in _batches(len(train), batch, restored, spec["steps"]):
         if (step - 1) % 16 == 0:
             _stop_check(transport, deadline)
-        rows = train[idx].to(device)
         opt.zero_grad(set_to_none=True)
-        out = wrapper(rows[:, :-1])
-        target = rows[:, -1]
-        loss = loss_fn(out, target.long()) if outputs > 1 else loss_fn(out[:, 0], target)
+        if task:
+            loss = task.train_loss(wrapper, idx, step)
+        else:
+            rows = train[idx].to(device)
+            out = wrapper(rows[:, :-1])
+            target = rows[:, -1]
+            loss = loss_fn(out, target.long()) if outputs > 1 else loss_fn(out[:, 0], target)
         if not torch.isfinite(loss):
             raise host.PlanError("손실이 유한하지 않습니다. 학습률과 입력 범위를 확인하세요.")
         loss.backward()
         opt.step()
         updates += 1
         if save and (step % spec["checkpoint_every"] == 0 or step == spec["steps"]):
-            state.save(step, model, opt)
+            state.save(step, checkpoint, opt)
     _stop_check(transport, deadline)
     fingerprint = _fingerprint(model)
     _agree(fingerprint, transport)
     if initial == fingerprint or restored + updates != spec["steps"]:
         raise host.PlanError("모델 파라미터가 변경되지 않았거나 학습 단계 수가 일치하지 않습니다.")
-    value = _evaluate(model, valid, spec, device, transport, aggregate)
     stats = {"parameters": sum(p.numel() for p in model.parameters()), "steps": restored + updates}
-    return model, fingerprint, stats, value
+    if task:
+        stats["trainable_parameters"] = task.trainable
+        value = task.evaluate(aggregate)
+    else:
+        value = _evaluate(model, valid, spec, device, transport, aggregate)
+    return checkpoint, fingerprint, stats, value
 
 
-def _study(config, job, device, transport):
+def _study(config, job, device, transport, local_inputs=None):
     from safetensors.torch import save_file
 
     rank = dist.get_rank()
     gpus = _participants(config, transport)
     header, train, valid = None, None, None
+    local = (config["workload"], local_inputs) if local_inputs else None
+    outputs, batch = 0, 0
     if not rank:
-        train, valid, outputs = _prepare(job["spec"], job["dataset"])
+        if not local:
+            train, valid, outputs = _prepare(job["spec"], job["dataset"])
         resume = {}
         for role in job["roles"]:
             path = Path(job["slots"][role]) / training.CHECKPOINT if job["slots"] else None
             resume[role] = path.stat().st_size if path and path.is_file() else 0
         header = dict(spec=job["spec"], csv=bool(job["dataset"]), roles=job["roles"], outputs=outputs,
-                      train=len(train), valid=len(valid), resume=resume)
+                      train=0 if local else len(train), valid=0 if local else len(valid), resume=resume)
     info = _header(header, transport)
-    spec = host.parse(json.dumps(info["spec"], ensure_ascii=False), info["csv"])
+    spec = host.parse(json.dumps(info["spec"], ensure_ascii=False), info["csv"], config.get("workload"))
     roles, outputs = info["roles"], info["outputs"]
-    if (roles not in (["experiment"], ["experiment", "replicate"]) or not host._integer(outputs, 1, 65536)
-            or (outputs == 1) != (spec["task"] == "regression")):
-        raise WorkerError("DDP 세션의 역할 또는 출력 개수가 잘못되었습니다.")
-    cols = (len(spec["features"]) or 16) + 1
-    train = _shard(train, info["train"], cols, transport)
-    valid = _shard(valid, info["valid"], cols, transport)
-    batch = min(spec["batch_size"], info["train"] // dist.get_world_size())
-    if not batch:
-        raise WorkerError("분산 학습에 필요한 행 수가 부족합니다.")
+    if roles not in (["experiment"], ["experiment", "replicate"]):
+        raise WorkerError("DDP 세션의 역할이 잘못되었습니다.")
+    if not local:
+        if not host._integer(outputs, 1, 65536) or (outputs == 1) != (spec["task"] == "regression"):
+            raise WorkerError("DDP 세션의 출력 개수가 잘못되었습니다.")
+        cols = (len(spec["features"]) or 16) + 1
+        train = _shard(train, info["train"], cols, transport)
+        valid = _shard(valid, info["valid"], cols, transport)
+        batch = min(spec["batch_size"], info["train"] // dist.get_world_size())
+        if not batch:
+            raise WorkerError("분산 학습에 필요한 행 수가 부족합니다.")
     results = dict(torch=torch.__version__, python=platform.python_version(), gpus=gpus, training={}, values={})
     expected = None
     for role in roles:
@@ -403,7 +438,7 @@ def _study(config, job, device, transport):
         _checkpoint(slot, info["resume"][role], transport)
         aggregate = role == "replicate" or spec["evaluation"] == "aggregate"
         model, fingerprint, stats, value = _fit(spec, outputs, train, valid, batch, device, transport,
-                                                slot, save, aggregate, config["hours"])
+                                                slot, save, aggregate, config["hours"], local)
         if expected is not None and fingerprint != expected:
             raise WorkerError("초기화부터 다시 학습한 모델의 가중치가 일치하지 않습니다.")
         expected = fingerprint
@@ -412,7 +447,8 @@ def _study(config, job, device, transport):
             results["values"][role] = {host.metric(spec): value}
             if role == "experiment":
                 Path("out").mkdir()
-                weights = {k: t.detach().cpu().contiguous() for k, t in model.state_dict().items()}
+                weights = (fine.portable(model) if local else
+                           {k: t.detach().cpu().contiguous() for k, t in model.state_dict().items()})
                 save_file(weights, str(Path("out") / host.pyexp.MODEL))
                 del weights
         del model
@@ -423,7 +459,7 @@ def _study(config, job, device, transport):
 
 def worker():
     """Run only the trusted trainer in the repository's private Python environment."""
-    global torch, dist, np
+    global torch, dist, np, fine
     args = json.load(sys.stdin.buffer)
     parent = args["parent"]
 
@@ -451,6 +487,8 @@ def worker():
         import torch
         import torch.distributed as dist
 
+        if "workload" in config:
+            import _scholar_finetune as fine
         torch.set_num_threads(1)
         torch.use_deterministic_algorithms(True)
         device = "cpu"
@@ -463,11 +501,11 @@ def worker():
         phase = "분산 연결"
         transport = _connect(config, args["endpoint"], rank)
         phase = "데이터 전송 및 학습"
-        _study(config, args["job"], device, transport)
+        _study(config, args["job"], device, transport, args["local_inputs"])
     except Exception as exc:
         if isinstance(exc, host.PlanError):
             category, message = "plan", str(exc)
-        elif isinstance(exc, WorkerError):
+        elif isinstance(exc, WorkerError) or ("fine" in globals() and isinstance(exc, fine.InputError)):
             category, message = "environment", str(exc)
         else:
             category = "sync"
@@ -482,6 +520,10 @@ def worker():
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Train, replay, or join a trusted PyTorch DDP study.")
     subs = parser.add_subparsers(dest="action", required=True)
+    export = subs.add_parser("export", allow_abbrev=False, help="Export verified offline LM weights for Transformers or PEFT")
+    export.add_argument("result", type=Path, help="Standalone result or a study's scholar directory")
+    export.add_argument("destination", type=Path, help="New directory")
+    export.add_argument("--ddp-model", type=Path, required=True, help="Original local base model")
     for command in ("run", "verify", "join"):
         sub = subs.add_parser(command, allow_abbrev=False)
         if command == "join":
@@ -494,9 +536,13 @@ def main(argv=None):
         host.pyexp.add_training_args(sub)
     args = parser.parse_args(argv)
     try:
+        if args.action == "export":
+            host.workload.export(args.result.absolute(), args.destination.absolute(), args.ddp_model.absolute())
+            print("LLM 가중치 내보내기 완료")
+            return 0
         config, endpoint = host.configure(args, "ddp")
         if args.action == "join":
-            host.join(config, endpoint, args.node_rank)
+            host.join(config, endpoint, args.node_rank, args.ddp_inputs)
             print("DDP 참여 완료")
             return 0
         output = args.output.absolute()
@@ -517,12 +563,18 @@ def main(argv=None):
             if not args.csv.is_file() or args.csv.stat().st_size > 2 * 1024**3:
                 raise ValueError("CSV는 2 GiB 이내의 일반 파일이어야 합니다.")
             dataset = {"path": str(args.csv.absolute()), "sha256": digest_file(args.csv), "missing": ""}
-        record = host.execute(config, endpoint, {"experiment": code}, dataset, output / host.pyexp.MODEL, verify)
+        if verify:
+            previous = json.loads(result.read_bytes())
+            if (previous.get("runtime", {}).get("ddp_config") != config
+                    or previous.get("code_sha256", {}).get("experiment") != sha256(code.encode()).hexdigest()):
+                raise ValueError("최초 학습의 입력, 계획과 DDP 설정을 다시 지정하세요.")
+        record = host.execute(config, endpoint, {"experiment": code}, dataset, output / host.pyexp.MODEL, verify,
+                              local_inputs=args.ddp_inputs)
         if not record["passed"]:
             raise ValueError(next(iter(record["errors"].values())))
         record["dataset_sha256"] = dataset["sha256"] if dataset else None
         if verify:
-            if record != json.loads(result.read_bytes()):
+            if record != previous:
                 raise ValueError("저장한 실험과 재검산 결과가 다릅니다.")
         else:
             with result.open("x", encoding="utf8") as stream:

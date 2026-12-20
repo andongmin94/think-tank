@@ -16,6 +16,7 @@ from _publication_files import digest_file, ensure_unlinked
 import _scholar_python as pyexp
 import _scholar_sandbox as sandbox
 import _scholar_training as training
+import _scholar_workload as workload
 
 
 WORKER = Path(__file__).resolve().with_name("ddp_train.py")
@@ -31,6 +32,7 @@ class PlanError(ValueError):
 
 
 def add_args(parser):
+    workload.add_args(parser)
     parser.add_argument("--ddp-device", choices=("cpu", "cuda"))
     parser.add_argument("--ddp-backend", choices=("gloo", "nccl"))
     parser.add_argument("--ddp-nodes", type=int, metavar="N", help="Number of hosts, 1-32")
@@ -47,6 +49,9 @@ def _integer(n, low, high):
 
 def validate(config):
     required = {"nodes", "workers", "hours", "device", "backend", "gpu_ids", "gpu_memory_percent"}
+    if isinstance(config, dict) and "workload" in config:
+        workload.validate(config["workload"])
+        required.add("workload")
     if not isinstance(config, dict) or set(config) != required:
         raise ValueError("DDP 설정의 필드가 잘못되었습니다.")
     n, w = config["nodes"], config["workers"]
@@ -84,6 +89,7 @@ def _endpoint(config, endpoint):
 
 
 def configure(args, device):
+    work = workload.configure(args, device)
     options = ("ddp_device", "ddp_backend", "ddp_nodes", "ddp_workers", "master_addr", "master_port")
     allow = getattr(args, "allow_ddp_network", False)
     if device != "ddp":
@@ -99,6 +105,8 @@ def configure(args, device):
         config.update(budget or {})
     elif args.gpu_ids is not None or args.gpu_memory_percent is not None:
         raise ValueError("CPU DDP에는 GPU 옵션을 사용할 수 없습니다.")
+    if work:
+        config["workload"] = work
     validate(config)
     if (args.master_addr is not None or args.master_port is not None) and not allow:
         raise ValueError("서버 간 통신에는 --allow-ddp-network 동의가 필요합니다.")
@@ -141,8 +149,17 @@ def _runtime(config):
             raise ValueError("프로젝트 .venv의 PyTorch, NumPy, safetensors를 확인하세요.") from exc
         if not env[config["backend"]] or any(i >= env["gpus"] for i in config["gpu_ids"]):
             raise ValueError("이 서버의 분산 통신 백엔드와 GPU 수를 확인하세요.")
-    return {"device": "ddp", "ddp_config": config, "world_size": config["nodes"] * config["workers"],
-            "python": env["python"], "torch": env["torch"], "gpu": "", "gpus": [], "seed": pyexp.SEED}
+    runtime = {"device": "ddp", "ddp_config": config, "world_size": config["nodes"] * config["workers"],
+               "python": env["python"], "torch": env["torch"], "gpu": "", "gpus": [], "seed": pyexp.SEED}
+    if config.get("workload", {}).get("kind") == "causal_lm":
+        command = _python()
+        command[-1] += ("import json,importlib.metadata as m; "
+                        "print(json.dumps({k:m.version(k) for k in ('transformers','peft','tokenizers')}))")
+        try:
+            runtime["libraries"] = json.loads(subprocess.check_output(command, stderr=subprocess.DEVNULL, timeout=30))
+        except (subprocess.SubprocessError, OSError, ValueError) as exc:
+            raise ValueError("프로젝트 가상환경에 requirements-llm.txt를 먼저 설치하세요.") from exc
+    return runtime
 
 
 def preflight(config):
@@ -150,6 +167,8 @@ def preflight(config):
 
 
 def guide(config):
+    if config.get("workload"):
+        return workload.guide(config["workload"])
     return (
         "Return approach and code. code must be a JSON string encoding exactly this object shape, no Python: "
         + json.dumps(EXAMPLE, separators=(",", ":"))
@@ -172,13 +191,32 @@ def _unique(pairs):
     return dict(pairs)
 
 
-def parse(code, csv):
+def parse(code, csv, work=None):
     if not isinstance(code, str) or len(code.encode("utf8")) > pyexp.MAX_CODE:
         raise PlanError("DDP 설계는 128 KiB 이내의 JSON이어야 합니다.")
     try:
         spec = json.loads(code, object_pairs_hook=_unique)
     except (ValueError, RecursionError) as exc:
         raise PlanError("DDP code에는 중복 키가 없는 JSON 객체만 허용합니다.") from exc
+    if work is None:
+        _dense_fields(spec, csv)
+    else:
+        if csv:
+            raise PlanError("로컬 학습과 공개 CSV를 함께 사용할 수 없습니다.")
+        try:
+            workload.parse(spec, work)
+        except ValueError as exc:
+            raise PlanError(str(exc)) from exc
+    lr, steps = spec["learning_rate"], spec["steps"]
+    if spec["evaluation"] not in ("direct", "aggregate") or spec["optimizer"] not in ("sgd", "adamw"):
+        raise PlanError("evaluation, optimizer 선택을 확인하세요.")
+    if (not _integer(spec["batch_size"], 1, 65536) or not _integer(steps, 1, 10_000_000)
+            or not _integer(spec["checkpoint_every"], 1, steps) or type(lr) not in (int, float) or not 0 < lr <= 1):
+        raise PlanError("학습률, 배치 크기, 단계 수 또는 저장 간격이 잘못되었습니다.")
+    return spec
+
+
+def _dense_fields(spec, csv):
     if not isinstance(spec, dict) or set(spec) != set(EXAMPLE):
         raise PlanError("DDP JSON 필드는 " + ", ".join(EXAMPLE) + "이어야 합니다.")
     cols, target, widths = spec["features"], spec["target"], spec["hidden"]
@@ -187,32 +225,30 @@ def parse(code, csv):
             or len(set(cols)) != len(cols) or target in cols or len(target) > 256
             or bool(cols) != csv or bool(target) != csv):
         raise PlanError("CSV에는 중복 없는 입력 열과 별도 목표 열이 필요하고 합성 입력은 빈 배열과 빈 문자열입니다.")
-    if (spec["task"] not in ("classification", "regression") or spec["evaluation"] not in ("direct", "aggregate")
-            or spec["activation"] not in ("relu", "tanh", "gelu") or spec["optimizer"] not in ("sgd", "adamw")):
-        raise PlanError("task, evaluation, activation, optimizer 선택을 확인하세요.")
-    lr, steps = spec["learning_rate"], spec["steps"]
-    if (not isinstance(widths, list) or not 1 <= len(widths) <= 32
-            or any(not _integer(w, 1, 65536) for w in widths)
-            or not _integer(spec["batch_size"], 1, 65536) or not _integer(steps, 1, 10_000_000)
-            or not _integer(spec["checkpoint_every"], 1, steps) or type(lr) not in (int, float) or not 0 < lr <= 1):
-        raise PlanError("학습률, 은닉층, 배치 크기, 단계 수 또는 저장 간격이 잘못되었습니다.")
-    return spec
+    if (spec["task"] not in ("classification", "regression") or spec["activation"] not in ("relu", "tanh", "gelu")
+            or not isinstance(widths, list) or not 1 <= len(widths) <= 32
+            or any(not _integer(w, 1, 65536) for w in widths)):
+        raise PlanError("task, activation, hidden 선택을 확인하세요.")
 
 
 def metric(spec):
-    return "accuracy" if spec["task"] == "classification" else "mse"
+    return {"classification": "accuracy", "regression": "mse"}.get(spec["task"], "loss")
 
 
-def _launch(root, config, endpoint, node_rank, job, pause):
+def _launch(root, config, endpoint, node_rank, job, pause, local_inputs=None):
     """Endpoints and per-node paths live only in the supervisor and local stdin pipes."""
     validate(config)
     _endpoint(config, endpoint)
+    workload.check_inputs(config, local_inputs)
     if not _integer(node_rank, 0, config["nodes"] - 1) or (not node_rank) != bool(job):
         raise ValueError("join은 1부터 전체 서버 수 미만의 고유한 --node-rank가 필요합니다.")
     command = _python()
     command[-1] += f"import sys; sys.path.insert(0, {str(WORKER.parent)!r}); import ddp_train; ddp_train.worker()"
     env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                CUBLAS_WORKSPACE_CONFIG=":4096:8", CUDA_DEVICE_ORDER="PCI_BUS_ID")
+    if config.get("workload", {}).get("kind") == "causal_lm":
+        env.update(HF_HUB_OFFLINE="1", HF_DATASETS_OFFLINE="1", TRANSFORMERS_OFFLINE="1",
+                   HF_HUB_DISABLE_TELEMETRY="1", HF_HOME=str(root / "hf"), TOKENIZERS_PARALLELISM="false")
     procs = []
     pause_deadline = None
     deadline = time.monotonic() + JOIN_SECONDS + config["hours"] * 3600 * (len(job["roles"]) if job else 2)
@@ -221,7 +257,7 @@ def _launch(root, config, endpoint, node_rank, job, pause):
             rank = node_rank * config["workers"] + local
             env["CUDA_VISIBLE_DEVICES"] = str(config["gpu_ids"][local]) if config["gpu_ids"] else "-1"
             args = {"config": config, "endpoint": endpoint, "rank": rank, "parent": os.getpid(),
-                    "job": job if not rank else None}
+                    "job": job if not rank else None, "local_inputs": local_inputs}
             proc = subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.PIPE,
                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             procs.append(proc)
@@ -261,16 +297,17 @@ def _launch(root, config, endpoint, node_rank, job, pause):
                 proc.wait()
 
 
-def join(config, endpoint, node_rank):
+def join(config, endpoint, node_rank, local_inputs=None):
     preflight(config)
     with tempfile.TemporaryDirectory(prefix="tt-join-") as root:
-        _launch(Path(root), config, endpoint, node_rank, None, None)
+        _launch(Path(root), config, endpoint, node_rank, None, None, local_inputs)
 
 
-def execute(config, endpoint, programs, dataset, model, verify, *, keys=None):
+def execute(config, endpoint, programs, dataset, model, verify, *, keys=None, local_inputs=None):
     """The coordinator alone owns artifacts. Replays never read a cached checkpoint."""
     runtime = _runtime(config)
     _endpoint(config, endpoint)
+    workload.check_inputs(config, local_inputs)
     hashes = {role: sha256(code.encode()).hexdigest() for role, code in programs.items()}
     outcome = dict(passed=False, runtime=runtime, code_sha256=hashes, training={}, values={}, errors={})
     ensure_unlinked(model)
@@ -279,14 +316,14 @@ def execute(config, endpoint, programs, dataset, model, verify, *, keys=None):
     roles, specs = list(programs), {}
     for role, code in programs.items():
         try:
-            specs[role] = parse(code, dataset is not None)
+            specs[role] = parse(code, dataset is not None, config.get('workload'))
         except PlanError as exc:
             outcome["errors"][role] = str(exc)
     if outcome["errors"]:
         return outcome
     spec = specs["experiment"]
     if keys is not None and keys != [metric(spec)]:
-        outcome["errors"]["experiment"] = "등록 지표는 분류 accuracy 또는 회귀 mse 하나여야 합니다."
+        outcome["errors"]["experiment"] = "이 설계의 등록 지표는 " + metric(spec) + " 하나여야 합니다."
     if len(roles) == 2:
         if spec["evaluation"] != "direct":
             outcome["errors"]["experiment"] = "experiment는 direct 평가가 필요합니다."
@@ -296,12 +333,14 @@ def execute(config, endpoint, programs, dataset, model, verify, *, keys=None):
         return outcome
     identity = [runtime, hashes, dataset["sha256"] if dataset else None,
                 digest_file(WORKER), digest_file(Path(__file__))]
+    if local_inputs:
+        identity.extend([digest_file(Path(workload.__file__)), digest_file(WORKER.with_name("_scholar_finetune.py"))])
     pending = nullcontext({}) if verify else training.workspaces(model.parent / ".training", identity, roles)
     with pending as slots, tempfile.TemporaryDirectory(prefix="tt-ddp-") as folder:
         root = Path(folder)
         job = {"roles": roles, "spec": spec, "dataset": dataset, "slots": {k: str(v) for k, v in slots.items()}}
         try:
-            _launch(root, config, endpoint, 0, job, slots["experiment"].parent if slots else None)
+            _launch(root, config, endpoint, 0, job, slots["experiment"].parent if slots else None, local_inputs)
         except PlanError as exc:
             outcome["errors"] = dict.fromkeys(roles, str(exc))
             return outcome
@@ -322,7 +361,9 @@ def execute(config, endpoint, programs, dataset, model, verify, *, keys=None):
     return outcome
 
 
-def compare(plan, records, primary, replica, dataset, project, config, *, endpoint=None, verify=False):
+def compare(plan, records, primary, replica, dataset, project, config, *, endpoint=None, verify=False, local_inputs=None):
+    if (plan["kind"] == "local") != ("workload" in config):
+        raise ValueError("DDP 로컬 연구 설계와 선택한 입력이 다릅니다.")
     if (plan["kind"] == "dataset") != (dataset is not None):
         raise ValueError("DDP 연구와 선택한 데이터가 일치하지 않습니다.")
     source = None
@@ -333,4 +374,4 @@ def compare(plan, records, primary, replica, dataset, project, config, *, endpoi
                   "sha256": dataset["download_sha256"], "missing": dataset["missing_symbol"]}
     programs = {"experiment": primary["code"], "replicate": replica["code"]}
     return execute(config, endpoint, programs, source, project.absolute() / "scholar" / pyexp.MODEL,
-                   verify, keys=[m["key"] for m in plan["metrics"]])
+                   verify, keys=[m["key"] for m in plan["metrics"]], local_inputs=local_inputs)

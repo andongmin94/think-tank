@@ -1,0 +1,9 @@
+{
+  "task": "module",
+  "optimizer": "adamw",
+  "learning_rate": 0.002,
+  "batch_size": 16,
+  "steps": 40,
+  "checkpoint_every": 10,
+  "evaluation": "direct"
+}

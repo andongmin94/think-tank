@@ -1634,6 +1634,10 @@ def test_local_ddp_inputs_never_leave_invocation(offline, monkeypatch, distribut
     else:
         assert "--ddp-model BASE_DIR --ddp-data CORPUS_FILE --ddp-finetune " + mode in paper
         assert "negative log likelihood" in paper and "128 tokens" in paper
+        assert workload["data_format"] == "jsonl" and "JSONL" in paper
+        renamed = corpus.rename(corpus.with_suffix(".txt"))
+        assert "DDP" in cli("verify", *topology, "--ddp-data", str(renamed), *local[2:], fail=True)
+        renamed.rename(corpus)
         assert ("LoRA adapter weights only" in paper) == (mode == "lora")
         cli("verify", *topology, *local[:4], "--ddp-finetune", "full" if mode == "lora" else "lora", fail=True)
     saved = {p: p.read_bytes() for p in [project / study.STATE, *folder.iterdir()]}

@@ -32,7 +32,7 @@ jobs:
       - name: Check standalone scripts
         run: python -m compileall -q scripts
       - name: Lint
-        run: python -m ruff check scripts tests dev .github/scripts
+        run: python -m ruff check scripts tests dev .github/scripts examples/ddp_cnn.py
       - name: Verify installed Pandoc identity
         run: python -c "import sys; sys.path.insert(0, 'scripts'); from _publication_convert import pandoc_binary, pandoc_version; print(pandoc_version(pandoc_binary()))"
       - name: Run isolated tool tests
@@ -42,7 +42,7 @@ jobs:
         run: python .github/scripts/annotate_junit.py pytest-report.xml
       - name: Package the portable skill
         if: matrix.os == 'windows-latest' && matrix.python == '3.15'
-        run: git archive --format=zip --prefix=think-tank/ --output=think-tank.zip HEAD SKILL.md LICENSE requirements.txt scripts references assets examples/ddp_classification.json
+        run: git archive --format=zip --prefix=think-tank/ --output=think-tank.zip HEAD SKILL.md LICENSE requirements.txt requirements-llm.txt scripts references assets examples/ddp_classification.json examples/ddp_module.json examples/ddp_cnn.py examples/ddp_lm.json examples/ddp_sft.jsonl
       - name: Upload the installable skill archive
         if: matrix.os == 'windows-latest' && matrix.python == '3.15'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -52,7 +52,7 @@ jobs:
           if-no-files-found: error
 
   ddp:
-    name: DDP (Linux CPU, two local ranks and TCP rejoin)
+    name: DDP (Linux CPU, TCP rejoin, custom modules and LLMs)
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -69,7 +69,11 @@ jobs:
           python -m venv .venv
           .venv/bin/python -m pip install "pytest>=8,<10" "numpy==2.5.5" "safetensors==0.8.0"
           .venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.14.1+cpu"
-      - name: Exercise DDP training, interruption, TCP rejoin and cold replay
+          .venv/bin/python -m pip install -r requirements-llm.txt
+      - name: Exercise DDP, rejoin, custom CNNs and sharded causal LM training offline
         env:
           THINK_TANK_TEST_DDP: "1"
-        run: .venv/bin/python -m pytest -q tests/test_ddp.py
+          THINK_TANK_TEST_LM: "1"
+          HF_HUB_OFFLINE: "1"
+          HF_HUB_DISABLE_PROGRESS_BARS: "1"
+        run: .venv/bin/python -m pytest -q tests/test_ddp.py tests/test_ddp_workloads.py

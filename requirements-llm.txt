@@ -1,0 +1,3 @@
+# Optional, after the project-local CPU/CUDA PyTorch setup.
+transformers==5.27.1
+peft==0.22.0
