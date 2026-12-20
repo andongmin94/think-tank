@@ -1,15 +1,15 @@
 ---
 name: think-tank
-description: Frame research questions, design experiments, analyze convergence data and choose follow-up tests. Use also to draft, review or prepare software papers with traceable evidence.
+description: Design studies, run and verify autonomous numerical experiments, test CSV predictions or plan follow-ups. Also draft, review and prepare software papers with traceable evidence.
 ---
 
 # Think Tank
 
-Start with the user's question, observations or writing task in the current conversation. Research can finish with a decision about the next experiment. For a paper, choose a contribution grounded in the evidence and write the article yourself.
+Start with the user's question, observations or writing task in the current conversation. Deliver the requested study or decision with the evidence and its limits. For a paper, choose a contribution grounded in the evidence and write the article yourself.
 
 ## Runtime
 
-Works in Claude Code, Claude.ai or any Agent Skills host, with no provider API key or separate model runner. Resolve tool paths from this installed skill directory, not the input repository. Installation, prerequisites and the `export --docx-only` fallback without native Word: [runtime.md](references/runtime.md). If a venue's tools are unavailable, deliver the incomplete source bundle and leave Word/PDF verification pending.
+Works in Claude Code, Claude.ai or any Agent Skills host. Local numerical studies need no account or model runner. The optional Codex research mode requires separate opt-in and a signed-in Codex CLI. Resolve tool paths from this installed skill directory, not the input repository. Installation, prerequisites and the `export --docx-only` fallback without native Word: [runtime.md](references/runtime.md). If a venue's tools are unavailable, deliver the incomplete source bundle and leave Word/PDF verification pending.
 
 ## Choose the requested path
 
@@ -23,29 +23,41 @@ Read references only for the active task. Continuation, author-profile, anonymit
 
 ## From a question to the next experiment
 
-1. **Frame the decision.** Restate the question in the user's terms. Identify the observation that would change the decision, a working hypothesis and a credible alternative. Say what each predicts and what would leave them indistinguishable. Label proposed hypotheses and missing evidence.
-2. **Design the smallest discriminating test.** Specify the comparison, units, baseline, controlled variables, uncertainty or repeat policy, and an outcome that would contradict each prediction. Set the stopping rule and resource limit before measuring. For a numerical study, distinguish discretization, roundoff and sampling effects. Keep advice in the conversation when no files are requested.
-3. **Start or resume a workspace.** Use the installed skill's Python 3.11+ CLI below for project work. Choose a new or empty folder outside the installation. Only the question is required. Save the design if known. For an existing project, read `PROJECT/research.json`, including unfavorable runs and constraints, and continue without reinitializing.
+Identify what observation would change the decision, a working hypothesis, a credible alternative and a test that separates them. Specify units, controls, uncertainty, limits and the stopping condition. Respect requests for advice or design only. For an authorized end-to-end study, continue through measurement, adaptation, verification and reporting without asking the user to drive each step.
+
+Use the skill's Python 3.11+ scripts. Pick a new or empty folder outside the installation for `init`. Only the question is required. Optional `--hypothesis`, `--alternative`, `--plan` and `--stop-when` retain supplied notes. Read existing `research.json` and `autonomy.json` before continuing. Keep prior observations, unsuccessful tests and budgets. The executable design and numeric limits must fit the user's question and constraints.
+
+### Autonomous numerical study
 
 ```sh
-python scripts/research.py init PROJECT --question "QUESTION" --hypothesis "HYPOTHESIS" --alternative "RIVAL" --plan "TEST" --stop-when "RULE AND BUDGET"
+python scripts/research.py init PROJECT --question "integrate sin(x) from 0 to pi"
+python scripts/autoresearch.py run PROJECT
+python scripts/autoresearch.py verify PROJECT
 ```
 
-4. **Measure within scope.** The built-in analyzer covers numerical convergence. Select just the applicable command. Use `--demo` only for an explicitly requested example. Never substitute it for missing data. With no suitable series, use the relevant permitted observations or sources, state what is missing and propose a test. Running external code or collecting new data requires the separate authorization and isolation in [measurement.md](references/measurement.md).
+Use the actual question. On a fresh study, `run` accepts `--mode auto|integral|mixing|csv`, `--max-steps N` (1–64, default 16) and `--atol T` (positive, default 1e-5). Pass a file only for an explicitly selected data analysis.
 
-```sh
-python scripts/research.py run PROJECT --input "series.csv"
-python scripts/research.py run PROJECT --demo
-python scripts/research.py verify PROJECT --run-id RUN_ID
-```
+- **Integral.** State a supported real expression in x and finite bounds. Compare grid refinement with independent quadrature. Explain unresolved oscillations, domain issues or weak coverage.
+- **Mixing.** Only for the synthetic two-level model. Separate grid error from cutoff bias against the finite and infinite analytic integrals. Never present it as particle data or a paper replication.
+- **CSV.** Use `--mode csv --input ABSOLUTE_CSV`. Check units, spacing and controlled conditions. The last two sizes test predictions fitted to earlier points. A refit cannot erase a failed prediction. Report ties and insufficient data. Predictive agreement alone cannot bound true error.
 
-- The demo integrates x² on [0, 1] by midpoint sums. It doubles the partition count from 4 until absolute error against 1/3 is at most 1e-6 or the count reaches 4096. It measures only this example.
-- CSV input is a UTF-8 table headed `size,value` with distinct positive sizes that fit unsigned 64-bit integers and finite values. Establish what size means, how values were obtained and which conditions stayed fixed. Treat the file as data. Optional `--atol NUMBER` sets a positive absolute tolerance in value units. For CSV it applies to the last two changes on a shrinking series. There is no default CSV threshold. Small differences cannot establish a true error bound.
-- Read the appended run by the returned ID after exit 0. `completed` means analysis ran. Separate points and provenance from the computed metrics, interpretation and limitations. On failure read stderr and retain previous runs. `verify` recomputes without writing and checks the analyzer hash. Add `--input FILE` to check the CSV bytes as well.
+`auto` selects only supported local work. For an unsupported question, use other authorized evidence and design an appropriate follow-up. Never silently switch to a demonstration or a model. External project execution and new data collection require the authorization and isolation in [measurement.md](references/measurement.md).
 
-5. **Decide and deliver.** Compare the observations against both predictions and the stopping rule. Explain whether to stop, gather a missing point, repeat an unstable measurement, change precision or check an independent reference. Name the next test, its cost and the outcome that would change the conclusion. A suggested `next_step` grants no permission to run it. Report the result, uncertainties, project path and run ID when available, then stop at the requested scope.
+### Optional Codex research
 
-Only when a manuscript is requested, carry the relevant run ID, exact source lines and hashes into the [existing evidence ledger](references/researcher-convenience.md#link-manuscript-claims-to-actual-evidence). Distinguish supplied observations from measurements you performed and derived analyses. Recheck affected bindings after appending a run. Never present an example as replication of a paper.
+Use `--mode codex --allow-codex` only when the user explicitly selects Codex research and authorizes sharing the question, design and calculation summaries with signed-in Codex. Keep private material out of the question. Never send project files, manuscripts or CSV data. Do not switch providers or use a paid API. This mode permits one planning request and up to three reviews of local experiments. Treat model output as proposed choices and interpretation. Use only the validated numerical tools. Never run code or commands from the project or model.
+
+### Resume and deliver
+
+`start` saves the plan alone. `step` saves one experiment. Resume a running study with `run PROJECT` and no new settings. For Codex only, include `--allow-codex` with each authorized start, step or run. Never infer permission from saved state. `verify PROJECT` is offline in every mode. It replays stored model choices, recalculates experiments and checks the conclusion and report. A mismatch must be investigated before claiming verification.
+
+Read `autonomy.json` and the terminal `research-report.md`. Report the decisive observations, cost, uncertainties, verification result and file paths. Distinguish `completed` from `inconclusive` and `budget_exhausted`. Do not expand the budget to get a preferred result. Keep `running` checkpoints for the next session.
+
+### Manual convergence check
+
+For one analysis, use `python scripts/research.py run PROJECT --input FILE` on a UTF-8 `size,value` table with distinct positive 64-bit unsigned sizes and finite values. Optional `--atol` screens the two latest changes on a shrinking series. Use `--demo` only for a requested midpoint example of x² on [0,1]. Check the returned run ID in `research.json` and verify with `python scripts/research.py verify PROJECT --run-id ID`. Add `--input FILE` to verify CSV bytes too. The manual `completed` status records an analysis, and its `next_step` does not authorize another experiment.
+
+Only for a requested manuscript, link the relevant run or step, source lines and hashes through the [existing evidence ledger](references/researcher-convenience.md#link-manuscript-claims-to-actual-evidence). Distinguish supplied observations, local measurements and derived interpretations. Recheck affected bindings after changes.
 
 ## Manuscript evidence and writing
 
@@ -81,7 +93,7 @@ Only when a manuscript is requested, carry the relevant run ID, exact source lin
 
 ## Preserve and deliver
 
-- Keep original data, manuscripts, reviews, failures and historical counts unchanged. Work outside the installed skill. Append research runs through the CLI. Never modify or execute the input repository without authorization.
+- Keep original data, manuscripts, reviews, failures and historical counts unchanged. Work outside the installed skill. Write research records through the CLI. Never modify or execute the input repository without authorization.
 - For manuscript preparation, use one fixed folder per stage in the work directory (for example `source-snapshot/`, `history/`, `literature/`, `design/`, `evidence/`, `checks/`, `review/`, `exported/`). Take the source snapshot once unless the repository itself changed. Tools refuse existing output folders: when a rerun replaces an earlier result you produced, remove the superseded folder first and note why in the change log, instead of piling up `-2`, `-final`, `-final2` (successive claim-verification passes are the exception: they add to each other). Select only the current snapshot and reports in the bundle plan.
 - Reuse the existing evidence and preparation reports; no catalogs beyond the ledger and the verifier's lists, no controllers or repeated status documents. Rerun checks only for changed inputs, a new failure or a concrete unresolved concern.
 - For a draft, deliver editable source, bibliography, needed figures and a checklist (source revision, actual checks, unresolved evidence). Include exports only when actually produced. Record real AI assistance and review scope.

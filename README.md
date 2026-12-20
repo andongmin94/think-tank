@@ -1,6 +1,6 @@
 # Think Tank
 
-Think Tank는 연구 질문에서 출발해 경쟁 가설을 세우고, 실험을 설계하고, 관측 결과로 다음 실험을 결정하는 Agent Skills 형식의 스킬입니다. **Claude Code·Claude.ai·Codex에서 같은 지침과 Python 도구를 재사용**합니다. 첫 수치 분석 도구는 수렴성을 다룹니다.
+Think Tank는 연구 질문에서 출발해 경쟁 가설을 세우고, 실험을 설계하고, 관측 결과로 다음 실험을 결정하는 Agent Skills 형식의 스킬입니다. **Claude Code·Claude.ai·Codex에서 같은 지침과 Python 도구를 재사용**합니다. 수치 적분, 두 준위 혼합각 실험, CSV 예측 검증을 로컬에서 자동 실행합니다.
 
 논문이 필요하면 GitHub 저장소와 1차 문헌을 바탕으로 영문 원고를 작성합니다. **IEEE Software, IEEE Security & Privacy, Journal of Open Source Software(JOSS), Empirical Software Engineering(EMSE), JMLR의 MLOSS 트랙, Software: Practice and Experience, Science of Computer Programming(소프트웨어 트랙), Journal of Systems and Software, Information and Software Technology, Automated Software Engineering, Journal of Statistical Software**를 지원합니다. 모두 **게재료 없이 낼 수 있는 경로가 있는 곳**만 다루며, 게재료(APC)가 반드시 드는 IEEE Access와 JORS는 지원하지 않습니다. 에이전트가 연구 질문 선정부터 기존 연구 비교·집필·검토까지 직접 조율하고, 파일 도구가 매체별 원고 출력과 투고 준비를 돕습니다.
 
@@ -13,15 +13,15 @@ $think-tank 격자 크기를 늘려도 관측량이 거의 변하지 않아. 이
 출력 정밀도 때문인지 구별할 실험과 중단 조건을 정해 줘. 아직 계산은 실행하지 마.
 ```
 
-직접 계산하려면 Think Tank 루트에서 Python 3.11 이상으로 실행합니다. 이 예제는 표준 라이브러리만 사용합니다.
+질문에 맞는 로컬 수치 실험을 끝까지 실행하려면 Think Tank 루트에서 Python 3.11 이상을 사용합니다. 연구 폴더는 스킬 밖에 둡니다.
 
 ```sh
-python scripts/research.py init "../중점법 예제" --question "절대오차가 1e-6 이하가 되는 첫 분할 수는?"
-python scripts/research.py run "../중점법 예제" --demo
-python scripts/research.py verify "../중점법 예제"
+python scripts/research.py init "../적분 연구" --question "integrate sin(x) from 0 to pi"
+python scripts/autoresearch.py run "../적분 연구"
+python scripts/autoresearch.py verify "../적분 연구"
 ```
 
-결과는 `../중점법 예제/research.json`에 남습니다. [수렴성 분석과 재검증](#수렴성-분석과-재검증)에서 CSV 입력과 Docker 사용법을 확인하세요.
+`run` 한 번으로 두 가설의 예측을 비교하고, 관측에 따라 다음 계산 조건을 선택해 `research-report.md`까지 작성합니다. 위 예제에서는 심프슨법으로 8분할부터 64분할까지 늘린 뒤 평가점이 다른 구적법으로 검산합니다. 결과는 2이고 실험 5회에 함수 평가 209회를 사용합니다. 별도 모델 요청은 [Codex 자율 연구](#codex-자율-연구-선택)를 선택할 때만 보냅니다. [자동 연구](#자동-연구)와 [수동 수렴성 분석](#수렴성-분석과-재검증)을 같은 프로젝트에서 사용할 수 있습니다.
 
 **2. AI와 함께 논문 쓰기** — 아래 [설치](#설치)를 마친 뒤 Claude Code에서 저장소 주소를 주면 됩니다.
 
@@ -47,7 +47,75 @@ python scripts/think_tank.py export article.md         # 공식 템플릿 DOCX(+
 
 원고 작업의 자세한 흐름은 [빠른 시작 문서](references/quickstart.md)에 있습니다.
 
+## 자동 연구
+
+`scripts/autoresearch.py`는 `research.py init`으로 만든 폴더의 질문을 읽습니다. `--mode auto`가 기본이며 수식과 구간을 지정한 적분, 두 준위 혼합각 질문을 인식합니다. 기존 값은 `--input`으로 직접 지정할 때만 사용합니다. 과제를 판별할 수 없으면 필요한 입력 형식을 안내하고 멈춥니다.
+
+| 모드 | 비교하는 가설과 후속 실험 |
+| --- | --- |
+| `integral` | 유한 구간의 실함수 적분값이 안정되는지, 현재 격자가 진동이나 좁은 봉우리를 놓쳤는지 비교합니다. 합성 심프슨법의 변화가 작아지면 5점 가우스–르장드르법으로 검산합니다. 결과가 어긋나거나 표본이 부족하면 분할 수를 바꿉니다. `0부터 1까지 exp(-x*x) 적분`처럼 질문에 식과 구간을 씁니다. |
+| `mixing` | 아래 [두 준위 합성 모형](#두-준위-혼합각-비교)에서 유한 구간 해석값과 무한 구간 기준각을 따로 계산합니다. 격자 오차와 상한 편향 중 큰 쪽을 줄이도록 분할 밀도 또는 상한을 두 배로 바꿉니다. 같은 상한에서 연속 두 격자의 오차 성분 합과 값의 차이가 모두 허용치 이하여야 통과합니다. |
+| `csv` | 크기순 마지막 두 관측값을 유보합니다. 앞선 자료로 `L+a/n`, `L+a/n²`, 상수, 선형 추세를 적합하고 방향이 바뀌면 교대 오차 모형도 비교합니다. 첫 예측이 모두 빗나가면 최근 두 점으로 다시 적합해 마지막 점의 오차를 진단합니다. 최초 두 예측이 모두 기준 이내인 모형이 하나일 때만 선택합니다. |
+
+```sh
+python scripts/research.py init "../혼합각 연구" --question "두 준위 혼합각의 격자 오차와 적분 상한 편향을 구분할 수 있을까?"
+python scripts/autoresearch.py run "../혼합각 연구" --max-steps 16 --atol 1e-5
+```
+
+기본 예산은 16단계(1~64), 기본 절대 허용치는 `1e-5`입니다. 혼합각은 도 단위, 적분은 적분값 단위, CSV는 관측값 단위의 예측오차에 적용합니다. 위 조건에서는 상한 4에서 격자 오차가 줄어도 상한 편향이 약 1.323° 남습니다. 상한을 32까지 넓히고 분할 밀도 16과 32를 비교한 뒤 6단계에서 멈춥니다. 이 사례는 수치 실험용 합성 모형입니다.
+
+### 관측 자료와 중단·재개
+
+CSV는 아래의 `size,value` 형식을 따르며 모형 검증에는 서로 다른 크기가 최소 4개 필요합니다. 예를 들어 다음 가상 표를 `../관측 값.csv`로 저장한 뒤 PowerShell에서 실행하면 `L+a/n²` 모형만 두 예측을 통과합니다.
+
+```csv
+size,value
+1,2
+2,1.25
+4,1.0625
+8,1.015625
+16,1.00390625
+32,1.0009765625
+```
+
+```powershell
+python scripts/research.py init "../관측 연구" --question "크기별 차이를 예측하는 모형은?"
+python scripts/autoresearch.py start "../관측 연구" --mode csv --input (Resolve-Path "../관측 값.csv").Path
+python scripts/autoresearch.py step "../관측 연구"
+python scripts/autoresearch.py run "../관측 연구"
+python scripts/autoresearch.py verify "../관측 연구"
+```
+
+- `start`는 설계만 저장하고 `step`은 실험 하나를 기록합니다. Paper Factory는 이 명령을 반복할 수 있습니다. 로컬 모드는 중간에 멈췄다면 옵션 없이 `run PROJECT`를 실행하거나 `step PROJECT`로 이어갑니다. 처음부터 끝까지 실행하려면 `start` 대신 같은 옵션으로 `run`을 한 번 호출합니다.
+- `autonomy.json`에는 연구 설계와 조건, 코드·입력의 SHA-256, 단계별 관측값·판단·후속 조건이 남습니다. 수동 `research.json`의 실행 목록은 유지됩니다. 새 연구나 다른 조건으로 다시 시작할 때는 새 폴더를 사용합니다.
+- `running`은 진행 중, `completed`는 해당 모드의 판별 기준 충족, `inconclusive`는 자료·정밀도 부족이나 판별 실패, `budget_exhausted`는 판정 전 예산 소진입니다. 종료 상태마다 비용과 한계를 포함한 `research-report.md`를 작성합니다. 교차 검산이나 예측 성공만으로 참오차를 보장할 수는 없습니다.
+- `verify`는 설계와 입력을 확인하고 실험을 처음부터 다시 계산해 단계, 종료 상태, 결론과 보고서를 비교합니다. CSV 원본은 같은 경로에 보관하세요. 해시는 변경을 확인하는 수단입니다. 측정 출처의 진위를 보증하지 않습니다. 최종 기록 직후 중단되어 보고서만 없으면 `run PROJECT`로 같은 내용의 보고서를 복구할 수 있습니다.
+
+### Codex 자율 연구 선택
+
+이 모드는 사용자가 명시적으로 선택할 때만 켭니다. `auto`에서 자동으로 전환하지 않습니다. ChatGPT 계정으로 로그인한 Codex CLI에 연구 질문과 이 실행의 설계·계산 요약을 전송하며 계정 사용량이 발생할 수 있습니다. 질문에 비공개 정보를 넣지 마세요. 원고, 기존 수동 가설 메모, CSV, 개인 파일은 모델에 제공하지 않습니다. 연결이 실패해도 유료 API나 다른 제공자로 전환하지 않습니다.
+
+```sh
+python scripts/research.py init "../임계점 연구" --question "0≤x≤1에서 x³+x가 1에 도달하는 지점을 수치적으로 추정하고 다른 방식으로 검증해 줘."
+python scripts/autoresearch.py run "../임계점 연구" --mode codex --allow-codex --max-steps 3
+python scripts/autoresearch.py verify "../임계점 연구"
+```
+
+Codex는 경쟁 가설과 실험을 제안합니다. 로컬 도구는 허용된 수식으로 함수값, 근, 정적분, 유한합 또는 격자 위 최솟값·최댓값을 계산합니다. Codex가 관측을 검토해 다음 조건이나 종료를 선택합니다. 모델이 작성한 코드나 연구 폴더 안의 프로그램은 실행하지 않습니다.
+
+- 실험은 최대 3개, 모델 요청은 계획 1회와 검토 최대 3회입니다. 중단 후 한도를 넘지 않도록 검토 전에 예산을 차감합니다.
+- 단계별로 진행하려면 새 프로젝트에 `start PROJECT --mode codex --allow-codex`를 사용합니다. 이어서 `step PROJECT --allow-codex` 또는 `run PROJECT --allow-codex`로 진행합니다. 승인 여부는 연구 파일에 저장하지 않습니다.
+- `verify PROJECT`는 저장된 계획과 검토 내용을 사용해 로컬 수치만 다시 계산합니다. Codex 요청이 없고, 해석의 타당성은 별도의 검토가 필요합니다.
+
 ## 수렴성 분석과 재검증
+
+수동 방식에서는 실행할 때마다 하나의 분석을 추가합니다.
+
+```sh
+python scripts/research.py init "../중점법 예제" --question "절대오차가 1e-6 이하가 되는 첫 분할 수는?"
+python scripts/research.py run "../중점법 예제" --demo
+python scripts/research.py verify "../중점법 예제"
+```
 
 `init`은 새 폴더나 빈 폴더에 질문을 기록합니다. `--hypothesis`로 가설, `--alternative`로 경쟁 가설, `--plan`으로 통제 조건과 비교 방법, `--stop-when`으로 판정 기준과 예산을 남길 수 있습니다. 이 문구는 연구 설계 기록입니다. 수치 기준은 `run`에 `--atol`로 따로 전달합니다.
 
@@ -99,13 +167,13 @@ $data = New-Item -ItemType Directory -Force -Path "../연구 자료"
 $research = @("run", "--rm", "--pull=never", "--network", "none",
     "--mount", "type=bind,source=$PWD,target=/tool,readonly",
     "--mount", "type=bind,source=$($data.FullName),target=/data",
-    "-w", "/tool", "python:3.11-slim", "python", "-B", "scripts/research.py")
-docker @research init "/data/예제" --question "중점법의 오차가 어떻게 줄어드는가?"
-docker @research run "/data/예제" --demo
-docker @research verify "/data/예제"
+    "-w", "/tool", "python:3.11-slim", "python", "-B")
+docker @research scripts/research.py init "/data/예제" --question "0부터 1까지 exp(-x*x) 적분"
+docker @research scripts/autoresearch.py run "/data/예제"
+docker @research scripts/autoresearch.py verify "/data/예제"
 ```
 
-호스트의 `../연구 자료/계산 값.csv`를 분석할 때는 `--demo` 대신 `--input "/data/계산 값.csv"`를 씁니다. 연구 CLI에는 GUI, Word, Pandoc, API 키가 필요 없습니다.
+관측 자료용 프로젝트를 따로 만들고 `run`에 `--mode csv --input "/data/계산 값.csv"`를 붙이면 호스트의 `../연구 자료/계산 값.csv`를 분석합니다. 이 로컬 실행에는 GUI, Word, Pandoc, API 키가 필요 없습니다.
 
 ## 설치
 
@@ -162,7 +230,7 @@ $think-tank https://github.com/owner/repository
 
 | 기능 | 제공 내용 |
 | --- | --- |
-| 연구 설계·계산 | 경쟁 가설과 중단 조건, 중점법 예제, CSV 수렴성 분석, 실행별 검산과 후속 실험 제안 |
+| 연구 설계·계산 | 경쟁 가설과 종료 조건, 적응형 수치 적분, 혼합각 실험, CSV 유보 검증, 단계별 재개와 최종 보고서 검산 |
 | 논문 연구·집필 | 저장소 분석, 연구 질문 선정, 1차 문헌 비교, 근거에 맞는 기여와 한계 정리 |
 | 원고 출력 | IEEE 공식 템플릿 Word/PDF와 형식·페이지 검사, JOSS 공식 형식의 Markdown·BibTeX·그림 소스 묶음 |
 | 문헌·근거 관리 | BibTeX/RIS/CSL-JSON 메타데이터 가져오기, 읽은 범위를 명시한 문헌 카드, 주장별 소스 위치·인용·해시 연결, 변경된 근거의 영향 표시 |
@@ -203,7 +271,8 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 
 | 작업 | 필요한 환경 |
 | --- | --- |
-| 연구 CLI | Python 3.11 이상과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
+| 로컬 연구 CLI | Python 3.11 이상과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
+| 선택형 Codex 자율 연구 | 위 환경과 ChatGPT 계정으로 로그인한 Codex CLI, 사용자 전송 승인. 검산은 오프라인 |
 | 대화형 연구·집필 | Claude 또는 Codex와 해당 연구에 필요한 자료에 대한 접근 |
 | 저장소 URL 자료 보존 | 설치된 Git과 대상 GitHub 저장소 읽기 권한; 프로젝트 코드 실행 없음 |
 | 파일 도구 | PC에 설치된 로컬 Python(`PATH`의 `python`, macOS는 `python3`). 3.15 기준으로 개발·테스트하며 3.11 이상 지원. 문서 처리 의존성은 [requirements.txt](requirements.txt) 참조 |
@@ -224,7 +293,7 @@ python -m pip install -r requirements.txt
 
 **Think Tank**는 이 저장소의 연구·집필 스킬입니다. 호출명은 `$think-tank`, 설치 폴더는 `think-tank`입니다. 연구 질문과 실험 설계는 분야에 관계없이 시작할 수 있고, 매체별 원고 지원은 위 소프트웨어 연구 논문 11개 매체에 적용됩니다.
 
-**[Paper Factory](https://github.com/andongmin94/paper-factory)**는 별도 저장소의 데스크톱 앱입니다. 수렴성 분석과 판단 규칙은 Think Tank의 `scripts/research.py`에서 관리합니다.
+**[Paper Factory](https://github.com/andongmin94/paper-factory)**는 별도 저장소의 데스크톱 앱입니다. 수동 분석은 Think Tank의 `scripts/research.py`, 자율 실험과 판단은 `scripts/autoresearch.py`가 맡습니다.
 
 기존 스킬 저장소는 [`andongmin94/think-tank`](https://github.com/andongmin94/think-tank)로 개명했으며, 구현과 Git 이력을 유지합니다. 아래 설치 명령은 Think Tank 저장소를 `think-tank` 스킬 폴더에 설치합니다. 과거 `docs/*verification*` 기록과 기존 연구 산출물은 당시의 기록으로 보존합니다. 이전 호출명을 위한 별칭이나 자동 마이그레이션은 제공하지 않습니다.
 
