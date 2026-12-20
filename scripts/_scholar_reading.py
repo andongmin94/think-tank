@@ -67,9 +67,20 @@ def _openalex(params, maximum=7):
     return result["results"][:maximum]
 
 
+def _pmc_id(hit, doi):
+    pmcid = str(hit.get("pmcid") or "")
+    if (str(hit.get("doi") or "").lower() == doi and _PM.fullmatch(pmcid)
+            and hit.get("license") in {"cc by", "cc0"} and hit.get("isRetracted") != "Y"):
+        return pmcid
+    return ""
+
+
 def _pmc_search(query):
-    keywords = " ".join(re.findall(r"[^\W_]+", query))
-    keywords = re.sub(r"\b(\w+)\s+data\s*set\b", r'"\1 dataset"', keywords, flags=re.I)
+    if _target(query):
+        keywords = f'DOI:"{query}"'
+    else:
+        keywords = " ".join(re.findall(r"[^\W_]+", query))
+        keywords = re.sub(r"\b(\w+)\s+data\s*set\b", r'"\1 dataset"', keywords, flags=re.I)
     terms = f'({keywords}) AND OPEN_ACCESS:Y AND (LICENSE:"cc by" OR LICENSE:"cc0")'
     result = public.read_json(public.EUROPE + "/europepmc/webservices/rest/search", {
         "query": terms, "format": "json", "resultType": "core", "pageSize": 8, "sort": "CITED desc"})
@@ -309,6 +320,7 @@ class _Index:
         self.seeds = {}
         self.refs = {}
         self.texts = {}
+        self.inspected = {}
         self.notes = []
 
     def add(self, provider, item, rank=None):
@@ -324,7 +336,7 @@ class _Index:
                 if not wid or item.get("is_retracted"):
                     return
                 loc = item.get("primary_location") or {}
-                if (rank is not None and _ARX.fullmatch(record["doi"]) and loc.get("license") in {"cc-by", "cc0"}
+                if (_ARX.fullmatch(record["doi"]) and loc.get("license") in {"cc-by", "cc0"}
                         and ident not in self.arxiv):
                     self.arxiv.append(ident)
                 self.works[wid] = ident
@@ -366,9 +378,8 @@ class _Index:
             if not isinstance(h, dict):
                 continue
             doi = str(h.get("doi") or "").lower()
-            pmcid = str(h.get("pmcid") or "")
-            if (not _target(doi) or not _PM.fullmatch(pmcid)
-                    or h.get("license") not in {"cc by", "cc0"} or h.get("isRetracted") == "Y"):
+            pmcid = _pmc_id(h, doi)
+            if not _target(doi) or not pmcid:
                 continue
             label = sources._text(h.get("title"))
             abstract = sources._text(h.get("abstractText"), 4500)
@@ -382,7 +393,8 @@ class _Index:
             if doi not in self.records:
                 continue
             try:
-                text = _read_pmc(scores[doi][1], doi)
+                self.inspected[doi] = None
+                text = self.inspected[doi] = _read_pmc(scores[doi][1], doi)
                 # Many papers mention the topic only in a citation. Inspect the body itself.
                 score = _proximity(self.topics, text["sections"])
                 if score:
@@ -393,14 +405,19 @@ class _Index:
             key = max(self.arxiv, key=lambda k: _overlap(self.topics, self.records[k]["title"]))
             if _overlap(self.topics, self.records[key]["title"]) >= 0.33:
                 try:
-                    text = _read_arxiv(self.records[key])
+                    self.inspected[key] = None
+                    text = self.inspected[key] = _read_arxiv(self.records[key])
                     score = _proximity(self.topics, text["sections"])
                     if score:
                         matches.append((score, key, text))
                 except _ISSUES:
                     self.notes.append("The arXiv edition was unavailable or failed identity, license or format checks.")
+        self.retain([(doi, t) for _, doi, t in sorted(matches, key=lambda m: -m[0])])
+
+    def retain(self, ordered):
         remaining = _MAX_TEXT
-        for _, doi, text in sorted(matches, key=lambda m: -m[0]):
+        self.texts = {}
+        for doi, text in ordered:
             if len(self.texts) == 2:
                 break
             size = sum(len(s["text"]) for s in text["sections"])
@@ -409,8 +426,32 @@ class _Index:
                 continue
             self.texts[doi] = text
             remaining -= size
-        if not self.texts:
-            self.notes.append("No matching reusable full text was verified. Only metadata or abstracts were read.")
+
+    def read_lead(self, key, pmc_allowed):
+        """A citation can identify a primary work absent from the initial full-text search."""
+        if key in self.texts or not _target(key):
+            return
+        text = self.inspected.get(key)
+        try:
+            if key not in self.inspected:
+                if _ARX.fullmatch(key):
+                    if key in self.arxiv and not any(_ARX.fullmatch(k) for k in self.inspected):
+                        text = _read_arxiv(self.records[key])
+                elif pmc_allowed:
+                    for hit in _pmc_search(key):
+                        if isinstance(hit, dict) and (pmcid := _pmc_id(hit, key)):
+                            text = _read_pmc(pmcid, key)
+                            break
+        except _ISSUES:
+            self.notes.append("The leading candidate's full-text lookup failed a retrieval or validation check.")
+        if not text:
+            self.notes.append(f"No reusable body was verified for the leading candidate ({key}).")
+            return
+        citing = {a for a, b, _ in self.edges() if b == key}
+        others = sorted(self.texts.items(), key=lambda item: item[0] not in citing)
+        self.retain([(key, text), *others])
+        if len(others) == 2:
+            self.notes.append("The leading candidate was prioritized within the two-article reading limit.")
 
     def edges(self):
         for origin, targets in self.refs.items():
@@ -537,6 +578,8 @@ class _Index:
                 candidates.append({"source_id": ids[key], "reason": reason})
         if leads and leads[0] in ids:
             self.unresolved(leads[0], ids[leads[0]])
+        if not texts:
+            self.notes.append("No matching reusable full text was verified. Only metadata or abstracts were read.")
         self.notes.append("Bounded citation search. Unindexed, unmatched and inaccessible material may be missing.")
         review = {"texts": texts, "links": links, "candidates": candidates, "notes": list(dict.fromkeys(self.notes)),
                   "examined": len(self.records), "body_mode": "complete"}
@@ -552,11 +595,14 @@ def search(queries: list[str], origins: list[str]) -> tuple[list[dict], dict]:
     terms = list(dict.fromkeys(queries + origins))
     batches = [("OpenAlex", terms), ("Crossref", terms), ("Europe PMC", queries)]
     hits = []
+    pmc_allowed = True
     # Independent indexes can run together; each index receives requests serially.
     with ThreadPoolExecutor(max_workers=3) as pool:
         for provider, responses in pool.map(_query_index, batches):
             for rows in responses:
                 if rows == "limited":
+                    if provider == "Europe PMC":
+                        pmc_allowed = False
                     index.notes.append(f"{provider} rate-limited keyword search. The search was incomplete.")
                 elif not isinstance(rows, list):
                     index.notes.append(f"A query to {provider} did not return usable results.")
@@ -567,6 +613,8 @@ def search(queries: list[str], origins: list[str]) -> tuple[list[dict], dict]:
                         index.add(provider, row, i)
     index.bodies(hits)
     leads = index.trace()
+    if leads:
+        index.read_lead(leads[0], pmc_allowed)
     return index.finalize(leads)
 
 

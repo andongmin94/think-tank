@@ -72,6 +72,84 @@ def test_search_tracks_index_and_jats_edges_and_forward_citations(monkeypatch):
         reading.validate(records, tampered)
 
 
+def test_followed_primary_gets_exact_doi_check_and_a_full_text_slot(monkeypatch):
+    survey = paper(1, "Cold cache replacement", [2])
+    root = paper(2, "Storage anomaly in a small cache", year=1969)
+    other = paper(3, "Cold cache replacement policies")
+    calls = []
+
+    def hit(n):
+        return {"doi": f"10.1234/c{n}", "pmcid": f"PMC10{n}", "license": "cc by"}
+
+    def catalog(url, params=None):
+        if url.endswith("/references"):
+            return {"references": []}
+        if url.startswith(public.OPENALEX):
+            return {"results": [survey, other] if "search" in params else
+                    [root] if params["filter"].startswith("openalex_id:") else []}
+        if url.startswith(public.CROSSREF):
+            return {"message": {"items": []}}
+        calls.append(params["query"])
+        if 'DOI:"10.1234/c2"' in params["query"]:
+            return {"resultList": {"result": [hit(9), hit(2)]}}
+        return {"resultList": {"result": [hit(3), hit(1)]}}
+
+    def get(url, **kwargs):
+        n = next(i for i in (1, 2, 3) if url == reading._document(f"PMC10{i}"))
+        article = ARTICLE if n == 1 else ARTICLE.split("<back>")[0] + "</article>"
+        text = article.replace("PMC101", f"PMC10{n}").replace("10.1234/c1", f"10.1234/c{n}")
+        return text.encode()
+
+    monkeypatch.setattr(public, "read_json", catalog)
+    monkeypatch.setattr(public, "get", get)
+    records, review = reading.search(["cold cache replacement"], ["storage anomaly cache"])
+    assert len(calls) == 2 and 'DOI:"10.1234/c2"' in calls[1]
+    assert {t["doi"] for t in review["texts"]} == {"10.1234/c1", "10.1234/c2"}
+    ids = {r["doi"]: r["id"] for r in records}
+    assert review["candidates"][0]["source_id"] == ids["10.1234/c2"]
+    assert any(link["via"] == "PMC JATS" and link["citing"] == ids["10.1234/c1"]
+               and link["cited"] == ids["10.1234/c2"] for link in review["links"])
+    assert not any("Only metadata" in n for n in review["notes"])
+
+
+def test_leading_candidate_checks_access_and_respects_service_limit(monkeypatch):
+    index = reading._Index(["cache replacement"], ["storage anomaly"])
+    key = "10.1234/c2"
+    queries = []
+
+    def lookup(doi):
+        queries.append(doi)
+        hit = {"doi": doi, "pmcid": "PMC102", "license": "cc by"}
+        return [{**hit, "license": "cc by-nc"}, {**hit, "isRetracted": "Y"}, {**hit, "doi": "10.1234/c9"}]
+
+    monkeypatch.setattr(reading, "_pmc_search", lookup)
+    monkeypatch.setattr(public, "get", lambda *a, **kw: pytest.fail("unverified article downloaded"))
+    index.read_lead(key, False)
+    assert not queries
+    index.read_lead(key, True)
+    assert queries == [key] and not index.texts
+
+
+def test_arxiv_candidate_found_by_citation_obeys_one_paper_limit(monkeypatch):
+    index = reading._Index(["cache replacement"], ["storage anomaly"])
+    doi = "10.48550/arxiv.2501.12345"
+    item = {**paper(2, "A storage anomaly"), "doi": doi, "primary_location": {"license": "cc-by"}}
+    index.add("OpenAlex", item)
+    calls = []
+
+    def read(record):
+        calls.append(record["doi"])
+        return {"sections": [{"text": "Original body."}]}
+
+    monkeypatch.setattr(reading, "_read_arxiv", read)
+    index.inspected["10.48550/arxiv.2501.11111"] = None
+    index.read_lead(doi, True)
+    assert not calls and not index.texts
+    index.inspected.clear()
+    index.read_lead(doi, True)
+    assert calls == [doi] and list(index.texts) == [doi]
+
+
 def test_printed_only_reference_is_a_lead_not_fabricated_evidence(monkeypatch):
     lookup = reading._Index(["wildflower field measurements"], ["coastal flower field notes"])
     article = paper(8, "Field measurements")
