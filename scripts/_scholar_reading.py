@@ -22,7 +22,9 @@ _PM = re.compile(r"PMC[1-9][0-9]{1,9}")
 _WORK = re.compile(r"W[0-9]{1,16}")
 _VIA = ("OpenAlex", "Crossref", "PMC JATS", "arXiv HTML")
 _LIMIT = 10
-_GENERIC = {"the", "for", "and", "are", "from", "with", "study", "original", "paper", "using",
+_MAX_TEXT = 280_000
+_GENERIC = {"in", "of", "on", "an", "to", "as", "at", "by", "or", "is", "it", "its", "this",
+            "the", "for", "and", "are", "from", "with", "study", "original", "paper", "using",
             "data", "based", "analysis", "effect", "first", "evidence"}
 _ISSUES = (ValueError, TypeError, KeyError, AttributeError, IndexError, RecursionError)
 
@@ -166,7 +168,7 @@ def _read_pmc(pmcid, doi):
     license_name = "CC BY " if matched[1].lower() == "licenses/by" else "CC0 "
     sections = _sections(body)
     length = sum(len(p["text"]) for p in sections)
-    if not 400 <= length <= 280_000 or len(sections) > 500:
+    if not 400 <= length <= _MAX_TEXT or len(sections) > 500:
         raise ValueError("본문이 비었거나 처리 가능한 전문 크기를 벗어났습니다.")
     references = [_plain(x).lower() for x in doc.findall("./back//ref//pub-id[@pub-id-type='doi']")]
     return {"pmcid": pmcid, "url": url, "doi": doi, "format": "JATS XML", "license": license_name + matched[2],
@@ -272,7 +274,7 @@ def _read_arxiv(record):
     parser = _Article()
     parser.feed(html)
     parser.close()
-    if (parser.depth or parser.article or not 400 <= sum(len(p["text"]) for p in parser.sections) <= 280_000
+    if (parser.depth or parser.article or not 400 <= sum(len(p["text"]) for p in parser.sections) <= _MAX_TEXT
             or len(parser.sections) > 500):
         raise ValueError("arXiv 문서 본문의 구조 또는 크기를 확인하세요.")
     return {"arxiv_id": version[1], "url": url, "doi": record["doi"], "format": "arXiv HTML",
@@ -303,6 +305,7 @@ class _Index:
         self.arxiv = []
         self.works = {}
         self.deposits = {}
+        self.printed = {}
         self.seeds = {}
         self.refs = {}
         self.texts = {}
@@ -330,6 +333,12 @@ class _Index:
             elif provider == "Crossref":
                 cited = [str(r.get("DOI", "")).lower() for r in item.get("reference") or [] if isinstance(r, dict)]
                 self.deposits[ident] = list(dict.fromkeys(d for d in cited if _target(d)))
+                lines = []
+                for ref in item.get("reference") or []:
+                    if isinstance(ref, dict) and not ref.get("DOI"):
+                        citation = " ".join(str(ref.get(k) or "") for k in ("author", "year", "article-title"))
+                        lines.append(("Crossref", sources._text(ref.get("unstructured") or citation, 260)))
+                self.printed[ident] = lines
             if ident not in self.records or len(record["abstract"]) > len(self.records[ident]["abstract"]):
                 self.records[ident] = record
             if rank is not None:
@@ -390,8 +399,16 @@ class _Index:
                         matches.append((score, key, text))
                 except _ISSUES:
                     self.notes.append("The arXiv edition was unavailable or failed identity, license or format checks.")
-        for _, doi, text in sorted(matches, key=lambda m: -m[0])[:2]:
+        remaining = _MAX_TEXT
+        for _, doi, text in sorted(matches, key=lambda m: -m[0]):
+            if len(self.texts) == 2:
+                break
+            size = sum(len(s["text"]) for s in text["sections"])
+            if size > remaining:
+                self.notes.append("A further article exceeded the remaining full-body limit and was excluded.")
+                continue
             self.texts[doi] = text
+            remaining -= size
         if not self.texts:
             self.notes.append("No matching reusable full text was verified. Only metadata or abstracts were read.")
 
@@ -429,7 +446,7 @@ class _Index:
             match = _overlap(self.origins, row["title"])
             named = _overlap(self.origins, " ".join(row["authors"]))
             topical = _overlap(self.topics, row["title"])
-            if not (match >= 0.6 or (count and (named or match or topical)) or count >= 2):
+            if not (match >= 0.6 or (count and (named or match or topical))):
                 continue
             # A close title match and corroborating references are complementary leads.
             score = 4 * match + 2 * named + topical + min(count, 5) + (2 if match == 1 else 0)
@@ -449,6 +466,31 @@ class _Index:
         else:
             self.notes.append("No sufficiently supported original-study candidate was identified.")
         return leads
+
+    def unresolved(self, key, source_id):
+        """Keep useful printed leads even when there is no DOI or matched work to follow."""
+        lines = list(self.printed.get(key, []))
+        wid = next((wid for wid, value in self.works.items() if value == key), None)
+        if wid:
+            try:
+                printed = public.read_json(f"{public.OPENALEX}/works/{wid}/references")["references"]
+                for ref in printed:
+                    if not ref.get("raw_doi") and not ref.get("work_id"):
+                        lines.append(("OpenAlex", sources._text(ref.get("raw_reference_string"), 260)))
+            except _ISSUES:
+                self.notes.append("Printed references for the leading candidate could not be fully retrieved.")
+        seen = set()
+        for provider, text in sorted(lines, key=lambda pair: -_overlap(self.origins, pair[1])):
+            words = _words(text)
+            best = max(_overlap(self.origins, text), _overlap(self.topics, text))
+            if (best < 0.4 or len(words) < 2 or words & {"http", "https", "www"} or "@" in text
+                    or any(len(words & other) >= 0.85 * min(len(words), len(other)) for other in seen)):
+                continue
+            self.notes.append(f"Unresolved reference in {source_id} ({provider}, no linked identifier). "
+                              f"{text}. Bibliographic lead only. The work itself was not inspected.")
+            seen.add(frozenset(words))
+            if len(seen) == 3:
+                break
 
     def finalize(self, leads):
         edges = list(self.edges())
@@ -486,14 +528,18 @@ class _Index:
                 n = len({e["citing"] for e in links if e["cited"] == ids[key]})
                 row = self.records[key]
                 overlap = set.union(*self.origins) & _words(row["title"] + " " + " ".join(row["authors"]))
+                if not n and not overlap:
+                    continue  # A discarded search hit cannot be the only evidence of origin.
                 reason = f"{n} retained citing work(s). "
                 if overlap:
                     reason += "Matching title or author terms include " + ", ".join(sorted(overlap)[:6]) + ". "
                 reason += "Priority has not been established."
                 candidates.append({"source_id": ids[key], "reason": reason})
+        if leads and leads[0] in ids:
+            self.unresolved(leads[0], ids[leads[0]])
         self.notes.append("Bounded citation search. Unindexed, unmatched and inaccessible material may be missing.")
         review = {"texts": texts, "links": links, "candidates": candidates, "notes": list(dict.fromkeys(self.notes)),
-                  "examined": len(self.records)}
+                  "examined": len(self.records), "body_mode": "complete"}
         review["sha256"] = public.digest(review)
         validate(records, review)
         return records, review
@@ -535,6 +581,10 @@ def validate(records: list[dict], review: dict) -> None:
     try:
         if not _hash_ok(review) or not isinstance(review["notes"], list):
             raise ValueError("전문·인용 조사 기록의 해시가 일치하지 않습니다.")
+        if (review.get("body_mode") not in (None, "complete") or len(review["texts"]) > 2
+                or (review.get("body_mode") == "complete" and
+                    sum(len(s["text"]) for t in review["texts"] for s in t["sections"]) > _MAX_TEXT)):
+            raise ValueError("허용된 전문 수나 텍스트 크기를 초과했습니다.")
         found = {}
         for item in review["texts"]:
             ref = item["source_id"]
@@ -561,20 +611,36 @@ def validate(records: list[dict], review: dict) -> None:
         raise ValueError("전문 또는 인용 기록이 올바르지 않습니다.") from exc
 
 
-def context(review: dict) -> dict:
-    """Keep section text exact. Very long papers use explicit, contiguous excerpts by section."""
+def context(review: dict, evidence=None) -> dict:
+    """Design and review read the whole body. Writers receive the passage and nearby text."""
     out = {k: review[k] for k in ("links", "candidates", "notes")}
     out["texts"] = []
+    complete = review.get("body_mode") == "complete"
+    quotes = {item["source_id"]: item["quote"].strip() for item in evidence or []
+              if item["field"] == "full_text"}
     for text in review["texts"]:
         article = {k: text[k] for k in ("source_id", "format", "license", "url")}
         sections = text["sections"]
         total = sum(len(s["text"]) for s in sections)
-        limit = 70_000
-        if total <= limit:
+        if complete and evidence is not None:
+            quote = quotes.get(text["source_id"])
+            if not quote:
+                continue
+            for s in sections:
+                start = s["text"].find(quote)
+                if start >= 0:
+                    window = s["text"][max(0, start-1200):start + len(quote) + 1200]
+                    article.update(coverage="Selected passage and its context",
+                                   sections=[{"heading": s["heading"], "text": window}])
+                    break
+            else:
+                raise ValueError("채택된 인용문을 본문에서 찾을 수 없습니다.")
+        elif complete or total <= 70_000:
             label = "JATS" if text["format"] == "JATS XML" else "arXiv HTML"
             article.update(coverage=f"Complete {label} body text, excluding external supplements", sections=sections)
         else:
-            per_section = limit // len(sections)
+            # A prior study must replay against the exact passages its design saw.
+            per_section = 70_000 // len(sections)
             article.update(coverage="Section excerpts only. Complete body retained locally.",
                            sections=[{"heading": s["heading"], "text": s["text"][:per_section]} for s in sections])
         out["texts"].append(article)

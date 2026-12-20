@@ -51,6 +51,7 @@ def test_search_tracks_index_and_jats_edges_and_forward_citations(monkeypatch):
 
     monkeypatch.setattr(reading, "_search_one", catalog)
     monkeypatch.setattr(reading, "_openalex", neighbors)
+    monkeypatch.setattr(public, "read_json", lambda url: {"references": []})
     monkeypatch.setattr(public, "get", lambda url, **kwargs: ARTICLE.encode())
     records, review = reading.search(["cold cache replacement"], ["storage anomaly cache"])
     assert queries == ["openalex_id:W2|W4", "cites:W2"]
@@ -69,6 +70,23 @@ def test_search_tracks_index_and_jats_edges_and_forward_citations(monkeypatch):
     tampered["texts"][0]["sections"][0]["text"] = "other"
     with pytest.raises(ValueError):
         reading.validate(records, tampered)
+
+
+def test_printed_only_reference_is_a_lead_not_fabricated_evidence(monkeypatch):
+    lookup = reading._Index(["wildflower field measurements"], ["coastal flower field notes"])
+    article = paper(8, "Field measurements")
+    lookup.add("OpenAlex", article, 0)
+    lookup.add("Crossref", {"DOI": "10.1234/c8", "title": ["Field measurements"],
+                            "reference": [{"author": "A. B.", "year": "1922",
+                                           "article-title": "Coastal flower field notes"}]})
+    text = "A B (1922). Coastal flower field notes"
+    monkeypatch.setattr(public, "read_json", lambda url: {"references": [
+        {"raw_reference_string": text, "raw_doi": None, "work_id": None},
+        {"raw_reference_string": "A different book about bridges", "work_id": None}]})
+    records, review = lookup.finalize(["10.1234/c8"])
+    leads = [note for note in review["notes"] if "Unresolved reference" in note]
+    assert len(leads) == 1 and "S1" in leads[0] and "Coastal flower field notes" in leads[0]
+    assert len(records) == 1 and not review["links"] and len(review["candidates"]) == 1
 
 
 def test_publisher_reference_and_keyword_limit(monkeypatch):
@@ -122,6 +140,48 @@ def test_pmc_identity_license_and_structure(monkeypatch, before, after):
     monkeypatch.setattr(public, "get", lambda url, **kw: ARTICLE.replace(before, after).encode())
     with pytest.raises(ValueError):
         reading._read_pmc("PMC101", "10.1234/c1")
+
+
+def test_candidate_needs_a_retained_link_or_direct_origin_match(monkeypatch):
+    index = reading._Index(["flower measures"], ["Historical blue flags"])
+    index.add("OpenAlex", paper(1, "Supervised flower classification"), 0)
+    monkeypatch.setattr(public, "read_json", lambda url: {"references": []})
+    _, review = index.finalize(["10.1234/c1"])
+    assert not review["candidates"]
+
+
+def test_whole_long_text_for_design_then_cited_context_for_writers():
+    first = {"source_id": "S1", "format": "JATS XML", "license": "CC BY 4.0", "url": "https://example.org",
+             "sections": [{"heading": "Measurements", "text": "word " * 20000 + "The final paragraph."}]}
+    second = {**first, "source_id": "S2"}
+    old = {"texts": [first, second], "links": [], "notes": [], "candidates": []}
+    assert "final paragraph" not in reading.context(old)["texts"][0]["sections"][0]["text"]
+    new = {**old, "body_mode": "complete"}
+    assert reading.context(new)["texts"][0]["sections"] == first["sections"]
+    chosen = [{"source_id": "S1", "field": "full_text", "quote": "The final paragraph."}]
+    writers = reading.context(new, evidence=chosen)["texts"]
+    assert len(writers) == 1 and writers[0]["source_id"] == "S1"
+    assert writers[0]["sections"][0]["text"].endswith("The final paragraph.")
+    assert len(writers[0]["sections"][0]["text"]) < 1300
+    with pytest.raises(ValueError):
+        reading.context(new, evidence=[{**chosen[0], "quote": "not found in the work"}])
+
+
+def test_a_whole_body_is_excluded_when_the_next_will_not_fit(monkeypatch):
+    index = reading._Index(["cold cache replacement"], ["storage anomaly"])
+    for n in (1, 2, 3):
+        index.add("OpenAlex", paper(n, f"Cold cache replacement {n}"), n)
+    hits = [{"doi": f"10.1234/c{n}", "pmcid": f"PMC10{n}", "license": "cc by"} for n in (1, 2, 3)]
+
+    def body(pmcid, doi):
+        size = 14_000 if pmcid != "PMC103" else 40
+        return {"sections": [{"heading": "Results", "text": "Cold cache replacement. " + "x" * (size * 12)}]}
+
+    monkeypatch.setattr(reading, "_read_pmc", body)
+    index.bodies(hits)
+    assert list(index.texts) == ["10.1234/c1", "10.1234/c3"]
+    assert any("excluded" in note for note in index.notes)
+    assert len(index.texts["10.1234/c1"]["sections"][0]["text"]) > 160000
 
 
 def test_arxiv_checks_version_and_license_and_never_fetches_links(monkeypatch):
