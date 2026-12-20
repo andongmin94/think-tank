@@ -120,6 +120,20 @@ to experiment and the other to replicate in the design. Vary only the evaluation
 Avoid nondeterministic operations. If the question cannot support this training task,
 choose unsupported at design time."""
 
+EXTENDED_TRAINING = """Size the study for the question within training_limits per implementation.
+Fix a total update count and checkpoint interval. Keep the model, its gradients, optimizer state and
+batches within the device limits. Use only the selected local TRAINING.devices in the same order in
+both programs. Call TRAINING.restore(model, optimizer) before the loop. Start from its completed
+update count and derive the next batch and schedule deterministically from that count. After optimizer
+updates, periodically call TRAINING.save(step, model, optimizer) with the completed count. Use these
+helpers exclusively for checkpoints. A cold start must produce the same measurements and weights.
+Use one process on one host. Do not launch workers or use DDP."""
+
+MULTI_GPU = """Use every selected GPU. In the design choose either TRAINING.parallelize(model)
+for DataParallel with enough samples per batch for all devices, or explicit model partitioning across
+TRAINING.devices with the exact layer placement and tensor transfers. Use the same approach in both
+implementations. Never replace a requested multi-GPU run with single-device execution."""
+
 WRITING = """An automatic renderer supplies the results table, citation markers, bibliography, and
 reproducibility details. Cite each selected evidence source exactly once using its source_id in
 related_work. Put all literature discussion there. Keep title-only discussions about topical relevance
@@ -231,6 +245,11 @@ no body claim. Use at least one verified body passage. Keep each discussion conc
             instructions.append(PYTHON_CODE)
         if device == "cuda":
             instructions.append(TRAINING)
+            if limits := context.get("training_limits"):
+                instructions[1] = instructions[1].replace("a small deterministic experiment", "a deterministic experiment")
+                instructions.append(EXTENDED_TRAINING)
+                if limits["gpu_count"] > 1:
+                    instructions.append(MULTI_GPU)
     elif device and stage in ("draft", "review", "revise"):
         instructions.append("A passed comparison records completed local execution of both programs and agreement "
                             "of the reported metrics. Earlier implementation notes predate execution. Disregard stale "
@@ -242,6 +261,10 @@ no body claim. Use at least one verified body passage. Keep each discussion conc
                                 "Check that both programs follow the same training protocol. "
                                 "Assess independence of the evaluation calculations. Agreement on one held-out "
                                 "split and seed cannot establish robustness to different training samples.")
+            if "training_limits" in context:
+                instructions.append("Check the device strategy and update sequence against the design and both "
+                                    "programs. The renderer supplies training limits. Do not infer elapsed time, "
+                                    "memory use, checkpoint recovery or parallel speedup from those limits.")
     elif stage in ("experiment", "replicate") and sql:
         instructions.append("Return the read-only SQLite query as plain text in code and the method in approach. "
                             "Follow the supplied SQL language guide. Use a distinct query strategy for replication.")

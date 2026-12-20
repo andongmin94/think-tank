@@ -328,6 +328,14 @@ def render(question, records, plan, comparison, article, queries, review=None, d
         info = comparison["runtime"]
         lines.extend(["", f"Python {plain(info['python'])}, PyTorch {plain(info['torch'])}, seed {info['seed']}."])
         if python_experiment == "cuda":
+            if budget := info.get("training_budget"):
+                devices = ",".join(str(index) for index in budget["gpu_ids"])
+                hours, percent = budget["hours"], budget["gpu_memory_percent"]
+                verify += f" --training-hours {hours} --gpu-memory-percent {percent} --gpu-ids {devices}"
+                lines.extend(["", f"Each implementation had a limit of {hours} h in a single process on one host. "
+                              f"CUDA device order was {devices}. The PyTorch allocator limit was {percent}% "
+                              "per selected GPU. Elapsed time and peak memory cannot be inferred from these limits.",
+                              "Offline verification trains both implementations from scratch.", ""])
             for key in ("experiment", "replicate"):
                 training = comparison["training"][key]
                 lines.append(f"The {key} run recorded {training['steps']} optimizer steps and "

@@ -15,6 +15,7 @@ import _scholar_data as data
 import _scholar_evidence as evidence
 import _scholar_reading as reading
 import _scholar_model as model
+import _scholar_python as pyexp
 import _scholar_runtime as runtime
 import _scholar_sources as sources
 
@@ -31,13 +32,19 @@ EXCERPT_MANIFEST = "b8bbef9665f1e7c16e3161e5d250be5bb2381081167fb857aab0633e23cf
 # Complete-body v2 checkpoints in Git 40314d3 and e526e4a.
 V2_MANIFESTS = {"c8a5f6bed55211788dc742510dba2585e1f4a6a5e4c989ad2899fda3947ba450",
                 "adc3382ec771ed86579ee40af2310f20f34d7c59b127bece0aac66a4da60a8a2"}
-# Released v2/v3 tools before isolated Python experiments (9f4b64a and 48952f2).
-PRE_PYTHON_MANIFESTS = {
+# Exact non-Python v2/v3 sets in 9f4b64a, 48952f2, 49b26ab and b6c9372.
+NON_PYTHON_MANIFESTS = {
     2: {"a8050b069ca81b6034d0a89e4cdd31ab3ce99e4779b930bd21716468f3ee388e",
-        "3d98931e5b2bddfb3f8c58666a4364c30054141b8a680f13684f0e9c493282d7"},
+        "3d98931e5b2bddfb3f8c58666a4364c30054141b8a680f13684f0e9c493282d7",
+        "2c461d84460b759adac22bce579919cb8666b587b312c6ad3857b4e450a1cda6",
+        "e91252fa730a54d6dac4e7bcc02d57cb0f56165b5a70478fb6220291837fdb79"},
     3: {"9b3e7ba7df0ecf37359ab8e49a3361daa9c120cbf6b2457fd0b33bbc7996c267",
-        "a15ef77516713a56fc452814f428b1eebd0a7fefc53233817e712d561b6989b5"},
+        "a15ef77516713a56fc452814f428b1eebd0a7fefc53233817e712d561b6989b5",
+        "1df2f24f38ce8995cefa0cc0ea3ac056819a4112574048c06b57688a15dd7071",
+        "32b48a45a9a6e4186d24d6e1f786d84df905d513b07b7d575c01cc72eba42a1c"},
 }
+# The 17-file Python manifest in b6c9372 predates configurable training.
+PYTHON_MANIFEST = "70f0111a7aa0fc7a1f222459909f6453cef40d9728e62b3de62c680bcf56c9b1"
 PYTHON_SCRIPTS = ("_scholar_python.py", "_scholar_sandbox.py")
 FULL_TEXT_NOTICE = ("새 연구의 --allow-full-text는 Europe PMC·PMC와 arXiv의 공개 본문을 조사하고 "
                     "설계·검토 시 Codex에 본문 전체(최대 2편, 절 텍스트 합계 280,000자)를 전송합니다. "
@@ -51,13 +58,16 @@ PHASE = {"read": "논문 본문 검토", "dataset": "공개 데이터 탐색과 
          "completed": "논문 초안 완성", "inconclusive": "판단 유보", "budget_exhausted": "요청 한도 도달"}
 
 
-def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=None, python_experiment=None):
+def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=None, python_experiment=None,
+            training_budget=None):
     if len(question) > 2000:
         raise ValueError("연구 질문을 2,000자 이내로 줄여 주세요.")
     if type(version) is not int or version not in (1, 2, 3) or type(allow_data) is not bool:
         raise ValueError("지원하지 않는 연구 버전 또는 데이터 설정입니다.")
     if python_experiment is not None and (version != 3 or python_experiment not in ("cpu", "cuda")):
         raise ValueError("격리 Python 실행은 --paper-limit N과 --python-experiment cpu 또는 cuda를 함께 선택하세요.")
+    if training_budget is not None and python_experiment != "cuda":
+        raise ValueError("확장 학습은 --python-experiment cuda에서만 사용할 수 있습니다.")
     state = {"schema_version": version, "question": question, "status": "running", "phase": PHASE["query"],
              "next": "query", "codex_requests": 0, "max_requests": 10, "search_requests": 0,
              "steps": [], "sources": [], "conclusion": ""}
@@ -79,7 +89,11 @@ def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=N
             state["code_sha256"]["_scholar_large.py"] = digest_file(Path(__file__).with_name("_scholar_large.py"))
             if python_experiment:
                 state["python_experiment"] = python_experiment
-                for name in PYTHON_SCRIPTS:
+                scripts = PYTHON_SCRIPTS
+                if training_budget is not None:
+                    state["training_budget"] = training_budget
+                    scripts += ("_scholar_training.py",)
+                for name in scripts:
                     state["code_sha256"][name] = digest_file(Path(__file__).with_name(name))
     return state
 
@@ -137,6 +151,11 @@ def context(state):
     device = state.get("python_experiment")
     if device:
         payload["python_experiment"] = device
+        if budget := state.get("training_budget"):
+            # Share limits and logical device count, never physical IDs or machine details.
+            payload["training_limits"] = {"hours_per_implementation": budget["hours"],
+                                          "gpu_memory_percent": budget["gpu_memory_percent"],
+                                          "gpu_count": len(budget["gpu_ids"])}
     payload["papers"] = [{field: p[field] for field in (
         "id", "title", "abstract", "year", "authors", "venue", "doi", "url", "provider")} for p in state["sources"]]
     if batched:
@@ -149,8 +168,7 @@ def context(state):
     if key in ("design", "experiment", "replicate"):
         guide = runtime.GUIDE
         if device:
-            import _scholar_python as pyexp
-            guide = pyexp.guide(device)
+            guide = pyexp.guide(device, budget=state.get("training_budget"))
         elif batched and "dataset" in payload:
             import _scholar_large as large
             guide = large.GUIDE
@@ -241,6 +259,8 @@ def checked_notes(state, response):
 
 def phase(state, key):
     if key == "check" and state.get("python_experiment"):
+        if budget := state.get("training_budget"):
+            return f"CUDA 학습과 검산 (GPU {len(budget['gpu_ids'])}개, 구현당 최대 {budget['hours']}시간)"
         return f"격리 Python 실험과 지표 검증 ({state['python_experiment'].upper()})"
     return PHASE[key]
 
@@ -341,8 +361,11 @@ def advance(state, response=None, *, project=None, verify=False):
     elif key == "check":
         inputs = (latest(state, "design"), state["sources"], latest(state, "experiment"), latest(state, "replicate"))
         if device := state.get("python_experiment"):
-            import _scholar_python as pyexp
-            result = pyexp.compare(*inputs, state["dataset"], project, device, verify=verify)
+            budget = state.get("training_budget")
+            result = pyexp.compare(*inputs, state["dataset"], project, device, verify=verify, budget=budget)
+            if budget and (result["runtime"].get("training_budget") != budget
+                           or len(result["runtime"].get("gpus", [])) != len(budget["gpu_ids"])):
+                raise ValueError("실행한 GPU 구성과 승인한 학습 설정이 다릅니다.")
             measured = ("두 CUDA 학습의 평가 지표를 대조했습니다. " if device == "cuda" else
                         "두 CPU Python 실험의 지표를 대조했습니다. ")
         elif batched and state["dataset"] is not None:
@@ -412,6 +435,8 @@ def outputs(state):
     device = state.get("python_experiment")
     if device:
         result["python_experiment"] = device
+        if "training_budget" in state:
+            result["training_budget"] = state["training_budget"]
     if state.get("dataset") is not None:
         result.update(dataset_sha256=state["dataset"]["sha256"], download_sha256=state["dataset"]["download_sha256"],
                       row_count=state["dataset"]["row_count"],
@@ -507,7 +532,6 @@ def replay(state, base, project):
 
 def prepare_python(project, state, *, new=False):
     """Check the selected runner and the fixed weight file without loading a model."""
-    import _scholar_python as pyexp
     path = project / "scholar" / "model.safetensors"
     ensure_unlinked(path)
     if new and path.exists():
@@ -515,7 +539,7 @@ def prepare_python(project, state, *, new=False):
     expected = (latest(state, "check") or {}).get("model_sha256")
     if expected and (not path.is_file() or digest_file(path) != expected):
         raise ValueError("scholar/model.safetensors가 없거나 해시가 일치하지 않습니다.")
-    pyexp.preflight(state["python_experiment"])
+    pyexp.preflight(state["python_experiment"], budget=state.get("training_budget"))
 
 
 def load(project, question, args):
@@ -526,15 +550,21 @@ def load(project, question, args):
     device = args.python_experiment
     if ("python_experiment" in state) != bool(device) or state.get("python_experiment") != device:
         raise ValueError("저장된 연구와 같은 --python-experiment cpu 또는 cuda를 명시하세요. 일반 연구에는 생략하세요.")
+    budget = args.training_budget
+    if ("training_budget" in state) != (budget is not None) or digest(state.get("training_budget")) != digest(budget):
+        raise ValueError("시작할 때와 같은 --training-hours, --gpu-memory-percent, --gpu-ids 순서와 값을 사용하세요.")
     base = initial(question, version=state["schema_version"], allow_data=state.get("allow_data", False),
-                   legacy=state["code_sha256"], paper_limit=state.get("paper_limit"), python_experiment=device)
+                   legacy=state["code_sha256"], paper_limit=state.get("paper_limit"), python_experiment=device,
+                   training_budget=budget)
     batched = state["schema_version"] == 3
     if not verify and args.paper_limit is not None and (not batched or args.paper_limit != state["paper_limit"]):
         raise ValueError("기존 연구의 전문 한도는 바꿀 수 없습니다.")
     compatible = False
     manifest = digest(state["code_sha256"])
-    if not device and manifest in PRE_PYTHON_MANIFESTS.get(state["schema_version"], ()):
-        for name in ("scholar.py", "_scholar_model.py", "_scholar_evidence.py", "_scholar_reading.py"):
+    if ((not device and manifest in NON_PYTHON_MANIFESTS.get(state["schema_version"], ()))
+            or (device and budget is None and manifest == PYTHON_MANIFEST)):
+        changed = PYTHON_SCRIPTS if device else ("_scholar_reading.py",)
+        for name in ("scholar.py", "_scholar_model.py", "_scholar_evidence.py", *changed):
             base["code_sha256"][name] = state["code_sha256"][name]
     elif state["schema_version"] == 2:
         review = state["review_sources"]
@@ -659,7 +689,7 @@ def execute(project, args):
             if dataset_path.exists():
                 raise ValueError("기존 scholar/dataset.csv를 덮어쓰지 않습니다.")
         base = initial(question, version=3 if batched else 2, allow_data=args.allow_data, paper_limit=args.paper_limit,
-                       python_experiment=args.python_experiment)
+                       python_experiment=args.python_experiment, training_budget=args.training_budget)
         if args.python_experiment:
             prepare_python(project, base, new=True)
         state = {**base, "started_at": datetime.now(timezone.utc).isoformat(),
@@ -681,6 +711,8 @@ def execute(project, args):
                       codex_requests=state["codex_requests"], max_requests=state["max_requests"])
     if args.python_experiment:
         result["python_experiment"] = args.python_experiment
+        if args.training_budget:
+            result["training_budget"] = args.training_budget
     if verify:
         result["verified"] = True
     return result
@@ -700,6 +732,7 @@ def main(argv=None):
         cmd.add_argument("--python-experiment", choices=("cpu", "cuda"),
                          help="Authorize isolated generated Python on Windows for this v3 study. "
                               "Repeat this choice on resume and offline verify, which reruns the programs.")
+        pyexp.add_training_args(cmd)
         if name != "verify":
             cmd.add_argument("--allow-codex", action="store_true", help="Share this question and study outputs with Codex")
             cmd.add_argument("--allow-search", action="store_true", help="Send search terms to OpenAlex and Crossref")
@@ -713,6 +746,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     project = args.project.absolute()
     try:
+        args.training_budget = pyexp.training_budget(args, args.python_experiment)
         for filename in ("research.json", STATE, "scholar"):
             ensure_unlinked(project / filename)
         with (project / "research.json").open("rb") as guard:

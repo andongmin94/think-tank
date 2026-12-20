@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from types import SimpleNamespace
 import urllib.request
 
 import pytest
@@ -119,6 +118,7 @@ def offline(tmp_path, monkeypatch, capsys):
         state = json.loads((project / "scholar.json").read_text(encoding="utf-8"))
         assert summary["status"] == state["status"] and len(state["steps"]) == summary["step_count"]
         assert summary.get("verified") == (True if command == "verify" else None)
+        assert summary.get("training_budget") == state.get("training_budget")
         return state
 
     return project, answers, calls, cli
@@ -1011,7 +1011,7 @@ def pre_python_checkpoint(project, state, *, older=False):
     })
     if older:
         state["code_sha256"]["_scholar_reading.py"] = "59d90a9394d933ec7de113ce2645407fd24d63367234aa120e48600903509582"
-    assert study.digest(state["code_sha256"]) in study.PRE_PYTHON_MANIFESTS[state["schema_version"]]
+    assert study.digest(state["code_sha256"]) in study.NON_PYTHON_MANIFESTS[state["schema_version"]]
     study.checkpoint(project, state)
 
 
@@ -1036,8 +1036,8 @@ def python_runner(monkeypatch):
     """Record dispatch and return synthetic runner outputs. Never execute a program or load weights."""
     events = []
 
-    def compare(plan, records, primary, replica, dataset, project, device, *, verify=False):
-        events.append((device, verify))
+    def compare(plan, records, primary, replica, dataset, project, device, *, verify=False, budget=None):
+        events.append((device, verify) if budget is None else (device, verify, budget))
         assert records and (plan["kind"] == "dataset") == (dataset is not None)
         codes = {"experiment": primary["code"], "replicate": replica["code"]}
         errors = {"experiment": "private-local diagnostic"} if primary["code"] == "broken" else {}
@@ -1048,6 +1048,8 @@ def python_runner(monkeypatch):
                       code_sha256={k: hashlib.sha256(v.encode()).hexdigest() for k, v in codes.items()},
                       runtime=dict(device=device, python="3.12", torch="2.7", gpu="private-gpu", seed=42),
                       training={})
+        if budget:
+            result["runtime"].update(training_budget=budget, gpus=["private-gpu"] * len(budget["gpu_ids"]))
         if device == "cuda" and not errors:
             path = project / "scholar" / "model.safetensors"
             if not verify:
@@ -1058,9 +1060,16 @@ def python_runner(monkeypatch):
             result["training"] = {k: dict(steps=7, parameters=24) for k in codes}
         return result
 
-    runner = SimpleNamespace(guide=lambda device: "Python guide " + device, compare=compare, preflight=events.append)
-    monkeypatch.setitem(sys.modules, "_scholar_python", runner)
-    return runner, events
+    def preflight(device, budget=None):
+        events.append(device if budget is None else {"device": device, "budget": budget})
+
+    def guide(device, budget=None):
+        return "Python guide " + device + (f" for {len(budget['gpu_ids'])} GPUs" if budget else "")
+
+    monkeypatch.setattr(study.pyexp, "guide", guide)
+    monkeypatch.setattr(study.pyexp, "compare", compare)
+    monkeypatch.setattr(study.pyexp, "preflight", preflight)
+    return study.pyexp, events
 
 
 def test_python_requires_v3_and_matching_authorization(offline, python_runner):
@@ -1070,13 +1079,14 @@ def test_python_requires_v3_and_matching_authorization(offline, python_runner):
     flags = [*ALLOW, "--paper-limit", "2"]
     assert "--paper-limit" in cli("start", *ALLOW, *cuda, fail=True)
 
-    def unavailable(device):
+    def unavailable(device, budget=None):
         raise ValueError("CUDA unavailable")
 
+    preflight = runner.preflight
     runner.preflight = unavailable
     assert "CUDA unavailable" in cli("run", *flags, *cuda, fail=True)
     assert not (project / study.STATE).exists() and not calls
-    runner.preflight = events.append
+    runner.preflight = preflight
     state = cli("start", *flags, *cuda)
     assert events == ["cuda"] and state["python_experiment"] == "cuda"
     for name in study.PYTHON_SCRIPTS:
@@ -1150,6 +1160,8 @@ def test_isolated_python_study_and_offline_replay(offline, monkeypatch, python_r
     result = json.loads((folder / "results.json").read_bytes())
     check = study.latest(state, "check")
     assert result["python_experiment"] == device and result["attempts"][-1] == check
+    assert "training_budget" not in state and "training_budget" not in result
+    assert "_scholar_training.py" not in state["code_sha256"]
     assert check["runtime"]["device"] == device
     assert len(result["attempts"]) == (1 if cuda else 2)
     assert not list(folder.glob("*.sql"))
@@ -1186,6 +1198,134 @@ def test_isolated_python_study_and_offline_replay(offline, monkeypatch, python_r
     assert not events
 
 
+@pytest.mark.parametrize("version,device", [(2, None), (3, None), (3, "cuda")])
+def test_b6c9372_manifest_replays_without_a_new_training_budget(offline, monkeypatch, python_runner, version, device):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 2) if version == 3 else offline
+    options = ["--python-experiment", device] if device else []
+    flags = [*ALLOW, "--paper-limit", "2", *options] if version == 3 else ALLOW
+    state = cli("start", *flags)
+    del state["state_sha256"]
+    hashes = state["code_sha256"]
+    hashes.update({
+        "scholar.py": "e89119ad19a15c56be18af4157781f929cf1b6d93040f3f82be1b52d1b3470c9",
+        "_scholar_model.py": "813555d9f24b69488de9e6a698fd3702f87154fa4e3878ac4aa2d1951c43cf0f",
+        "_scholar_evidence.py": "71a3097df0eeda33dc5d88a86100e6209e00600e83ba6b34d783090e04cb93a8",
+    })
+    if device:
+        hashes.update({
+            "_scholar_python.py": "0703d8cd7f2d4714d5d2a27e51dd8c695a9b7b782171bfdfef20727249c3de2a",
+            "_scholar_sandbox.py": "a0d4a3c0e1160cb452bb478be5501ffa9e0a79acbd79bd8909dccff4af976642",
+        })
+        assert len(hashes) == 17 and study.digest(hashes) == study.PYTHON_MANIFEST
+    study.checkpoint(project, state)
+    finished = cli("run", *flags)
+    assert finished["status"] == "completed" and "training_budget" not in finished
+    assert "--training-hours" not in (project / "scholar/paper.md").read_text(encoding="utf-8")
+    monkeypatch.setattr(study.model, "ask", blocked)
+    assert cli("verify", *options)["code_sha256"] == hashes
+    if device:
+        assert "--training-hours" in cli("verify", *options, "--training-hours", "1", fail=True)
+        hashes["_scholar_python.py"] = "f" * 64
+        study.checkpoint(project, state)
+        assert "code_sha256" in cli("verify", *options, fail=True)
+
+
+def test_training_limits_require_explicit_cuda_and_pin_the_runner(offline, python_runner):
+    project, answers, calls, cli = offline
+    runner, events = python_runner
+    flags = [*ALLOW, "--paper-limit", "2"]
+    cuda = ["--python-experiment", "cuda"]
+    for options in (["--training-hours", "1"], ["--python-experiment", "cpu", "--training-hours", "1"],
+                    [*cuda, "--gpu-memory-percent", "75"], [*cuda, "--gpu-ids", "0,1"]):
+        cli("start", *flags, *options, fail=True)
+    assert not (project / study.STATE).exists() and not calls and not events
+    options = [*cuda, "--training-hours", "1"]
+    state = cli("start", *flags, *options)
+    expected = {"hours": 1, "gpu_memory_percent": 85, "gpu_ids": [0]}
+    assert state["training_budget"] == expected and events == [{"device": "cuda", "budget": expected}]
+    assert state["code_sha256"]["_scholar_training.py"] == study.digest_file(SCRIPTS / "_scholar_training.py")
+    cli("verify", *options, "--gpu-memory-percent", "85", "--gpu-ids", "0")
+    del state["state_sha256"]
+    state["code_sha256"]["_scholar_training.py"] = "b" * 64
+    study.checkpoint(project, state)
+    events.clear()
+    assert "code_sha256" in cli("run", *flags, *options, fail=True)
+    assert not events and not calls
+
+
+def test_training_rejects_silent_device_reduction(monkeypatch):
+    budget = {"hours": 12, "gpu_memory_percent": 85, "gpu_ids": [0, 1]}
+    state = study.initial("Test selected GPUs", version=3, paper_limit=1, python_experiment="cuda",
+                          training_budget=budget)
+    state["next"] = "check"
+
+    def partial(*args, **kwargs):
+        return {"passed": True, "runtime": {"training_budget": budget, "gpus": ["only one"]}}
+
+    monkeypatch.setattr(study.pyexp, "compare", partial)
+    with pytest.raises(ValueError, match="GPU 구성"):
+        study.advance(state)
+    assert state["next"] == "check" and not state["steps"]
+
+
+def test_multi_gpu_timeout_resume_and_cold_verification(offline, monkeypatch, python_runner):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 2)
+    runner, events = python_runner
+    answers["design"].update(kind="synthetic", method="Evaluate held-out predictions.")
+    budget = {"hours": 24, "gpu_memory_percent": 92, "gpu_ids": [3, 1]}
+    options = ["--python-experiment", "cuda", "--training-hours", "24",
+               "--gpu-memory-percent", "92", "--gpu-ids", "3,1"]
+    attempts = []
+    original, compare = study.model.ask, runner.compare
+
+    def ask(stage, context, folder):
+        if stage in ("design", "experiment", "replicate", "draft", "review", "revise"):
+            assert context["training_limits"] == {"hours_per_implementation": 24, "gpu_count": 2,
+                                                  "gpu_memory_percent": 92}
+            assert "gpu_ids" not in json.dumps(context)
+            if stage in ("design", "experiment", "replicate"):
+                assert context["language"] == "Python guide cuda for 2 GPUs"
+        return original(stage, context, folder)
+
+    def interrupted(*args, verify=False, budget=None):
+        attempts.append((verify, budget))
+        if len(attempts) == 1:
+            raise ValueError("Training timeout")
+        return compare(*args, verify=verify, budget=budget)
+
+    monkeypatch.setattr(study.model, "ask", ask)
+    monkeypatch.setattr(runner, "compare", interrupted)
+    assert "timeout" in cli("run", *ALLOW, "--paper-limit", "2", *options, fail=True)
+    path = project / study.STATE
+    before = path.read_bytes()
+    paused = json.loads(before)
+    assert paused["status"] == "running" and paused["next"] == "check" and not study.latest(paused, "check")
+    assert "GPU 2개" in paused["phase"] and paused["training_budget"] == budget
+    assert not (project / "scholar/paper.md").exists()
+    events.clear()
+    prior = calls.copy()
+    for command, changed in (("step", options[:2]), ("run", options[:-1] + ["1,3"]),
+                             ("verify", options[:3] + ["12"] + options[4:]),
+                             ("verify", options[:5] + ["85"] + options[6:])):
+        flags = [] if command == "verify" else ALLOW
+        assert "--training-hours" in cli(command, *flags, *changed, fail=True)
+    assert before == path.read_bytes() and not events and calls == prior
+    checked = cli("step", *ALLOW, *options)
+    assert checked["next"] == "draft" and calls == prior
+    assert study.latest(checked, "check")["runtime"]["training_budget"] == budget
+    finished = cli("run", *ALLOW, *options)
+    assert finished["status"] == "completed" and calls == prior + ["draft", "review", "revise"]
+    folder = project / "scholar"
+    result = json.loads((folder / "results.json").read_bytes())
+    assert result["training_budget"] == budget and len(result["attempts"][0]["runtime"]["gpus"]) == 2
+    paper = (folder / "paper.md").read_text(encoding="utf-8")
+    assert "verify PROJECT " + " ".join(options) in paper and "92%" in paper
+    assert "from scratch" in paper and "private-gpu" not in paper
+    monkeypatch.setattr(study.model, "ask", blocked)
+    assert cli("verify", *options) == finished
+    assert attempts == [(False, budget), (False, budget), (True, budget)]
+
+
 def test_verified_python_rejects_stale_execution_claim_after_numeric_correction():
     data = responses()
     state = {"status": "running", "schema_version": 3, "python_experiment": "cuda",
@@ -1200,13 +1340,16 @@ def test_verified_python_rejects_stale_execution_claim_after_numeric_correction(
     assert state["status"] == "completed"
 
 
-def test_python_prompt_uses_only_the_selected_runner(tmp_path, monkeypatch):
+@pytest.mark.parametrize("gpu_count", [None, 1, 2])
+def test_python_prompt_uses_only_the_selected_runner(tmp_path, monkeypatch, gpu_count):
     model = study.model
     folder = tmp_path / "study"
     monkeypatch.setattr(model, "_executable", lambda: tmp_path / "test-cli")
     answers = responses()
     context = {"schema_version": 3, "question": "Train a classifier", "dataset": {"sample_rows": []},
                "language": "Offline Python guide", "python_experiment": "cuda"}
+    if gpu_count:
+        context["training_limits"] = {"gpu_count": gpu_count, "hours_per_implementation": 12, "gpu_memory_percent": 85}
 
     def simulate(args, **kwargs):
         if args[1] == "login":
@@ -1214,11 +1357,16 @@ def test_python_prompt_uses_only_the_selected_runner(tmp_path, monkeypatch):
         prompt = kwargs["input"].decode()
         assert "SQLite" not in prompt and "experiment(papers" not in prompt
         assert "No external data or packages" not in prompt
-        if stage == "review":
+        if stage in ("draft", "review", "revise"):
             assert "same training protocol" in prompt and "independence of the evaluation" in prompt
             assert "completed local execution" in prompt and "without digits" in prompt
+            assert ("parallel speedup" in prompt) == bool(gpu_count)
         else:
             assert "Offline Python guide" in prompt and "seed 42" in prompt and "held-out" in prompt
+            assert ("TRAINING.restore" in prompt and "TRAINING.save" in prompt) == bool(gpu_count)
+            assert ("TRAINING.parallelize" in prompt) == (gpu_count == 2)
+            if gpu_count:
+                assert "TRAINING.devices" in prompt and "small deterministic experiment" not in prompt
         if stage in ("experiment", "replicate"):
             assert "experiment(data_path, device)" in prompt
         if stage == "replicate":
@@ -1227,5 +1375,5 @@ def test_python_prompt_uses_only_the_selected_runner(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(args, 0)
 
     monkeypatch.setattr(subprocess, "run", simulate)
-    for stage in ("design", "experiment", "replicate", "review"):
+    for stage in ("design", "experiment", "replicate", "draft", "review", "revise"):
         assert model.ask(stage, context, folder) == answers[stage]

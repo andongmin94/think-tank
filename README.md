@@ -1,19 +1,34 @@
 # Think Tank
 
-Think Tank는 연구 질문에서 출발해 경쟁 가설을 세우고, 실험을 설계하고, 관측 결과로 다음 실험을 결정하는 Agent Skills 형식의 스킬입니다. **Claude Code·Claude.ai·Codex에서 같은 지침과 Python 도구를 재사용**합니다. [문헌 검색부터 논문 초안까지](#문헌-검색부터-논문-초안까지) 자동화하거나 수치 적분, 두 준위 혼합각 실험, CSV 예측 검증을 로컬에서 실행할 수 있습니다.
+연구 질문을 입력하면 가설과 경쟁 가설을 세우고, 실험으로 두 설명을 대조한 뒤 근거와 한계를 기록합니다. **연구 폴더 하나에 설계, 입력 출처, 코드, 측정값과 검산 기록이 남습니다.** 저장소나 학술지를 정하기 전에도 시작할 수 있습니다.
 
-논문이 필요하면 GitHub 저장소와 1차 문헌을 바탕으로 영문 원고를 작성합니다. **IEEE Software, IEEE Security & Privacy, Journal of Open Source Software(JOSS), Empirical Software Engineering(EMSE), JMLR의 MLOSS 트랙, Software: Practice and Experience, Science of Computer Programming(소프트웨어 트랙), Journal of Systems and Software, Information and Software Technology, Automated Software Engineering, Journal of Statistical Software**를 지원합니다. 모두 **게재료 없이 낼 수 있는 경로가 있는 곳**만 다루며, 게재료(APC)가 반드시 드는 IEEE Access와 JORS는 지원하지 않습니다. 에이전트가 연구 질문 선정부터 기존 연구 비교·집필·검토까지 직접 조율하고, 파일 도구가 매체별 원고 출력과 투고 준비를 돕습니다.
+| 하고 싶은 일 | 시작할 곳 | 결과 |
+| --- | --- | --- |
+| 수치 적분, 혼합각 계산, CSV 예측 검증 | [로컬 자동 연구](#자동-연구) | 다음 계산 조건을 바꿔 가며 검증한 `research-report.md` |
+| 논문 수십 편과 공개 데이터를 이용한 연구 | [문헌 검색부터 초안까지](#문헌-검색부터-논문-초안까지) | 본문 인용 위치, 두 구현의 검산 결과, 영문 초안과 참고문헌 |
+| 직접 쓴 Python 실험 또는 PyTorch 학습 | [Windows CPU·CUDA 실행](#windows에서-python-실험과-gpu-학습-선택하기) | 지표와 해시, CUDA 학습 시 모델 가중치 |
+| 여러 GPU에서 장시간 학습 | [학습 설정과 재개](#장시간-학습과-멀티-gpu) | 구현당 최대 168시간, 데이터 병렬 또는 모델 분할, 체크포인트 재개 |
+| 기존 소프트웨어 연구를 논문으로 정리 | [지원 매체와 출력 범위](#지원-매체와-출력-범위) | 11개 매체별 원고 검사와 투고 준비 자료 |
 
-## 3분 사용법
+로컬 수치 연구와 직접 작성한 실험은 모델 계정 없이 실행할 수 있습니다. 문헌 조사와 자동 집필은 로그인된 Codex CLI와 자료 전송 동의가 필요합니다. 생성한 Python 코드를 실행하려면 CPU 또는 CUDA를 명시적으로 선택하세요. 외부 투고는 자동으로 진행하지 않습니다.
 
-**1. 연구 질문부터 시작하기** — 코드 저장소나 원고가 없어도 됩니다. [설치](#설치)한 스킬에 무엇을 결정하려는지 알려 주세요.
+## 빠른 시작
+
+Python 3.11 이상을 사용합니다. 아래 명령은 PowerShell에서 연구 기능이 포함된 브랜치를 받습니다. 이미 해당 버전이 있으면 Think Tank 루트에서 바로 시작하세요.
+
+```powershell
+git clone --branch research-workspace https://github.com/andongmin94/think-tank.git
+Set-Location think-tank
+```
+
+**1. 연구 질문부터 시작하기** · [스킬로 설치](#설치)했다면 Claude Code·Claude.ai·Codex에서 무엇을 결정하려는지 알려 주세요.
 
 ```text
 $think-tank 격자 크기를 늘려도 관측량이 거의 변하지 않아. 이산화 오차가 작아진 건지
 출력 정밀도 때문인지 구별할 실험과 중단 조건을 정해 줘. 아직 계산은 실행하지 마.
 ```
 
-질문에 맞는 로컬 수치 실험을 끝까지 실행하려면 Think Tank 루트에서 Python 3.11 이상을 사용합니다. 연구 폴더는 스킬 밖에 둡니다.
+CLI로 바로 계산하려면 아래 명령을 실행하세요. 이 예제에는 추가 패키지가 필요 없습니다. 연구 폴더는 스킬 밖에 둡니다.
 
 ```sh
 python scripts/research.py init "../적분 연구" --question "integrate sin(x) from 0 to pi"
@@ -31,7 +46,7 @@ python scripts/autoresearch.py verify "../적분 연구"
 
 AI가 저장소와 관련 문헌을 읽고, 맞는 학술지 후보를 비교해 근거에 맞는 영문 초안과 확인 목록을 만듭니다.
 
-**3. 원고 파일을 직접 검사·출력하기** — 스킬 폴더에서 `think_tank.py` 하나로 합니다. 경로는 상대 경로로 써도 되고, 결과는 한국어로 요약됩니다(시스템 언어가 한국어일 때; `--lang en`으로 영어).
+**3. 원고 파일을 직접 검사·출력하기** · 스킬 폴더에서 `think_tank.py`를 실행합니다. 상대 경로를 지원하며 한국어 환경에서는 한국어로 요약합니다. 영어 출력은 `--lang en`을 쓰세요.
 
 ```sh
 python scripts/think_tank.py doctor                    # 이 PC에서 무엇이 되는지 확인
@@ -43,7 +58,7 @@ python scripts/think_tank.py export article.md         # 공식 템플릿 DOCX(+
 - `check`는 **고쳐야 할 것**(예시 포함)과 **사람이 확인할 것**(저자 정보, 사진, 최종 승인 등)을 나눠 보여 줍니다. 뼈대의 `<...>` 자리를 비워 두면 검사에서 잡힙니다.
 - `export`는 원고 옆에 `article-ieee-software-날짜-시간` 폴더를 새로 만듭니다. Word가 없으면 `--docx-only`를 붙이세요.
 - 다른 매체는 `--venue ist`처럼 지정합니다. `check`는 11개 매체 모두 그 매체의 규칙(초록·키워드 수, 구조화 초록, highlights, 단어 수, 필수 선언 섹션)으로 검사합니다. `--repo`(라이선스, 재현 스크립트), `--pdf`(참고문헌 전 본문 쪽수), `--tex`(공식 LaTeX 템플릿)를 주면 원고 밖 요건도 자동 확인합니다. `export`는 IEEE 2곳과 JOSS만 지원하고, 나머지는 각 안내 문서대로 DOCX나 PDF를 준비합니다. 전체 기계용 보고서가 필요하면 `--json`을 붙입니다.
-- macOS는 `python` 대신 `python3`을 씁니다. 먼저 `python -m pip install -r requirements.txt`로 문서 패키지를 설치합니다.
+- macOS에서는 `python3`을 사용합니다. 문서 출력용 패키지는 [실행 환경](#실행-환경)을 참고해 프로젝트 가상환경에 설치하세요.
 
 원고 작업의 자세한 흐름은 [빠른 시작 문서](references/quickstart.md)에 있습니다.
 
@@ -116,7 +131,43 @@ python scripts/scholar.py verify "../분류 실험" --python-experiment cuda
 - `start`, `step`, `run`, `verify` 모두 저장한 장치와 같은 옵션이 필요합니다. CUDA를 사용할 수 없으면 중단합니다. **오프라인 검산도 생성된 두 프로그램을 다시 실행하며 CUDA에서는 재학습합니다.** 검산에는 검색·Codex 동의 옵션을 주지 않습니다. 생성 파일을 직접 실행하거나 가져오지 마세요.
 - 검산을 통과한 두 구현은 `scholar/experiment.py`와 `scholar/replicate.py`로 남습니다. `experiment(data_path, device)`는 CSV 경로나 `None`을 받아 CPU에서는 지표 딕셔너리, CUDA에서는 지표와 학습한 `torch.nn.Module`을 반환합니다. CUDA는 시드 42, 같은 분할·모델·학습 순서를 지정하고 평가 지표를 서로 다른 방식으로 계산합니다. 같은 시드의 일치만으로 다른 분할에서도 성능이 유지된다고 판단할 수 없습니다.
 - `scholar/results.json`의 `attempts`에서 실행 환경과 지표, CUDA 학습의 갱신 횟수·파라미터 수를 확인하세요. CUDA 검산을 통과한 가중치는 `scholar/model.safetensors`로 보관하고 SHA-256으로 대조합니다. 가중치, 로컬 장치 정보와 오류 로그는 Codex에 보내지 않습니다.
-- 프로그램 하나당 최대 600초, 프로세스 한 개, 커밋 메모리 12 GiB를 허용합니다. PyTorch CUDA 메모리 할당기는 첫 GPU 메모리의 40%를 사용 한도로 설정합니다. 학습 결과는 밀집 텐서 기준 최대 512 MiB입니다. 모델 생성에는 외부 파일이나 네트워크가 필요 없는 코드를 사용하세요.
+- 기본 모드는 한 프로세스에서 프로그램당 10분, 커밋 메모리 12 GiB를 허용합니다. 더 긴 CUDA 실험은 아래 설정을 선택하세요.
+
+#### 장시간 학습과 멀티 GPU
+
+Windows x64 한 대에서 CUDA 학습에 `--training-hours N`을 지정하면 아래 확장 설정을 사용합니다. 실행 시간은 **프로그램 하나를 한 번 실행할 때의 상한**입니다. 논문 연구에서는 실험과 검산을 따로 실행하므로 24시간을 지정하면 한 번의 대조에 최대 48시간이 걸릴 수 있습니다. 코드 교정 후 재시도와 오프라인 재학습에는 별도의 시간이 듭니다.
+
+| 설정 | 기본 CUDA | 확장 CUDA |
+| --- | --- | --- |
+| 실행 시간 | 10분 | `--training-hours` 1~168시간, 정수 |
+| 각 GPU의 PyTorch 메모리 할당 한도 | 40% | `--gpu-memory-percent` 1~100%, 기본 85% |
+| GPU 선택 | 첫 장치 | `--gpu-ids` 기본 `0`, 여러 개면 `0,1`처럼 순서대로 지정 |
+| 프로세스 커밋 메모리 | 12 GiB | 64 GiB |
+| 최종 가중치 | 512 MiB | 32 GiB |
+| 재개용 체크포인트 | 지원하지 않음 | 구현별 최신 한 개, 최대 48 GiB |
+
+`--gpu-memory-percent`와 `--gpu-ids`는 `--training-hours`와 함께만 사용합니다. 장치 ID는 0~31의 중복 없는 정수입니다. 요청한 GPU가 없으면 실행을 거부합니다. 할당 한도와 실제 사용량은 다를 수 있습니다. 다른 작업과 CUDA 런타임이 쓸 메모리, 가중치와 체크포인트를 저장할 디스크 공간도 남겨 두세요.
+
+**내 코드로 실행하기** · 위의 CUDA 환경을 설치한 뒤 선택한 장치를 확인하고 [데이터 병렬 예제](examples/cuda_training.py)를 실행합니다. 아래는 GPU 두 장이 있는 PC용 예시입니다. 한 장이면 세 명령 모두 `--gpu-ids 0`으로 바꾸세요.
+
+```powershell
+python scripts/setup_experiments.py --check --device cuda --training-hours 24 --gpu-memory-percent 85 --gpu-ids 0,1
+python scripts/python_experiment.py run examples/cuda_training.py "../학습 결과" --device cuda --training-hours 24 --gpu-memory-percent 85 --gpu-ids 0,1
+python scripts/python_experiment.py verify examples/cuda_training.py "../학습 결과" --device cuda --training-hours 24 --gpu-memory-percent 85 --gpu-ids 0,1
+```
+
+**논문 연구에 적용하기** · 새 v3 연구에서 `--python-experiment cuda`에 같은 옵션을 붙입니다. 이 예시는 첫 GPU 한 장을 사용합니다. 실제 공개 데이터가 필요할 때만 `--allow-data`를 추가하세요.
+
+```powershell
+python scripts/research.py init "../장기 연구" --question "합성 분류 표본으로 신경망을 훈련하고 분리한 평가 표본에서 선형 기준선과 정확도를 비교해 줘."
+python scripts/scholar.py run "../장기 연구" --paper-limit 10 --allow-codex --allow-search --allow-full-text --python-experiment cuda --training-hours 24 --gpu-memory-percent 85 --gpu-ids 0
+python scripts/scholar.py verify "../장기 연구" --python-experiment cuda --training-hours 24 --gpu-memory-percent 85 --gpu-ids 0
+```
+
+- **병렬 방식** · `model = TRAINING.parallelize(model)`은 PyTorch DataParallel로 배치를 나눕니다. 각 GPU에 모델 복제본이 들어가야 합니다. 모델 자체를 나누려면 [모델 분할 예제](examples/cuda_model_parallel.py)처럼 `TRAINING.devices`에 있는 로컬 장치에 계층을 직접 배치하고 중간 텐서를 전달하세요. 한 호스트의 격리 프로세스 하나를 사용하며 DDP와 여러 호스트에 걸친 실행은 지원하지 않습니다.
+- **저장** · `TRAINING.restore(model, optimizer)`로 완료한 갱신 횟수(처음엔 0)를 읽습니다. 학습 중 `TRAINING.save(step, model, optimizer)`를 주기적으로 호출하되 재개 후 최소 한 번은 갱신할 수 있도록 마지막 단계 전까지만 저장합니다. 체크포인트는 모델·옵티마이저·기본 난수 상태를 포함해 최대 48 GiB입니다. 학습률 스케줄러나 GradScaler를 쓰면 두 호출에 `scheduler=`나 `scaler=`를 함께 전달하세요.
+- **재개** · Ctrl+C 또는 시간 초과 뒤 코드와 입력을 그대로 두고 **같은 `run` 명령**을 실행하세요. 논문 연구는 `scholar/.training/`, 단독 실행은 결과 폴더 옆 `.<결과 폴더명>.training/`에 구현별 최신 `progress.safetensors` 한 개를 보관하고 완료 후 정리합니다. 저장 이후의 작업은 다시 계산합니다.
+- **검산** · 시작·재개·검산은 시간, 메모리 비율, 장치 ID와 순서가 모두 일치해야 합니다. 논문 연구는 `scholar.json`의 `training_budget`과 `scholar/results.json`의 실행별 `runtime`, `training`을 대조하세요. `verify`는 처음부터 다시 학습해 지표와 최종 가중치 해시를 확인합니다. 멀티 GPU 명령은 사용 예시입니다. 아래 Wine 연구는 단일 GPU로 실행했습니다.
 
 [UCI Wine](https://archive.ics.uci.edu/dataset/109/wine) 연구 한 건에서 공개 본문 5편을 검토하고 Codex 요청 10회로 원고 교정까지 마쳤습니다. Windows 11, RTX 3090 Ti, PyTorch 2.14.1에서 142행으로 신경망을 100단계 학습했습니다. 별도로 둔 36행에서 신경망은 36개, 학습 표본의 최빈 품종을 고른 기준선은 14개를 맞혔습니다. 이 결과는 한 분할과 시드에 한정됩니다. 직접 집계와 혼동행렬의 결과가 같았고 재학습한 가중치의 SHA-256도 일치했습니다.
 
@@ -154,7 +205,7 @@ v1에서는 초록 4건을 인용했지만 원논문을 놓쳤습니다. v2에�
 
 ### 이전 기록의 오프라인 검산
 
-Think Tank 루트에서 `python scripts/scholar.py verify PROJECT`에 원래 연구 폴더를 지정하면 재검산할 수 있습니다. v1 호환은 `6d0d153`의 정확한 도구 해시 조합과 재계산 결과가 일치할 때만 적용합니다. 이전 v2 발췌 방식은 `d77d6bc`의 14개 도구 해시가 모두 일치하고 `review_sources`에 `body_mode`가 없는 `completed` 기록만 검산할 수 있습니다. 이때는 당시 모델에 제공한 범위로 인용을 대조합니다. 이 호환 경로로 실행하거나 재개할 수 없습니다.
+Think Tank 루트에서 `python scripts/scholar.py verify PROJECT`에 원래 연구 폴더를 지정하면 재검산할 수 있습니다. Python 실험은 처음 선택한 `--python-experiment`와 학습 옵션이 필요합니다. 예전 `b6c9372`의 Wine 연구는 17개 스크립트 해시 조합을 확인하며 `--python-experiment cuda`만 추가합니다. v1 호환은 `6d0d153`의 정확한 도구 해시 조합과 재계산 결과가 일치할 때만 적용합니다. 이전 v2 발췌 방식은 `d77d6bc`의 14개 도구 해시가 모두 일치하고 `review_sources`에 `body_mode`가 없는 `completed` 기록만 검산할 수 있습니다. 이때는 당시 모델에 제공한 범위로 인용을 대조합니다. 이 호환 경로로 실행하거나 재개할 수 없습니다.
 
 ## 자동 연구
 
@@ -311,14 +362,14 @@ docker @research scripts/autoresearch.py verify "/data/예제"
 
 ## 설치
 
-아래 `git clone` 명령은 기본 브랜치(`main`)를 설치합니다. 아직 병합되지 않은 PR을 사용하려면 해당 PR 커밋의 CI에서 만든 설치 ZIP을 사용하세요.
+스킬 호스트에 설치할 때도 연구 기능을 포함한 판본을 선택하세요. CLI만 쓰려면 [빠른 시작](#빠른-시작)의 저장소 한 곳에서 실행하면 됩니다. Windows GPU 학습은 로컬 설치가 필요합니다.
 
 ### Claude Code
 
 개인용 스킬 디렉터리에 설치하거나, 아래 Claude.ai용 ZIP의 `think-tank/` 폴더를 `~/.claude/skills/`에 풉니다. 한 프로젝트에서만 쓸 때는 `.claude/skills/`에 넣습니다.
 
 ```sh
-git clone https://github.com/andongmin94/think-tank.git "$HOME/.claude/skills/think-tank"
+git clone --branch research-workspace https://github.com/andongmin94/think-tank.git "$HOME/.claude/skills/think-tank"
 ```
 
 Windows PowerShell에서는 `$HOME` 대신 `$env:USERPROFILE`을 사용할 수 있습니다. Claude Code에서 `/think-tank https://github.com/owner/repository`로 호출합니다. 기존 설치본이 있으면 덮어쓰지 말고 변경 상태를 먼저 확인하세요.
@@ -334,7 +385,7 @@ ZIP에는 `think-tank/SKILL.md`와 기존 스크립트·참조·에셋만 들어
 기존 설치와 호출 방법은 그대로 유지합니다.
 
 ```powershell
-git clone https://github.com/andongmin94/think-tank.git "$env:USERPROFILE/.codex/skills/think-tank"
+git clone --branch research-workspace https://github.com/andongmin94/think-tank.git "$env:USERPROFILE/.codex/skills/think-tank"
 Set-Location "$env:USERPROFILE/.codex/skills/think-tank"
 ```
 
@@ -405,9 +456,10 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 
 | 작업 | 필요한 환경 |
 | --- | --- |
-| 로컬 연구 CLI | Python 3.11 이상과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
+| 로컬 수치 연구 CLI | Python 3.11 이상과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
 | 선택형 Codex 자율 연구 | 위 환경과 ChatGPT 계정으로 로그인한 Codex CLI, 사용자 전송 승인. 검산은 오프라인 |
 | 문헌 검색부터 초안 작성까지 | Python 3.11 이상, 로그인한 Codex CLI, 공개 검색·본문 조사 승인과 선택형 데이터 승인. 검산은 오프라인 |
+| 직접 작성하거나 생성한 Python 실험 | Windows x64, `uv`, 프로젝트 전용 Python과 패키지. CUDA 학습은 호환되는 NVIDIA GPU와 드라이버 필요 |
 | 대화형 연구·집필 | Claude 또는 Codex와 해당 연구에 필요한 자료에 대한 접근 |
 | 저장소 URL 자료 보존 | 설치된 Git과 대상 GitHub 저장소 읽기 권한; 프로젝트 코드 실행 없음 |
 | 파일 도구 | PC에 설치된 로컬 Python(`PATH`의 `python`, macOS는 `python3`). 3.15 기준으로 개발·테스트하며 3.11 이상 지원. 문서 처리 의존성은 [requirements.txt](requirements.txt) 참조 |
@@ -416,7 +468,7 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 | JOSS 소스 검사·출력 | Python, Pandoc, 기존 서지 파서. Word 불필요; 공식 PDF는 별도 Inara 환경에서 검증 |
 | EMSE·SPE·SCP·JSS·IST / MLOSS·ASE·JStatSoft | 앞의 다섯 곳은 편집용 DOCX, 뒤의 세 곳은 공식 스타일로 컴파일한 PDF를 준비해 `bundle`에 포함 |
 
-도구는 PC에 설치된 로컬 Python으로 실행합니다. 다른 관리형 인터프리터로 바꾸지 않습니다. 문서 출력에 필요한 패키지가 없을 때만 그 로컬 Python에 의존성을 설치하거나, 같은 Python으로 만든 작업용 가상환경을 씁니다. 제공되는 런타임과 기존 도구를 먼저 확인하고, 전역 설치나 Word 설치를 자동으로 수행하지 않습니다. Claude.ai의 네트워크·설치 권한은 계정 설정에 따라 다릅니다. [호스트별 설치·실행 범위](references/runtime.md)를 확인하세요.
+문서 패키지가 필요하면 저장소에서 프로젝트 가상환경을 활성화한 뒤 아래 명령을 실행하세요. [격리 Python 실험](#windows에서-python-실험과-gpu-학습-선택하기)은 전용 설치 명령을 사용합니다. Claude.ai의 네트워크·설치 권한은 계정 설정에 따라 다릅니다. [호스트별 설치·실행 범위](references/runtime.md)를 확인하세요.
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -428,9 +480,9 @@ python -m pip install -r requirements.txt
 
 **Think Tank**는 이 저장소의 연구·집필 스킬입니다. 호출명은 `$think-tank`, 설치 폴더는 `think-tank`입니다. 연구 질문과 실험 설계는 분야에 관계없이 시작할 수 있고, 매체별 원고 지원은 위 소프트웨어 연구 논문 11개 매체에 적용됩니다.
 
-**[Paper Factory](https://github.com/andongmin94/paper-factory)**는 별도 저장소의 데스크톱 앱입니다. 수동 분석은 Think Tank의 `scripts/research.py`, 자율 실험과 판단은 `scripts/autoresearch.py`가 맡습니다.
+**[Paper Factory](https://github.com/andongmin94/paper-factory)**는 별도 저장소의 데스크톱 앱입니다. 수동 분석은 Think Tank의 `scripts/research.py`, 수치 연구는 `scripts/autoresearch.py`, 문헌 조사와 Python·GPU 연구는 `scripts/scholar.py`가 맡습니다.
 
-기존 스킬 저장소는 [`andongmin94/think-tank`](https://github.com/andongmin94/think-tank)로 개명했으며, 구현과 Git 이력을 유지합니다. 아래 설치 명령은 Think Tank 저장소를 `think-tank` 스킬 폴더에 설치합니다. 과거 `docs/*verification*` 기록과 기존 연구 산출물은 당시의 기록으로 보존합니다. 이전 호출명을 위한 별칭이나 자동 마이그레이션은 제공하지 않습니다.
+기존 스킬 저장소는 [`andongmin94/think-tank`](https://github.com/andongmin94/think-tank)로 개명했으며, 구현과 Git 이력을 유지합니다. 과거 `docs/*verification*` 기록과 기존 연구 산출물은 당시의 기록으로 보존합니다. 이전 호출명을 위한 별칭이나 자동 마이그레이션은 제공하지 않습니다.
 
 ## 개발과 상세 문서
 
