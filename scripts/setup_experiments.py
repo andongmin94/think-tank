@@ -66,11 +66,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
     parser.add_argument("--check", action="store_true", help="Probe the existing runtime without installing anything")
+    experiments.add_training_args(parser)
     args = parser.parse_args()
     try:
+        budget = experiments.training_budget(args, args.device)
         if not args.check:
             install(args.device)
-        print(json.dumps(experiments.probe(args.device)))
+        print(json.dumps(experiments.probe(args.device, budget)))
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Python 실험 환경 준비 실패. {exc}\n")
 

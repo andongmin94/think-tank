@@ -7,6 +7,7 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import time
 import uuid
 
 from _publication_files import ensure_unlinked
@@ -16,6 +17,25 @@ ROOT = Path(__file__).absolute().parents[1]
 VERSION = "3.12.16"
 TIMEOUT = 600
 MEMORY = 12 * 1024**3
+TRAINING_MEMORY = 64 * 1024**3
+
+
+def max_seconds(device, budget):
+    if budget is None:
+        return TIMEOUT
+    if device != "cuda":
+        raise ValueError("장시간 학습 옵션은 CUDA Python에서만 사용할 수 있습니다.")
+    if not isinstance(budget, dict) or set(budget) != {"hours", "gpu_memory_percent", "gpu_ids"}:
+        raise ValueError("장시간 학습 설정이 올바르지 않습니다.")
+    hours, percent, ids = budget["hours"], budget["gpu_memory_percent"], budget["gpu_ids"]
+    if type(hours) is not int or not 1 <= hours <= 168:
+        raise ValueError("--training-hours는 1~168 사이의 정수로 지정하세요.")
+    if type(percent) is not int or not 1 <= percent <= 100:
+        raise ValueError("--gpu-memory-percent는 1~100 사이의 정수로 지정하세요.")
+    if (not isinstance(ids, list) or not 1 <= len(ids) <= 32
+            or any(type(i) is not int or not 0 <= i <= 31 for i in ids) or len(ids) != len(set(ids))):
+        raise ValueError("--gpu-ids는 0~31 사이의 중복 없는 장치 ID를 쉼표로 구분하세요.")
+    return hours * 3600
 
 
 def interpreter():
@@ -153,12 +173,12 @@ def _profile(stack, kernel, advapi):
     return sid, _sid_text(stack, kernel, advapi, sid)
 
 
-def _job(stack, kernel):
+def _job(stack, kernel, memory):
     job = _ok(_api(kernel, "CreateJobObjectW", H, P, W)(None, None))
     stack.callback(kernel.CloseHandle, job)
     set_info = _api(kernel, "SetInformationJobObject", w.BOOL, H, c.c_int, P, D)
     # Kill on close, one process, bounded committed memory, no desktop UI or clipboard.
-    limits = _Limits(flags=0x2000 | 0x8 | 0x100, active=1, process_memory=MEMORY)
+    limits = _Limits(flags=0x2000 | 0x8 | 0x100, active=1, process_memory=memory)
     _ok(set_info(job, 9, c.byref(limits), c.sizeof(limits)))
     ui = D(0xff)
     _ok(set_info(job, 4, c.byref(ui), c.sizeof(ui)))
@@ -177,19 +197,34 @@ def _attributes(stack, kernel, security):
     return buf
 
 
-def _environment(python, output, device):
+def _environment(python, output, device, budget=None):
+    visible = ",".join(map(str, budget["gpu_ids"])) if budget else "0"
     system = os.environ["SystemRoot"]
     env = {"SystemRoot": system, "WINDIR": system, "PATH": str(python.parent) + ";" + system + r"\System32",
            "USERPROFILE": str(output), "LOCALAPPDATA": str(output), "APPDATA": str(output),
            "TMP": str(output), "TEMP": str(output), "HOME": str(output),
            "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
            "NUMEXPR_NUM_THREADS": "1", "CUBLAS_WORKSPACE_CONFIG": ":4096:8", "CUDA_CACHE_DISABLE": "1",
-           "CUDA_VISIBLE_DEVICES": "0" if device == "cuda" else "-1"}
+           "CUDA_VISIBLE_DEVICES": visible if device == "cuda" else "-1"}
     items = sorted(env.items(), key=lambda pair: pair[0].upper())
     return c.create_unicode_buffer("".join(key + "=" + val + "\0" for key, val in items) + "\0")
 
 
-def _wait(kernel, advapi, job, proc, timeout):
+def consume_pause(root):
+    """Only a fixed empty host-side marker can request a pause during the current attempt."""
+    path = root / "pause.request"
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    ensure_unlinked(path)
+    if not path.is_file() or info.st_size or info.st_nlink != 1:
+        raise ValueError("학습 일시정지 요청 파일이 올바르지 않습니다.")
+    path.unlink()
+    return True
+
+
+def _wait(kernel, advapi, job, proc, timeout, slot):
     close = kernel.CloseHandle
     wait = _api(kernel, "WaitForSingleObject", D, H, D)
     try:
@@ -205,9 +240,17 @@ def _wait(kernel, advapi, job, proc, timeout):
             close(token)
         if _api(kernel, "ResumeThread", D, H)(proc.thread) == 0xffffffff:
             raise c.WinError(c.get_last_error())
-        status = wait(proc.process, timeout * 1000)
-        if status == 258:
-            raise TimeoutError("격리 실험 실행 시간이 초과되었습니다.")
+        # Periodically return to Python so Ctrl+C can interrupt a multi-hour run.
+        end = time.monotonic() + timeout
+        while True:
+            remaining = end - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("격리 실험 실행 시간이 초과되었습니다.")
+            status = wait(proc.process, max(1, min(500, int(remaining * 1000))))
+            if status != 258:
+                break
+            if slot is not None and consume_pause(slot.parent):
+                raise ValueError("학습을 일시정지했습니다. 재개 시 마지막 체크포인트가 없으면 처음부터 학습합니다.")
         if status:
             raise c.WinError(c.get_last_error())
         exit_code = D()
@@ -221,14 +264,20 @@ def _wait(kernel, advapi, job, proc, timeout):
         close(proc.process)
 
 
-def run(folder, device, *, timeout=TIMEOUT):
+def run(folder, device, *, timeout=None, budget=None, slot=None):
     """Run the staged worker, never a command from a project or a user's installed Python."""
+    limit = max_seconds(device, budget)
+    timeout = limit if timeout is None else timeout
+    if device not in ("cpu", "cuda") or type(timeout) is not int or not 1 <= timeout <= limit:
+        raise ValueError("허용되지 않은 장치 또는 시간 제한입니다.")
+    if slot is not None:
+        ensure_unlinked(slot)
+        if not budget or not slot.is_dir():
+            raise ValueError("장시간 학습 체크포인트 경로가 잘못되었습니다.")
     python = interpreter()
     output = folder / "out"
     ensure_unlinked(output)
     output.mkdir()
-    if device not in ("cpu", "cuda") or not 1 <= timeout <= TIMEOUT:
-        raise ValueError("허용되지 않은 장치 또는 시간 제한입니다.")
     kernel = c.WinDLL("kernel32", use_last_error=True)
     advapi = c.WinDLL("advapi32", use_last_error=True)
     _api(kernel, "CloseHandle", w.BOOL, H)
@@ -236,7 +285,9 @@ def run(folder, device, *, timeout=TIMEOUT):
         sid, sid_text = _profile(stack, kernel, advapi)
         _acl(folder, sid_text, "RX")
         _acl(output, sid_text, "M")
-        job = _job(stack, kernel)
+        if slot is not None:
+            _acl(slot, sid_text, "M")
+        job = _job(stack, kernel, TRAINING_MEMORY if budget else MEMORY)
         read = _Capability(_read_capability(stack, kernel), 4)
         security = _Security(sid=sid, capabilities=c.addressof(read), count=1)
         attributes = _attributes(stack, kernel, security)
@@ -250,5 +301,5 @@ def run(folder, device, *, timeout=TIMEOUT):
         # Suspended until job assignment and container token verification. No inherited handles.
         flags = 0x00000004 | 0x00000400 | 0x00080000 | 0x08000000
         _ok(create(str(python), c.create_unicode_buffer(cmd), None, None, False, flags,
-                   _environment(python, output, device), str(output), c.byref(info), c.byref(proc)))
-        return _wait(kernel, advapi, job, proc, timeout)
+                   _environment(python, output, device, budget), str(output), c.byref(info), c.byref(proc)))
+        return _wait(kernel, advapi, job, proc, timeout, slot)

@@ -10,7 +10,7 @@ from _publication_files import digest_file, ensure_unlinked
 import _scholar_python as experiments
 
 
-def run(script, output, device, *, data=None, verify=False):
+def run(script, output, device, *, data=None, verify=False, budget=None):
     """Never execute code selected by a result file. The caller chooses the script every time."""
     ensure_unlinked(script)
     ensure_unlinked(output)
@@ -18,7 +18,8 @@ def run(script, output, device, *, data=None, verify=False):
         raise ValueError("128 KiB 이하의 .py 파일을 지정하세요.")
     raw = script.read_bytes()
     code = raw.decode("utf-8-sig")
-    inputs = {"code_sha256": sha256(raw).hexdigest(), "runtime": experiments.preflight(device)}
+    runtime = experiments.preflight(device, budget) if budget is not None else experiments.preflight(device)
+    inputs = {"code_sha256": sha256(raw).hexdigest(), "runtime": runtime}
     csv = None
     if data is not None:
         ensure_unlinked(data)
@@ -33,14 +34,16 @@ def run(script, output, device, *, data=None, verify=False):
         if (not isinstance(prior, dict) or any(prior.get(k) != inputs.get(k)
                 for k in ("code_sha256", "download_sha256", "runtime"))):
             raise ValueError("스크립트, 입력 데이터 또는 선택한 실행 환경이 다릅니다.")
-        if device == "cuda" and experiments._weights(model_path) != prior.get("model_sha256"):
+        if device == "cuda" and experiments._weights(model_path, budget) != prior.get("model_sha256"):
             raise ValueError("저장한 모델 가중치가 변경되었습니다.")
     elif output.exists():
         raise ValueError("새 결과 폴더를 지정하세요. 기존 폴더는 덮어쓰지 않습니다.")
 
-    with tempfile.TemporaryDirectory(prefix="tt-local-") as work:
+    pending = experiments.workspaces(output.with_name(f".{output.name}.training"), runtime, inputs,
+                                     ("experiment",), verify)
+    with pending as slots, tempfile.TemporaryDirectory(prefix="tt-local-") as work:
         folder = Path(work) / "job"
-        values = experiments._run(folder, inputs["runtime"], code, csv)
+        values = experiments._run(folder, runtime, code, csv, **({"slot": slots["experiment"]} if slots else {}))
         result = {**inputs, **values}
         if verify:
             if result != prior:
@@ -48,7 +51,7 @@ def run(script, output, device, *, data=None, verify=False):
         else:
             output.mkdir(parents=True)
             if device == "cuda":
-                experiments._keep_weights(folder, model_path, result["model_sha256"], False)
+                experiments._keep_weights(folder, model_path, result["model_sha256"], False, budget)
             with result_path.open("x", encoding="utf8", newline="\n") as stream:
                 json.dump(result, stream, ensure_ascii=False, indent=2, allow_nan=False)
                 stream.write("\n")
@@ -62,10 +65,11 @@ def main():
     parser.add_argument("output", type=Path, help="New output directory for run, existing directory for verify")
     parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
     parser.add_argument("--csv", type=Path, help="Single explicit input, staged as a read-only copy")
+    experiments.add_training_args(parser)
     args = parser.parse_args()
     try:
         report = run(args.script.absolute(), args.output.absolute(), args.device, data=args.csv,
-                     verify=args.action == "verify")
+                     verify=args.action == "verify", budget=experiments.training_budget(args, args.device))
         print(json.dumps({"action": args.action, **report}))
     except (OSError, ValueError, RecursionError) as exc:
         parser.exit(1, f"로컬 Python 실험 실패. {exc}\n")

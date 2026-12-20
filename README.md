@@ -14,10 +14,10 @@
 
 ## 빠른 시작
 
-Python 3.11 이상을 사용합니다. 아래 명령은 PowerShell에서 연구 기능이 포함된 브랜치를 받습니다. 이미 해당 버전이 있으면 Think Tank 루트에서 바로 시작하세요.
+Python 3.11 이상을 사용합니다. 처음에는 PowerShell에서 아래 명령으로 저장소를 받습니다. 기존 설치본은 `main`에서 `git pull --ff-only`로 업데이트하세요.
 
 ```powershell
-git clone --branch research-workspace https://github.com/andongmin94/think-tank.git
+git clone --branch main https://github.com/andongmin94/think-tank.git
 Set-Location think-tank
 ```
 
@@ -164,10 +164,39 @@ python scripts/scholar.py run "../장기 연구" --paper-limit 10 --allow-codex 
 python scripts/scholar.py verify "../장기 연구" --python-experiment cuda --training-hours 24 --gpu-memory-percent 85 --gpu-ids 0
 ```
 
-- **병렬 방식** · `model = TRAINING.parallelize(model)`은 PyTorch DataParallel로 배치를 나눕니다. 각 GPU에 모델 복제본이 들어가야 합니다. 모델 자체를 나누려면 [모델 분할 예제](examples/cuda_model_parallel.py)처럼 `TRAINING.devices`에 있는 로컬 장치에 계층을 직접 배치하고 중간 텐서를 전달하세요. 한 호스트의 격리 프로세스 하나를 사용하며 DDP와 여러 호스트에 걸친 실행은 지원하지 않습니다.
+- **병렬 방식** · `model = TRAINING.parallelize(model)`은 PyTorch DataParallel로 배치를 나눕니다. 각 GPU에 모델 복제본이 들어가야 합니다. 배치가 모든 GPU에 분배되도록 장치 수의 배수로 넉넉히 지정하세요. 모델 자체를 나누려면 [모델 분할 예제](examples/cuda_model_parallel.py)처럼 `TRAINING.devices`에 있는 로컬 장치에 계층을 직접 배치하고 중간 텐서를 전달하세요. 한 호스트의 격리 프로세스 하나를 사용하며 DDP와 여러 호스트에 걸친 실행은 지원하지 않습니다.
 - **저장** · `TRAINING.restore(model, optimizer)`로 완료한 갱신 횟수(처음엔 0)를 읽습니다. 학습 중 `TRAINING.save(step, model, optimizer)`를 주기적으로 호출하되 재개 후 최소 한 번은 갱신할 수 있도록 마지막 단계 전까지만 저장합니다. 체크포인트는 모델·옵티마이저·기본 난수 상태를 포함해 최대 48 GiB입니다. 학습률 스케줄러나 GradScaler를 쓰면 두 호출에 `scheduler=`나 `scaler=`를 함께 전달하세요.
-- **재개** · Ctrl+C 또는 시간 초과 뒤 코드와 입력을 그대로 두고 **같은 `run` 명령**을 실행하세요. 논문 연구는 `scholar/.training/`, 단독 실행은 결과 폴더 옆 `.<결과 폴더명>.training/`에 구현별 최신 `progress.safetensors` 한 개를 보관하고 완료 후 정리합니다. 저장 이후의 작업은 다시 계산합니다.
+- **재개** · Ctrl+C 또는 시간 초과 뒤 코드와 입력을 그대로 두고 **같은 `run` 명령**을 실행하세요. 논문 연구는 `scholar/.training/`, 단독 실행은 결과 폴더 옆 `.<결과 폴더명>.training/`에 구현별 최신 `progress.safetensors` 한 개를 보관하고 완료 후 정리합니다. 저장 이후의 작업은 다시 계산합니다. 저장하지 않은 프로그램은 처음부터 다시 시작합니다. Paper Factory에서는 실행 중 **학습 일시정지**를 누를 수 있습니다.
 - **검산** · 시작·재개·검산은 시간, 메모리 비율, 장치 ID와 순서가 모두 일치해야 합니다. 논문 연구는 `scholar.json`의 `training_budget`과 `scholar/results.json`의 실행별 `runtime`, `training`을 대조하세요. `verify`는 처음부터 다시 학습해 지표와 최종 가중치 해시를 확인합니다. 멀티 GPU 명령은 사용 예시입니다. 아래 Wine 연구는 단일 GPU로 실행했습니다.
+
+**실제로 확인한 범위**
+
+Windows x64, RTX 3090 Ti 한 장, PyTorch 2.14.1에서 서로 다른 합성 실험으로 시간과 모델 크기를 각각 검사했습니다.
+
+| 검사 | 측정 결과 |
+| --- | --- |
+| 연속 학습 | 85% 한도에서 615초 동안 386,800회 갱신했습니다. |
+| [10억 파라미터 예제](examples/cuda_billion.py) | 선형층 가중치 1,006,632,960개를 SGD로 3회 갱신했습니다. PyTorch 최대 할당량은 11.32 GiB(장치의 47.2%), 최종 가중치는 3.75 GiB입니다. |
+| 중단과 재개 | AdamW·드롭아웃·학습률 스케줄러를 사용해 40회에서 중단하고 120회까지 이어 갔습니다. 처음부터 다시 학습한 지표와 가중치 해시가 일치했습니다. |
+| 여러 GPU | 장치 순서, 할당 한도, 장치별 역전파 확인과 없는 장치 거부를 검사했습니다. 물리 GPU 두 장의 동시 실행과 성능은 아직 확인하지 않았습니다. |
+
+<details>
+<summary>직접 검사하기</summary>
+
+10억 파라미터 예제는 실행과 저장 용량을 확인하는 소규모 반복 시험입니다. 위 구성에서 시작 시 GPU 여유 메모리가 16 GiB 이상이었습니다. 체크포인트 약 7.5 GiB와 최종 가중치, 임시 출력이 함께 저장될 수 있으니 디스크 여유도 확인하세요.
+
+```powershell
+python scripts/python_experiment.py run examples/cuda_billion.py "../모델 크기 검사" --device cuda --training-hours 1 --gpu-memory-percent 55 --gpu-ids 0
+```
+
+GPU가 두 장 이상인 PC에서는 CUDA 실행 환경과 개발용 `pytest`를 준비한 뒤 다음 명령으로 데이터 병렬과 모델 분할을 각각 학습하고 처음부터 검산할 수 있습니다. `THINK_TANK_TEST_GPU_IDS`를 설정하지 않으면 이 두 검사는 건너뜁니다.
+
+```powershell
+$env:THINK_TANK_TEST_GPU_IDS = "0,1"
+python -m pytest -q tests/test_training.py -k real_multiple_gpus
+```
+
+</details>
 
 [UCI Wine](https://archive.ics.uci.edu/dataset/109/wine) 연구 한 건에서 공개 본문 5편을 검토하고 Codex 요청 10회로 원고 교정까지 마쳤습니다. Windows 11, RTX 3090 Ti, PyTorch 2.14.1에서 142행으로 신경망을 100단계 학습했습니다. 별도로 둔 36행에서 신경망은 36개, 학습 표본의 최빈 품종을 고른 기준선은 14개를 맞혔습니다. 이 결과는 한 분할과 시드에 한정됩니다. 직접 집계와 혼동행렬의 결과가 같았고 재학습한 가중치의 SHA-256도 일치했습니다.
 
@@ -362,14 +391,14 @@ docker @research scripts/autoresearch.py verify "/data/예제"
 
 ## 설치
 
-스킬 호스트에 설치할 때도 연구 기능을 포함한 판본을 선택하세요. CLI만 쓰려면 [빠른 시작](#빠른-시작)의 저장소 한 곳에서 실행하면 됩니다. Windows GPU 학습은 로컬 설치가 필요합니다.
+CLI만 쓰려면 [빠른 시작](#빠른-시작)의 저장소 한 곳에서 실행하면 됩니다. Windows GPU 학습은 로컬 설치가 필요합니다.
 
 ### Claude Code
 
 개인용 스킬 디렉터리에 설치하거나, 아래 Claude.ai용 ZIP의 `think-tank/` 폴더를 `~/.claude/skills/`에 풉니다. 한 프로젝트에서만 쓸 때는 `.claude/skills/`에 넣습니다.
 
 ```sh
-git clone --branch research-workspace https://github.com/andongmin94/think-tank.git "$HOME/.claude/skills/think-tank"
+git clone --branch main https://github.com/andongmin94/think-tank.git "$HOME/.claude/skills/think-tank"
 ```
 
 Windows PowerShell에서는 `$HOME` 대신 `$env:USERPROFILE`을 사용할 수 있습니다. Claude Code에서 `/think-tank https://github.com/owner/repository`로 호출합니다. 기존 설치본이 있으면 덮어쓰지 말고 변경 상태를 먼저 확인하세요.
@@ -385,7 +414,7 @@ ZIP에는 `think-tank/SKILL.md`와 기존 스크립트·참조·에셋만 들어
 기존 설치와 호출 방법은 그대로 유지합니다.
 
 ```powershell
-git clone --branch research-workspace https://github.com/andongmin94/think-tank.git "$env:USERPROFILE/.codex/skills/think-tank"
+git clone --branch main https://github.com/andongmin94/think-tank.git "$env:USERPROFILE/.codex/skills/think-tank"
 Set-Location "$env:USERPROFILE/.codex/skills/think-tank"
 ```
 

@@ -14,3 +14,8 @@ __pycache__/
 /.agents/
 /.playwright-cli/
 /%SystemDrive%/
+
+# Local model weights and resumable training state
+*.safetensors
+.training/
+.*.training/
