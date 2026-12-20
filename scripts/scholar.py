@@ -389,7 +389,7 @@ def execute(project, args):
     verify = args.command == "verify"
     if not verify and not (args.allow_codex and args.allow_search):
         raise ValueError("질문·공개 근거·생성 자료의 Codex 전송과 OpenAlex·Crossref 검색에 동의할 때만 "
-                         "--allow-codex --allow-search를 사용하세요. 새 연구는 Europe PMC·PMC 본문 조사에 "
+                         "--allow-codex --allow-search를 사용하세요. 새 연구는 Europe PMC·PMC와 arXiv 본문 조사에 "
                          "--allow-full-text가 필요합니다. UCI·Zenodo 검색과 Codex에 자료 설명·표본 전송은 "
                          "--allow-data로 선택하세요. 질문에서 민감한 정보는 빼세요.")
     question = research.read_project(project / "research.json")["question"]
@@ -432,7 +432,7 @@ def main(argv=None):
         if name != "verify":
             cmd.add_argument("--allow-codex", action="store_true", help="Share this question and study outputs with Codex")
             cmd.add_argument("--allow-search", action="store_true", help="Send search terms to OpenAlex and Crossref")
-            cmd.add_argument("--allow-full-text", action="store_true", help="Trace citations and read licensed Europe PMC/PMC text")
+            cmd.add_argument("--allow-full-text", action="store_true", help="Trace citations and read licensed Europe PMC/PMC and arXiv full text")
             cmd.add_argument("--allow-data", action="store_true", help="Search UCI and Zenodo and share a small preview with Codex")
     args = parser.parse_args(argv)
     project = args.project.absolute()
