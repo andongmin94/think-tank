@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+from pathlib import Path
 import shutil
 import subprocess
 import sys
@@ -24,21 +25,29 @@ def install(device):
     if os.name != "nt" or sys.maxsize <= 2**32:
         raise ValueError("64비트 Windows에서 실행하세요.")
     root = sandbox.ROOT
-    runtime, packages = root / "python", root / "packages"
+    runtime = root / ".uv-python"
     ensure_unlinked(runtime)
-    ensure_unlinked(packages)
     uv = shutil.which("uv")
     if not uv:
         raise ValueError("공식 uv 프로그램을 먼저 설치하세요.")
-    command = [uv, "--no-config", "--no-cache"]
-    matches = list(runtime.glob("cpython-3.12.*-windows-x86_64-none/python.exe"))
-    if not matches:
-        subprocess.run([*command, "python", "install", "3.12", "--install-dir", str(runtime),
-                        "--no-bin", "--no-registry"], check=True)
-        matches = list(runtime.glob("cpython-3.12.*-windows-x86_64-none/python.exe"))
-    if len(matches) != 1:
-        raise ValueError("전용 CPython 3.12 x64 설치 위치를 확인하세요.")
-    ensure_unlinked(matches[0])
+    env = {**os.environ, "UV_PYTHON_DOWNLOADS": "manual", "UV_PYTHON_INSTALL_DIR": str(runtime),
+           "UV_LINK_MODE": "copy", "UV_NO_CACHE": "1", "UV_NO_CONFIG": "1"}
+
+    def run_uv(*args, **kwargs):
+        return subprocess.run([uv, *args], cwd=root, env=env, check=True, **kwargs)
+
+    if not (runtime / f"cpython-{sandbox.VERSION}-windows-x86_64-none" / "python.exe").is_file():
+        run_uv("python", "install", "--install-dir", str(runtime), "--no-bin", "--no-registry", sandbox.VERSION)
+    selected = run_uv("python", "find", "--managed-python", "--system", "--no-project", sandbox.VERSION,
+                      stdout=subprocess.PIPE, encoding="utf8").stdout.strip()
+    python = sandbox.interpreter()
+    if Path(selected).resolve() != python.resolve() or not python.resolve().is_relative_to(runtime.resolve()):
+        raise ValueError("프로젝트 .uv-python 아래에서 확인한 Python만 사용할 수 있습니다.")
+    venv = sandbox.environment(python, create=True)
+    if not venv.exists():
+        run_uv("venv", "--python", selected, venv.name)
+    venv = sandbox.environment(python)
+    packages = venv / "Lib" / "site-packages"
     # The CUDA wheel also runs CPU experiments. Never downgrade it on a CPU setup.
     if any(packages.glob("torch-2.14.1+cu130.dist-info")):
         device = "cuda"
@@ -48,9 +57,8 @@ def install(device):
     required = ["torch-2.14.1+" + tag]
     required.extend(spec.replace("-", "_").replace("==", "-") for spec in LIBRARIES)
     if not all((packages / (name + ".dist-info")).is_dir() for name in required):
-        subprocess.run([*command, "pip", "install", "--python", str(matches[0]), "--target", str(packages),
-                        "--link-mode", "copy", "--only-binary", ":all:", "--default-index", "https://pypi.org/simple",
-                        "torch @ " + wheel, *LIBRARIES], check=True)
+        run_uv("pip", "install", "--python", str(venv / "Scripts" / "python.exe"), "--only-binary", ":all:",
+               "--default-index", "https://pypi.org/simple", "torch @ " + wheel, *LIBRARIES)
     sandbox.allow_runtime_read()
 
 

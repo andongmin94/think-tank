@@ -52,7 +52,7 @@ def preflight(device):
     if device not in ("cpu", "cuda"):
         raise ValueError("장치는 cpu 또는 cuda로 지정하세요.")
     python = sandbox.interpreter()
-    packages = sandbox.ROOT / "packages"
+    packages = sandbox.environment(python) / "Lib" / "site-packages"
     versions = list(packages.glob("torch-*.dist-info"))
     if len(versions) != 1 or not (packages / "safetensors").is_dir():
         raise ValueError("실험용 PyTorch 또는 safetensors 설치를 확인하세요.")
@@ -91,7 +91,9 @@ import traceback
 out = Path.cwd()
 root = Path(__file__).parent
 device = sys.argv[1]
-sys.path.insert(0, str(Path(sys.executable).parents[2] / "packages"))
+venv = Path(sys.argv[2])
+sys.prefix = sys.exec_prefix = os.environ["VIRTUAL_ENV"] = str(venv)
+sys.path.insert(0, str(venv / "Lib" / "site-packages"))
 source = root / "experiment.py"
 data = root / "dataset.csv"
 read_data = False

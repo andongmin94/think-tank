@@ -103,7 +103,7 @@ Windows에서 [UCI Covertype](https://archive.ics.uci.edu/dataset/31/covertype)�
 
 ### Windows에서 Python 실험과 GPU 학습 선택하기
 
-Windows x64의 v3 연구에서 `--python-experiment cpu` 또는 `--python-experiment cuda`로 **생성된 Python 코드의 로컬 실행**을 허용할 수 있습니다. 실험은 네트워크 권한을 주지 않은 AppContainer와 Job Object 안에서 실행합니다. 설치 명령은 `uv`로 전용 Python 3.12와 패키지를 내려받아 Think Tank의 `.experiment/`에 둡니다. 이미 설치했다면 설치 명령에 `--check`를 붙여 환경만 검사할 수 있습니다. CUDA 환경에서도 CPU 실험이 가능합니다.
+Windows x64의 v3 연구에서 `--python-experiment cpu` 또는 `--python-experiment cuda`로 **생성된 Python 코드의 로컬 실행**을 허용할 수 있습니다. 실험은 네트워크 권한을 주지 않은 AppContainer와 Job Object 안에서 실행합니다. 설치는 Think Tank 루트에서 `uv` 자동 다운로드를 끄고 `.uv-python/` 안의 CPython 3.12.16 경로를 검증합니다. 패키지는 연결된 `.venv/`에만 설치합니다. 기존 환경이 다른 Python을 사용하면 덮어쓰지 않고 `.venv-3.12/`를 사용합니다. 이미 설치했다면 설치 명령에 `--check`를 붙여 환경만 검사할 수 있습니다. CUDA 환경에서도 CPU 실험이 가능합니다.
 
 ```sh
 python scripts/setup_experiments.py --device cuda
@@ -116,6 +116,9 @@ python scripts/scholar.py verify "../분류 실험" --python-experiment cuda
 - `start`, `step`, `run`, `verify` 모두 저장한 장치와 같은 옵션이 필요합니다. CUDA를 사용할 수 없으면 중단합니다. **오프라인 검산도 생성된 두 프로그램을 다시 실행하며 CUDA에서는 재학습합니다.** 검산에는 검색·Codex 동의 옵션을 주지 않습니다. 생성 파일을 직접 실행하거나 가져오지 마세요.
 - 검산을 통과한 두 구현은 `scholar/experiment.py`와 `scholar/replicate.py`로 남습니다. `experiment(data_path, device)`는 CSV 경로나 `None`을 받아 CPU에서는 지표 딕셔너리, CUDA에서는 지표와 학습한 `torch.nn.Module`을 반환합니다. CUDA는 시드 42, 같은 분할·모델·학습 순서를 지정하고 평가 지표를 서로 다른 방식으로 계산합니다. 같은 시드의 일치만으로 다른 분할에서도 성능이 유지된다고 판단할 수 없습니다.
 - `scholar/results.json`의 `attempts`에서 실행 환경과 지표, CUDA 학습의 갱신 횟수·파라미터 수를 확인하세요. CUDA 검산을 통과한 가중치는 `scholar/model.safetensors`로 보관하고 SHA-256으로 대조합니다. 가중치, 로컬 장치 정보와 오류 로그는 Codex에 보내지 않습니다.
+- 프로그램 하나당 최대 600초, 프로세스 한 개, 커밋 메모리 12 GiB를 허용합니다. PyTorch CUDA 메모리 할당기는 첫 GPU 메모리의 40%를 사용 한도로 설정합니다. 학습 결과는 밀집 텐서 기준 최대 512 MiB입니다. 모델 생성에는 외부 파일이나 네트워크가 필요 없는 코드를 사용하세요.
+
+[UCI Wine](https://archive.ics.uci.edu/dataset/109/wine) 연구 한 건에서 공개 본문 5편을 검토하고 Codex 요청 10회로 원고 교정까지 마쳤습니다. Windows 11, RTX 3090 Ti, PyTorch 2.14.1에서 142행으로 신경망을 100단계 학습했습니다. 별도로 둔 36행에서 신경망은 36개, 학습 표본의 최빈 품종을 고른 기준선은 14개를 맞혔습니다. 이 결과는 한 분할과 시드에 한정됩니다. 직접 집계와 혼동행렬의 결과가 같았고 재학습한 가중치의 SHA-256도 일치했습니다.
 
 #### 직접 작성한 실험만 실행하기
 

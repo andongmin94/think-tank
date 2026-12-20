@@ -44,11 +44,29 @@ def stub(monkeypatch, *, cuda=False, second=2):
     monkeypatch.setattr(runner, "_run", fake)
 
 
+def test_existing_environment_is_preserved_and_selected_python_is_local(tmp_path, monkeypatch):
+    monkeypatch.setattr(sandbox, "ROOT", tmp_path)
+    python = tmp_path / ".uv-python/python/python.exe"
+    (tmp_path / ".venv").mkdir()
+    (tmp_path / ".venv/pyvenv.cfg").write_text("home = C:/outside\n", encoding="utf8")
+    other = sandbox.environment(python, create=True)
+    assert other == tmp_path / ".venv-3.12"
+    (other / "Scripts").mkdir(parents=True)
+    (other / "Scripts/python.exe").touch()
+    with pytest.raises(ValueError):
+        sandbox.environment(python)
+    (other / "pyvenv.cfg").write_text(f"home = {python.parent}\ninclude-system-site-packages = false\n", encoding="utf8")
+    assert sandbox.environment(python) == other
+    assert (tmp_path / ".venv/pyvenv.cfg").read_text(encoding="utf8") == "home = C:/outside\n"
+
+
 def test_unavailable_device_never_changes_backend(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox, "ROOT", tmp_path)
     monkeypatch.setattr(sandbox, "interpreter", lambda: tmp_path / "cpython-3.12.16-windows-x86_64-none/python.exe")
-    (tmp_path / "packages/torch-2.14.1+cpu.dist-info").mkdir(parents=True)
-    (tmp_path / "packages/safetensors").mkdir()
+    monkeypatch.setattr(sandbox, "environment", lambda _: tmp_path / ".venv")
+    packages = tmp_path / ".venv/Lib/site-packages"
+    (packages / "torch-2.14.1+cpu.dist-info").mkdir(parents=True)
+    (packages / "safetensors").mkdir()
     assert runner.preflight("cpu") == CPU
     with pytest.raises(ValueError, match="CUDA"):
         runner.preflight("cuda")

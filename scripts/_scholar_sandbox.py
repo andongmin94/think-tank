@@ -12,7 +12,8 @@ import uuid
 from _publication_files import ensure_unlinked
 
 
-ROOT = Path(__file__).absolute().parents[1] / ".experiment"
+ROOT = Path(__file__).absolute().parents[1]
+VERSION = "3.12.16"
 TIMEOUT = 600
 MEMORY = 12 * 1024**3
 
@@ -20,13 +21,35 @@ MEMORY = 12 * 1024**3
 def interpreter():
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8:
         raise ValueError("격리 Python 실험에는 64비트 Windows와 64비트 Python이 필요합니다.")
-    ensure_unlinked(ROOT / "python")
-    ensure_unlinked(ROOT / "packages")
-    candidates = list((ROOT / "python").glob("cpython-3.12.*-windows-x86_64-none/python.exe"))
-    if len(candidates) != 1 or not (ROOT / "packages" / "torch").is_dir():
-        raise ValueError("실험 환경이 없습니다. Think Tank에서 python scripts/setup_experiments.py --device cpu 또는 cuda를 실행하세요.")
-    ensure_unlinked(candidates[0])
-    return candidates[0]
+    python = ROOT / ".uv-python" / f"cpython-{VERSION}-windows-x86_64-none" / "python.exe"
+    ensure_unlinked(python)
+    if not python.is_file():
+        raise ValueError("전용 Python이 없습니다. python scripts/setup_experiments.py --device cpu 또는 cuda를 실행하세요.")
+    return python
+
+
+def environment(python, *, create=False):
+    """Only a project venv based on the verified local interpreter is eligible."""
+    available = []
+    for name in (".venv", ".venv-3.12"):
+        env = ROOT / name
+        config = env / "pyvenv.cfg"
+        ensure_unlinked(config)
+        if not env.exists():
+            available.append(env)
+            continue
+        if config.is_file():
+            settings = dict(line.split(" = ", 1) for line in config.read_text(encoding="utf8").splitlines()
+                            if " = " in line)
+            home = settings.get("home")
+            if home and Path(home).resolve() == python.parent.resolve():
+                ensure_unlinked(env / "Scripts" / "python.exe")
+                ensure_unlinked(env / "Lib" / "site-packages")
+                if (env / "Scripts" / "python.exe").is_file() and settings.get("include-system-site-packages") == "false":
+                    return env
+    if create and available:
+        return available[0]
+    raise ValueError("기존 가상환경은 변경하지 않습니다. 전용 .venv 또는 .venv-3.12를 확인하세요.")
 
 
 # Only Windows x64. Use the Win32 types, so imports and pure validation also work off Windows.
@@ -113,7 +136,7 @@ def allow_runtime_read():
     advapi = c.WinDLL("advapi32", use_last_error=True)
     with ExitStack() as stack:
         sid = _sid_text(stack, kernel, advapi, _read_capability(stack, kernel))
-        for root in (python.parent, ROOT / "packages"):
+        for root in (python.parent, environment(python) / "Lib" / "site-packages"):
             _acl(root, sid, "RX")
 
 
@@ -219,7 +242,10 @@ def run(folder, device, *, timeout=TIMEOUT):
         attributes = _attributes(stack, kernel, security)
         info = _Startup(cb=c.sizeof(_Startup), attributes=c.addressof(attributes))
         proc = _Process()
-        cmd = subprocess.list2cmdline([str(python), "-I", "-S", "-B", "-X", "utf8", str(folder / "worker.py"), device])
+        # The Windows venv launcher spawns a second process. Use its exact base executable
+        # and explicitly supply only this environment's site-packages to the isolated worker.
+        cmd = subprocess.list2cmdline([str(python), "-I", "-S", "-B", "-X", "utf8", str(folder / "worker.py"),
+                                       device, str(environment(python))])
         create = _api(kernel, "CreateProcessW", w.BOOL, W, w.LPWSTR, P, P, w.BOOL, D, P, W, P, P)
         # Suspended until job assignment and container token verification. No inherited handles.
         flags = 0x00000004 | 0x00000400 | 0x00080000 | 0x08000000
