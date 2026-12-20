@@ -5,6 +5,7 @@ different grids. See NIST DLMF §§3.5(ii),(v) and Table 3.5.1.
 """
 
 import ast
+from itertools import pairwise
 import math
 import operator
 import re
@@ -121,18 +122,55 @@ def plan(question: str, atol: float) -> dict:
         "parameters": spec,
         "hypothesis": f"{expr}의 [{a:g}, {b:g}] 적분 추정치가 격자 세분과 교차 검산에서 안정된다.",
         "alternative": "같은 격자를 반복해 급격한 변화나 진동을 놓치면 다른 구적법의 추정치와 차이가 난다.",
-        "plan": "합성 심프슨법으로 간격을 줄이고, 변화량이 작아지면 다른 분할의 5점 가우스–르장드르법으로 검산한다. "
+        "plan": "내부 식의 부호가 바뀌는 지점을 찾아 구간을 나눈다. 합성 심프슨법으로 간격을 줄이고, 변화량이 작아지면 다른 분할의 5점 가우스–르장드르법으로 검산한다. "
                 "값이 어긋나거나 기여한 표본이 부족하면 격자를 바꾼다. size는 실험별 함수 평가 횟수다.",
         "stop_when": f"격자 세분 전후의 차이와 두 방법 간 차이가 각각 {atol:g} 이하일 때 멈춘다. "
                      "변수식은 가중 기여율 제곱합의 역수가 3 이상이어야 한다. 절댓값 적분 차이가 허용치와 "
-                     f"큰 쪽의 10%를 모두 넘으면 다시 측정한다. 심프슨법 최대 분할 수는 {_MAX_N}이다.",
+                     f"큰 쪽의 10%를 모두 넘으면 다시 측정한다. 심프슨법의 구간당 최대 분할 수는 {_MAX_N}이다.",
         "limitations": "유한 구간의 매끄러운 실함수에 대한 수치 추정이다. 두 공식의 일치가 참오차를 보증하지 않는다. "
                        "두 방법 모두 놓친 좁은 봉우리나 특이점이 있을 수 있다.",
     }
 
 
-def _evaluate(fn, a: float, b: float, n: int, check: bool):
-    """Return signed integral, weighted absolute mass and the number of evaluations."""
+def _intervals(expr: str, a: float, b: float):
+    """Look for internal zeros of shifts such as 2*x-c inside a narrow peak."""
+    lower, upper = sorted((a, b))
+    cuts = {lower, upper}
+    if lower < 0 < upper:
+        cuts.add(0.0)
+    probes = 0
+    root = ast.parse(expr, mode="eval").body
+    for node in ast.walk(root):
+        if node is root or not isinstance(node, ast.BinOp) or not isinstance(node.op, (ast.Add, ast.Sub)):
+            continue
+        if not any(isinstance(v, ast.Name) and v.id == "x" for v in ast.walk(node)):
+            continue
+        part = _function(ast.unparse(node))
+        for left, right in pairwise(sorted(cuts)):
+            if len(cuts) >= 10:
+                break
+            f_left, f_right = part(left), part(right)
+            probes += 2
+            if not (f_left < 0 < f_right or f_right < 0 < f_left):
+                continue
+            for _ in range(56):
+                middle = left + (right - left) / 2
+                if middle in (left, right):
+                    break
+                value = part(middle)
+                probes += 1
+                if value == 0:
+                    break
+                if (value < 0) == (f_left < 0):
+                    left = middle
+                else:
+                    right = middle
+            cuts.add(middle)
+    return sorted(cuts, reverse=b < a), probes
+
+
+def _samples(a: float, b: float, n: int, check: bool):
+    """Generate pairs of nodes and weights on one subinterval."""
     if check:
         panels = n // 4 + 1
         spacing = (b - a) / panels
@@ -145,8 +183,12 @@ def _evaluate(fn, a: float, b: float, n: int, check: bool):
         spacing = (b - a) / n
         samples = ((b if i == n else a + i * spacing,
                     spacing / 3 * (1 if i in (0, n) else 4 if i % 2 else 2)) for i in range(n + 1))
+    return samples
+
+
+def _evaluate(fn, cuts, n: int, check: bool):
     terms = []
-    for x, weight in samples:
+    for x, weight in (item for a, b in pairwise(cuts) for item in _samples(a, b, n, check)):
         if weight == 0:
             raise ValueError("격자 간격이 표현 범위보다 작습니다.")
         try:
@@ -174,10 +216,14 @@ def step(parameters: dict, steps: list[dict], atol: float) -> dict:
            "n": n, "points": [], "request": "stop", "next_n": n}
     status, conclusion = "running", ""
     try:
-        scale = max(math.ulp(a), math.ulp(b))
-        if abs(b - a) / n < 8 * scale:
+        cuts, probes = _intervals(expr, a, b)
+        row["probe_evaluations"] = probes
+        if len(cuts) > 2:
+            row["breakpoints"] = cuts[1:-1]
+            row["action"] += f"씩 · 구간 {len(cuts) - 1}개"
+        if any(abs(y - x) / n < 8 * max(math.ulp(x), math.ulp(y)) for x, y in pairwise(cuts)):
             raise ValueError("끝점 근처에서 격자점을 구별하기 어렵습니다.")
-        value, mass, effective, calls = _evaluate(fn, a, b, n, check)
+        value, mass, effective, calls = _evaluate(fn, cuts, n, check)
         delta = _finite(abs(value - prev["estimate"])) if prev else None
     except (ValueError, ArithmeticError) as exc:
         text = f"적분값을 판정할 수 없습니다. {exc}"
@@ -186,6 +232,8 @@ def step(parameters: dict, steps: list[dict], atol: float) -> dict:
         return {"step": row, "status": "inconclusive", "conclusion": text}
 
     observation = f"적분 추정치 {value:.14g}, 함수 평가 {calls}회"
+    if probes:
+        observation += f", 내부 식 탐색 {probes}회"
     if prev:
         observation += f", 직전 값과 차이 {delta:.6g}"
     row.update(points=[{"size": calls, "value": value}], estimate=value, evaluations=calls,

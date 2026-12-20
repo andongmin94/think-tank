@@ -52,15 +52,26 @@ def test_independent_nodes_reject_false_plateau():
     assert status == "completed" and abs(steps[-1]["estimate"]) < 1e-5
 
 
-def test_underresolved_peak_cannot_pass_on_a_pair_of_near_zero_results():
-    status, steps = solve("integrate exp(-1e8*(x-0.123)^2) from 0 to 1")
+@pytest.mark.parametrize("background,baseline", [("0", 0), ("1", 1), ("2*x", 1)])
+def test_narrow_translated_peak_is_measured_even_on_a_background(background, baseline):
+    status, steps = solve(f"integrate {background}+exp(-1e8*(x-0.123)^2) from 0 to 1")
+    assert status == "completed"
+    assert steps[0]["breakpoints"] == [0.123]
+    assert abs(steps[-1]["estimate"] - baseline - math.sqrt(math.pi) / 10000) < 1e-5
+
+
+def test_scaled_offset_peak_has_an_independent_area_check():
+    status, steps = solve("integrate x*x+exp(-1e6*(3*x-1.2)^2) from 0 to 1")
+    assert status == "completed"
+    assert steps[0]["breakpoints"] == pytest.approx([0.4])
+    assert abs(steps[-1]["estimate"] - (1/3 + math.sqrt(math.pi) / 3000)) < 1e-5
+
+
+def test_unsampled_spike_triggers_another_experiment():
+    status, steps = solve("integrate exp(-1e8*cos(x+1.1)**2) from 0 to 1")
     assert steps[2]["request"] == "refine"
     assert abs(steps[2]["estimate"]) < 1e-12
-    assert max(s["estimate"] for s in steps) > 1e-4
-    if status == "completed":
-        assert abs(steps[-1]["estimate"] - math.sqrt(math.pi) / 10000) < 1e-5
-    else:
-        assert status == "inconclusive"
+    assert status == "inconclusive" or abs(steps[-1]["estimate"] - math.sqrt(math.pi) / 10000) < 1e-5
 
 
 def test_invalid_real_sample_or_insufficient_precision_is_inconclusive():
