@@ -1,11 +1,13 @@
 """End-to-end scholarship with offline model/index doubles and the real restricted interpreter."""
 
+import hashlib
 import importlib
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+from types import SimpleNamespace
 import urllib.request
 
 import pytest
@@ -939,8 +941,7 @@ def test_v3_request_and_body_limits(offline, monkeypatch):
     assert calls.count("read") == 2
 
 
-def test_v3_sql_uses_complete_csv_and_rechecks_original(offline, monkeypatch):
-    import hashlib
+def v3_csv(offline, monkeypatch):
     import _scholar_large as large
 
     project, answers, calls, cli = batched_study(offline, monkeypatch, 30)
@@ -952,13 +953,6 @@ def test_v3_sql_uses_complete_csv_and_rechecks_original(offline, monkeypatch):
     answers["replicate"]["code"] = "SELECT SUM(1) n, 1.0 * sum(a) / count(a) x FROM observations"
     for key in ("draft", "revise"):
         answers[key]["results"] = "Mean {{x}} from {{n}} observations."
-    original = study.model.ask
-
-    def ask(stage, context, folder):
-        if stage in ("design", "experiment", "replicate"):
-            assert context["language"] == large.GUIDE
-            assert len(context["dataset"]["sample_rows"]) == 3 and "rows" not in context["dataset"]
-        return original(stage, context, folder)
 
     def catalog(queries, *, fetch):
         assert queries == answers["query"]["dataset_queries"]
@@ -972,9 +966,23 @@ def test_v3_sql_uses_complete_csv_and_rechecks_original(offline, monkeypatch):
         target.write_bytes(body)
         return len(body), hashlib.sha256(body).hexdigest()
 
-    monkeypatch.setattr(study.model, "ask", ask)
     monkeypatch.setattr(study.data, "search", catalog)
     monkeypatch.setattr(large, "_download", download)
+    return project, answers, calls, cli
+
+
+def test_v3_sql_uses_complete_csv_and_rechecks_original(offline, monkeypatch):
+    import _scholar_large as large
+    project, answers, calls, cli = v3_csv(offline, monkeypatch)
+    original = study.model.ask
+
+    def ask(stage, context, folder):
+        if stage in ("design", "experiment", "replicate"):
+            assert context["language"] == large.GUIDE
+            assert len(context["dataset"]["sample_rows"]) == 3 and "rows" not in context["dataset"]
+        return original(stage, context, folder)
+
+    monkeypatch.setattr(study.model, "ask", ask)
     state = cli("run", *DATA, "--paper-limit", "30")
     assert state["status"] == "completed" and state["search_requests"] == 2
     assert state["dataset"]["row_count"] == 10001 and len(state["dataset"]["rows"]) == 5
@@ -986,6 +994,220 @@ def test_v3_sql_uses_complete_csv_and_rechecks_original(offline, monkeypatch):
     monkeypatch.setattr(study.model, "ask", blocked)
     monkeypatch.setattr(large, "search", blocked)
     cli("verify")
+    # Recheck the same offline table using the complete 48952f2 manifest.
+    pre_python_checkpoint(project, state)
+    cli("verify")
     csv = folder / "dataset.csv"
     csv.write_bytes(csv.read_bytes().replace(b"9999\n", b"8888\n"))
     assert "dataset.csv" in cli("verify", fail=True)
+
+
+def pre_python_checkpoint(project, state, *, older=False):
+    del state["state_sha256"]
+    state["code_sha256"].update({
+        "scholar.py": "6312c958e9f473d7a360f9eb38285eee3b5d93a49c13ac594815d89c5a7b2a99",
+        "_scholar_model.py": "e7eb88666520a872b62c8c64d8ade5b6bb89eef033f326ac68b10ef18df0c6d8",
+        "_scholar_evidence.py": "8ebac3f3a462fc76f1547ceda107cb70ac675945945fc847c5419b44f2352462",
+    })
+    if older:
+        state["code_sha256"]["_scholar_reading.py"] = "59d90a9394d933ec7de113ce2645407fd24d63367234aa120e48600903509582"
+    assert study.digest(state["code_sha256"]) in study.PRE_PYTHON_MANIFESTS[state["schema_version"]]
+    study.checkpoint(project, state)
+
+
+@pytest.mark.parametrize("version", [2, 3])
+@pytest.mark.parametrize("older", [False, True])
+def test_pre_python_resume_and_verify(offline, monkeypatch, version, older):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 2) if version == 3 else offline
+    flags = [*ALLOW, "--paper-limit", "2"] if version == 3 else ALLOW
+    state = cli("start", *flags)
+    assert "python_experiment" not in state and not set(study.PYTHON_SCRIPTS) & state["code_sha256"].keys()
+    pre_python_checkpoint(project, state, older=older)
+    assert "--python-experiment" in cli("step", *flags, "--python-experiment", "cpu", fail=True)
+    assert not calls and cli("run", *flags)["status"] == "completed"
+    assert cli("verify")["code_sha256"] == state["code_sha256"]
+    state["code_sha256"]["_scholar_model.py"] = "a" * 64
+    study.checkpoint(project, state)
+    assert "code_sha256" in cli("verify", fail=True)
+
+
+@pytest.fixture
+def python_runner(monkeypatch):
+    """Record dispatch and return synthetic runner outputs. Never execute a program or load weights."""
+    events = []
+
+    def compare(plan, records, primary, replica, dataset, project, device, *, verify=False):
+        events.append((device, verify))
+        assert records and (plan["kind"] == "dataset") == (dataset is not None)
+        codes = {"experiment": primary["code"], "replicate": replica["code"]}
+        errors = {"experiment": "private-local diagnostic"} if primary["code"] == "broken" else {}
+        values = {"n": dataset["row_count"], "x": 5001.0} if dataset else {"count": 2}
+        assert set(values) == {metric["key"] for metric in plan["metrics"]}
+        result = dict(passed=not errors, errors=errors,
+                      values={name: values for name in codes if name not in errors},
+                      code_sha256={k: hashlib.sha256(v.encode()).hexdigest() for k, v in codes.items()},
+                      runtime=dict(device=device, python="3.12", torch="2.7", gpu="private-gpu", seed=42),
+                      training={})
+        if device == "cuda" and not errors:
+            path = project / "scholar" / "model.safetensors"
+            if not verify:
+                path.parent.mkdir(exist_ok=True)
+                assert not path.exists()
+                path.write_bytes(b"weights fixture only")
+            result["model_sha256"] = study.digest_file(path)
+            result["training"] = {k: dict(steps=7, parameters=24) for k in codes}
+        return result
+
+    runner = SimpleNamespace(guide=lambda device: "Python guide " + device, compare=compare, preflight=events.append)
+    monkeypatch.setitem(sys.modules, "_scholar_python", runner)
+    return runner, events
+
+
+def test_python_requires_v3_and_matching_authorization(offline, python_runner):
+    project, answers, calls, cli = offline
+    runner, events = python_runner
+    cuda = ["--python-experiment", "cuda"]
+    flags = [*ALLOW, "--paper-limit", "2"]
+    assert "--paper-limit" in cli("start", *ALLOW, *cuda, fail=True)
+
+    def unavailable(device):
+        raise ValueError("CUDA unavailable")
+
+    runner.preflight = unavailable
+    assert "CUDA unavailable" in cli("run", *flags, *cuda, fail=True)
+    assert not (project / study.STATE).exists() and not calls
+    runner.preflight = events.append
+    state = cli("start", *flags, *cuda)
+    assert events == ["cuda"] and state["python_experiment"] == "cuda"
+    for name in study.PYTHON_SCRIPTS:
+        assert state["code_sha256"][name] == study.digest_file(SCRIPTS / name)
+    for action in ("step", "run", "verify"):
+        for options in ([], ["--python-experiment", "cpu"]):
+            consent = [] if action == "verify" else ALLOW
+            assert "--python-experiment" in cli(action, *consent, *options, fail=True)
+    del state["state_sha256"]
+    state["code_sha256"]["_scholar_sandbox.py"] = "a" * 64
+    study.checkpoint(project, state)
+    assert "code_sha256" in cli("verify", *cuda, fail=True)
+    assert events == ["cuda"] and not calls
+
+
+def test_python_does_not_grant_data_or_overwrite_weights(offline, python_runner):
+    project, answers, calls, cli = offline
+    _, events = python_runner
+    flags = [*ALLOW, "--paper-limit", "2", "--python-experiment", "cuda"]
+    path = project / "scholar" / "model.safetensors"
+    path.parent.mkdir()
+    path.write_bytes(b"existing")
+    assert "model.safetensors" in cli("start", *flags, fail=True)
+    assert not calls and not events and path.read_bytes() == b"existing"
+    path.unlink()
+    answers["query"]["dataset_queries"] = ["public observations"]
+    assert cli("run", *flags)["status"] == "inconclusive"
+    assert calls == ["query"] and events == ["cuda"]
+
+
+@pytest.mark.parametrize("device", ["cpu", "cuda"])
+def test_isolated_python_study_and_offline_replay(offline, monkeypatch, python_runner, device):
+    _, events = python_runner
+    cuda = device == "cuda"
+    if cuda:
+        project, answers, calls, cli = v3_csv(offline, monkeypatch)
+    else:
+        project, answers, calls, cli = batched_study(offline, monkeypatch, 2)
+        answers["design"].update(kind="synthetic", method="Count qualifying values in a synthetic array.")
+    # These are opaque fixture strings. No experiment file is executed in this integration test.
+    answers["experiment"]["code"] = "primary fixture" if cuda else "broken"
+    answers["replicate"]["code"] = "replica fixture"
+    original = study.model.ask
+
+    def ask(stage, context, folder):
+        if stage in ("design", "experiment", "replicate"):
+            assert context["language"] == "Python guide " + device
+            assert context["python_experiment"] == device
+            if cuda:
+                assert len(context["dataset"]["sample_rows"]) == 3 and "rows" not in context["dataset"]
+            else:
+                assert "dataset" not in context
+        if stage == "experiment" and "previous_implementation" in context:
+            assert context["error"] and context["previous_implementation"]["code"] == "broken"
+            answers[stage] = {**answers[stage], "code": "corrected fixture"}
+        if stage in ("draft", "review", "revise"):
+            assert set(context["comparison"]) == {"passed", "values"}
+        return original(stage, context, folder)
+
+    monkeypatch.setattr(study.model, "ask", ask)
+    options = ["--python-experiment", device]
+    consent = DATA if cuda else ALLOW
+    cli("start", *consent, "--paper-limit", "30" if cuda else "2", *options)
+    cli("step", *consent, *options)
+    state = cli("run", *consent, *options)
+    assert state["status"] == "completed"
+    folder = project / "scholar"
+    result = json.loads((folder / "results.json").read_bytes())
+    check = study.latest(state, "check")
+    assert result["python_experiment"] == device and result["attempts"][-1] == check
+    assert check["runtime"]["device"] == device
+    assert len(result["attempts"]) == (1 if cuda else 2)
+    assert not list(folder.glob("*.sql"))
+    for name in ("experiment", "replicate"):
+        assert (folder / (name + ".py")).read_text(encoding="utf-8") == answers[name]["code"]
+    paper = (folder / "paper.md").read_text(encoding="utf-8")
+    assert f"verify PROJECT --python-experiment {device}" in paper
+    assert "SQLite" not in paper and "restricted local interpreter" not in paper
+    weights = folder / "model.safetensors"
+    if cuda:
+        assert "7 optimizer steps" in paper and "24 parameters" in paper
+        assert study.digest_file(weights) == check["model_sha256"] and check["model_sha256"] in paper
+    else:
+        assert "model_sha256" not in check and not weights.exists()
+        assert not result["attempts"][0]["passed"] and calls.count("experiment") == 2
+    monkeypatch.setattr(study.model, "ask", blocked)
+    monkeypatch.setattr(study.reading, "search", blocked)
+    before = {f: f.stat().st_mtime_ns for f in [project / study.STATE, *folder.iterdir()]}
+    assert "--python-experiment" in cli("verify", fail=True)
+    assert cli("verify", *options) == state
+    assert all(f.stat().st_mtime_ns == t for f, t in before.items())
+    checks = [item for item in events if isinstance(item, tuple)]
+    assert checks == [(device, mode) for mode in (False, True) for _ in result["attempts"]]
+    events.clear()
+    if cuda:
+        weights.write_bytes(b"changed")
+        assert "model.safetensors" in cli("verify", *options, fail=True)
+        csv = folder / "dataset.csv"
+        csv.write_bytes(csv.read_bytes().replace(b"9999\n", b"8888\n"))
+        assert "dataset.csv" in cli("verify", *options, fail=True)
+    else:
+        (folder / "experiment.py").write_bytes(b"changed")
+        assert "experiment.py" in cli("verify", *options, fail=True)
+    assert not events
+
+
+def test_python_prompt_uses_only_the_selected_runner(tmp_path, monkeypatch):
+    model = study.model
+    folder = tmp_path / "study"
+    monkeypatch.setattr(model, "_executable", lambda: tmp_path / "test-cli")
+    answers = responses()
+    context = {"schema_version": 3, "question": "Train a classifier", "dataset": {"sample_rows": []},
+               "language": "Offline Python guide", "python_experiment": "cuda"}
+
+    def simulate(args, **kwargs):
+        if args[1] == "login":
+            return subprocess.CompletedProcess(args, 0, b"ChatGPT")
+        prompt = kwargs["input"].decode()
+        assert "SQLite" not in prompt and "experiment(papers" not in prompt
+        assert "No external data or packages" not in prompt
+        if stage == "review":
+            assert "same training protocol" in prompt and "independence of the evaluation" in prompt
+        else:
+            assert "Offline Python guide" in prompt and "seed 42" in prompt and "held-out" in prompt
+        if stage in ("experiment", "replicate"):
+            assert "experiment(data_path, device)" in prompt
+        if stage == "replicate":
+            assert "different derivation" in prompt
+        Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(answers[stage]), encoding="utf-8")
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(subprocess, "run", simulate)
+    for stage in ("design", "experiment", "replicate", "review"):
+        assert model.ask(stage, context, folder) == answers[stage]

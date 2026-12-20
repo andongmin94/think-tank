@@ -104,6 +104,22 @@ exactly match the registered metrics. No top-level calls. Each metric must depen
 computation. No precomputed answers. For literature use the papers argument directly. If repairing
 a failed implementation, address the supplied problem without changing the target metric."""
 
+PYTHON_CODE = """Supply plain Python source in code and a short method in approach. Follow the supplied
+language guide for experiment(data_path, device) exactly. Use only the provided inputs and permitted
+local packages. Derive all registered metrics from the actual computation. Never hardcode measurements,
+read other files, install packages, access a network, launch processes or save a model yourself. Keep
+all registered definitions and units when correcting a failed program."""
+
+TRAINING = """Train a PyTorch neural network on CUDA with seed 42. Both programs must reproduce the
+same training procedure exactly. In the design method fix the input generation or exact CSV columns,
+preprocessing, train and held-out split, sample order, RNG calls, dtype, architecture and initialization
+order, loss, optimizer settings, batch sizes, update order and number of steps. Keep preprocessing and
+fitting free of held-out data. Require actual parameter updates. Define reproducible evaluation metrics
+with two independent ways to compute them on the same held-out predictions. Assign one calculation
+to experiment and the other to replicate in the design. Vary only the evaluation implementation.
+Avoid nondeterministic operations. If the question cannot support this training task,
+choose unsupported at design time."""
+
 WRITING = """An automatic renderer supplies the results table, citation markers, bibliography, and
 reproducibility details. Cite each selected evidence source exactly once using its source_id in
 related_work. Put all literature discussion there. Keep title-only discussions about topical relevance
@@ -185,7 +201,8 @@ def ask(stage: str, context: dict, project: Path) -> dict:
         raise ValueError("연구 폴더 안의 실행 파일은 사용할 수 없습니다.")
     batched = context.get("schema_version") == 3
     deep = batched or context.get("schema_version") == 2
-    sql = batched and "dataset" in context
+    device = context.get("python_experiment")
+    sql = batched and not device and "dataset" in context
     schema = (DEEP_SCHEMAS if deep else SCHEMAS)[stage]
     instructions = [RULES + " " + (DEEP_RULES if deep else METADATA_ONLY), TASKS[stage]]
     if deep:
@@ -202,7 +219,23 @@ the matching ID. Select relevant papers, including primary evidence when support
 no body claim. Use at least one verified body passage. Keep each discussion concise.""")
         if stage == "design":
             instructions[1] = instructions[1].replace("1 to 6 pertinent evidence", "1 to 50 pertinent evidence")
-    if stage in ("experiment", "replicate") and sql:
+    if device and stage in ("design", "experiment", "replicate"):
+        instructions.append("PAPERS provides only id, title, abstract, year and doi for each retrieved record.")
+        if stage == "design":
+            instructions[1] = instructions[1].replace("No external data or packages.",
+                                                       "Use only the supplied inputs and packages in the language guide.")
+        else:
+            if device == "cuda" and stage == "replicate":
+                instructions[1] = ("Independently implement the registered training procedure exactly. "
+                                   "Use a different derivation of its evaluation metrics and explain it in approach.")
+            instructions.append(PYTHON_CODE)
+        if device == "cuda":
+            instructions.append(TRAINING)
+    elif device == "cuda" and stage in ("draft", "review", "revise"):
+        instructions.append("Check that both programs follow the same training protocol. "
+                            "Assess independence of the evaluation calculations. Agreement on one held-out "
+                            "split and seed cannot establish robustness to different training samples.")
+    elif stage in ("experiment", "replicate") and sql:
         instructions.append("Return the read-only SQLite query as plain text in code and the method in approach. "
                             "Follow the supplied SQL language guide. Use a distinct query strategy for replication.")
     elif stage in ("experiment", "replicate"):

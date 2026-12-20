@@ -256,12 +256,29 @@ def dataset_bibtex(table):
     return "@misc{D1,\n" + body + "\n}"
 
 
-def render(question, records, plan, comparison, article, queries, review=None, dataset=None, origins=None):
+def render(question, records, plan, comparison, article, queries, review=None, dataset=None, origins=None, *,
+           python_experiment=None):
     """All numeric substitutions and citations come from checked local records."""
     if not comparison["passed"] or check_design(plan, records, review, dataset) or check_article(article, plan):
         raise ValueError("근거 또는 수치 검산이 완료되지 않았습니다.")
     values = comparison["values"]
-    sql = (dataset or {}).get("storage") == "csv"
+    verify = "python scripts/scholar.py verify PROJECT"
+    if python_experiment:
+        engine = "Isolated local Python programs"
+        data_note = ("The programs received the full retained CSV (scholar/dataset.csv). "
+                     "Only a preview was supplied to the model.")
+        runs = f"The two Python implementations ran on {python_experiment.upper()}. "
+        verify += f" --python-experiment {python_experiment}"
+    elif (dataset or {}).get("storage") == "csv":
+        engine = "A restricted local SQLite engine"
+        data_note = ("Two read-only SQLite queries analyzed the full retained CSV (scholar/dataset.csv). "
+                     "Only a preview was supplied to the model.")
+        runs = "The two queries used the same CSV. "
+    else:
+        engine = "A restricted local interpreter"
+        data_note = ("The programs used the retained table. Only a preview was supplied to the model. "
+                     "Row subsets were used separately to check input dependence.")
+        runs = "Each implementation ran twice with the same inputs. "
 
     def prose(text):
         return plain(TOKEN.sub(lambda match: str(values["experiment"][match[1]]), text))
@@ -300,17 +317,24 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                       f"Normalized rows SHA-256 {dataset['sha256']}.", "",
                       f"The retained table contains {sum(dataset['missing_values'].values())} missing cells. "
                       + plain(plan["missing_data"]), "",
-                      ("Two read-only SQLite queries analyzed the full retained CSV (scholar/dataset.csv). "
-                       "Only a preview was supplied to the model." if sql else
-                       "The programs used the retained table. Only a preview was supplied to the model. "
-                       "Row subsets were used separately to check input dependence."), ""])
+                      data_note, ""])
     lines.extend(["## Results", "", "### Local calculations", "",
                   "| Metric | Unit | Primary | Independent check |", "| --- | --- | ---: | ---: |"])
     for metric in plan["metrics"]:
         key = metric["key"]
         lines.append(f"| {plain(metric['label'])} | {plain(metric['unit'])} | "
                      f"{values['experiment'][key]} | {values['replicate'][key]} |")
-    runs = "The two queries used the same CSV. " if sql else "Each implementation ran twice with the same inputs. "
+    if python_experiment:
+        info = comparison["runtime"]
+        lines.extend(["", f"Python {plain(info['python'])}, PyTorch {plain(info['torch'])}, seed {info['seed']}."])
+        if python_experiment == "cuda":
+            for key in ("experiment", "replicate"):
+                training = comparison["training"][key]
+                lines.append(f"The {key} run recorded {training['steps']} optimizer steps and "
+                             f"{training['parameters']} parameters.")
+            lines.extend(["", f"Primary weights in scholar/model.safetensors, SHA-256 {comparison['model_sha256']}.",
+                          "Repeating the training protocol checks evaluation agreement under the same seed. "
+                          "It does not establish robustness to other splits or seeds."])
     lines.extend(["", runs + "Integer pairs had to match exactly. "
                   f"Other pairs used relative tolerance {TOLERANCE['rel_tol']} and absolute tolerance "
                   f"{TOLERANCE['abs_tol']}.", "", "### Interpretation", "", prose(article["results"]), "",
@@ -320,11 +344,10 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                   "## Conclusion", "", prose(article["conclusion"]), "", "## Reproducibility and assistance", "",
                   "Codex proposed the design, generated the two implementations in separate contexts, "
                   "and drafted and reviewed this text. The second implementation was written without the first "
-                  "program or its outputs. " + ("A restricted local SQLite engine" if sql else
-                                              "A restricted local interpreter") +
-                  " produced the measurements. The review was automated. Scientific and author approval remain pending.", "",
+                  f"program or its outputs. {engine} produced the measurements. The review was automated. "
+                  "Scientific and author approval remain pending.", "",
                   "The accompanying scholar.json retains the design, evidence locations and review. "
-                  "Use python scripts/scholar.py verify PROJECT from the matching Think Tank checkout "
+                  f"Use {verify} from the matching Think Tank checkout "
                   "to replay both programs and check results.json, the draft and bibliography offline.", "",
                   "## References", ""])
     entries = sources.bibtex(records, limit=50 if (review or {}).get("body_mode") == "batched" else 10).strip().split("\n\n")

@@ -94,12 +94,28 @@ python scripts/scholar.py verify "../산림 연구"
 
 - **문헌** · 관련도순의 Europe PMC 검색 결과를 여러 페이지에서 확인하고 인용 관계로 식별한 원논문을 우선 검토합니다. PMC와 arXiv의 라이선스·식별자를 확인하고 arXiv는 요청 간격을 지켜 순차 조회합니다. 공개 본문은 편당 최대 280,000자, 합산 최대 1,400만 자입니다. 적합한 전문을 확보한 편수는 요청한 한도보다 적을 수 있습니다.
 - **검토와 종합** · `read` 단계마다 최대 5편, 합산 280,000자 이내의 본문 전체를 Codex에 보냅니다. 각 요약의 인용을 해당 본문과 대조해 절과 문자 위치를 기록합니다. 한 편의 인용이 맞지 않으면 그 요약과 인용만 제외합니다. 논문 목록·순서가 다르거나 모든 묶음에서 사용할 근거가 없으면 판단을 유보합니다. 이후 설계와 집필에는 확인한 요약과 구절을 사용하고 본문 전체를 다시 보내지 않습니다.
-- **자료와 실험** · `--allow-data`를 추가하면 UCI·Zenodo에서 찾은 UTF-8 CSV 한 개(최대 2 GiB, 256열, 별도 행 수 제한 없음)를 `scholar/dataset.csv`에 보존합니다. `scholar.json`에는 자료 정보·해시와 최대 5행만 저장하고 Codex에는 설명·열 정보와 최대 3행만 전달합니다. 두 독립적인 읽기 전용 SQLite 쿼리가 전체 자료를 집계합니다. 검산을 통과한 쿼리는 `scholar/experiment.sql`과 `scholar/replicate.sql`에 남습니다. 원본과 임시 SQLite 표를 위한 디스크 여유 공간이 필요합니다. 관측 자료가 필요 없으면 `--allow-data`를 생략합니다.
+- **자료와 실험** · `--allow-data`를 추가하면 UCI·Zenodo에서 찾은 UTF-8 CSV 한 개(최대 2 GiB, 256열, 별도 행 수 제한 없음)를 `scholar/dataset.csv`에 보존합니다. `scholar.json`에는 자료 정보·해시와 최대 5행만 저장하고 Codex에는 설명·열 정보와 최대 3행만 전달합니다. 기본 설정에서는 독립적인 읽기 전용 SQLite 쿼리 두 개가 전체 자료를 집계합니다. 검산을 통과한 쿼리는 `scholar/experiment.sql`과 `scholar/replicate.sql`에 남습니다. 원본과 임시 SQLite 표를 위한 디스크 여유 공간이 필요합니다. 관측 자료가 필요 없으면 `--allow-data`를 생략합니다.
 - **중단과 검산** · `start` 후 `step`으로 한 단계씩 진행할 수 있습니다. 중단하면 마지막 저장 단계와 남은 예산을 유지합니다. 같은 옵션으로 `run`을 재개하세요. `verify`는 모델·검색 요청 없이 본문별 인용 위치, 원본 파일의 해시, 전체 집계, 원고와 참고문헌을 대조합니다. 검산할 때는 원본 CSV를 제자리에 두세요.
 
 Windows에서 [UCI Covertype](https://archive.ics.uci.edu/dataset/31/covertype)로 v3 연구 한 건을 실행했습니다. 공개 본문 30편(1,753,298자)을 7개 묶음으로 검토하고 581,012행·55열 전체를 두 SQL로 분석했습니다. 원고에 쓴 근거는 본문 19편, 초록 3편, 제목 4편입니다. Codex 요청 15회로 교정까지 마쳤고, 오프라인 검산에서 지표 6개가 일치했습니다.
 
 별도 로컬 검사에서 2 GiB(2,147,483,648바이트) 합성 CSV 1천만 행·3열의 전체 행 수, 결측 제외 건수, 식별자 합계, 텍스트 길이 합계를 두 SQL과 미리 계산한 값으로 대조했습니다. Windows, Python 3.15.3, SQLite 3.55.0에서 생성과 열 검사에 167초, 적재와 검산에 227초가 걸렸고 Python 프로세스의 최대 작업 집합은 65.65 MiB였습니다. 네트워크와 모델 호출을 제외한 단일 실행 결과입니다. 열 수는 별도 표로 256번째 열의 집계 성공과 257열의 입력 거절을 확인했습니다.
+
+### Windows에서 Python 실험과 GPU 학습 선택하기
+
+Windows x64의 v3 연구에서 `--python-experiment cpu` 또는 `--python-experiment cuda`로 **생성된 Python 코드의 로컬 실행**을 허용할 수 있습니다. 실험은 네트워크 권한을 주지 않은 AppContainer와 Job Object 안에서 실행합니다. 설치 명령은 `uv`로 전용 Python 3.12와 패키지를 내려받아 Think Tank의 `.experiment/`에 둡니다. 이미 설치했다면 설치 명령에 `--check`를 붙여 환경만 검사할 수 있습니다. CUDA 환경에서도 CPU 실험이 가능합니다.
+
+```sh
+python scripts/setup_experiments.py --device cuda
+python scripts/research.py init "../분류 실험" --question "두 개의 반달 모양 합성 표본에서 작은 신경망을 학습하고, 분리한 평가 표본의 정확도를 다수 클래스 기준선과 비교해 줘."
+python scripts/scholar.py run "../분류 실험" --paper-limit 10 --python-experiment cuda --allow-codex --allow-search --allow-full-text
+python scripts/scholar.py verify "../분류 실험" --python-experiment cuda
+```
+
+- CPU 실험은 설치할 때 `--device cpu`, 연구 명령에는 `--python-experiment cpu`를 씁니다. NumPy, pandas, SciPy, scikit-learn, PyTorch 등을 쓸 수 있습니다. 공개 CSV가 필요한 질문에는 별도로 `--allow-data`를 추가하세요. 표본과 전체 자료를 구분하고 합성 실험은 합성으로 보고합니다.
+- `start`, `step`, `run`, `verify` 모두 저장한 장치와 같은 옵션이 필요합니다. CUDA를 사용할 수 없으면 중단합니다. **오프라인 검산도 생성된 두 프로그램을 다시 실행하며 CUDA에서는 재학습합니다.** 검산에는 검색·Codex 동의 옵션을 주지 않습니다. 생성 파일을 직접 실행하거나 가져오지 마세요.
+- 검산을 통과한 두 구현은 `scholar/experiment.py`와 `scholar/replicate.py`로 남습니다. `experiment(data_path, device)`는 CSV 경로나 `None`을 받아 CPU에서는 지표 딕셔너리, CUDA에서는 지표와 학습한 `torch.nn.Module`을 반환합니다. CUDA는 시드 42, 같은 분할·모델·학습 순서를 지정하고 평가 지표를 서로 다른 방식으로 계산합니다. 같은 시드의 일치만으로 다른 분할에서도 성능이 유지된다고 판단할 수 없습니다.
+- `scholar/results.json`의 `attempts`에서 실행 환경과 지표, CUDA 학습의 갱신 횟수·파라미터 수를 확인하세요. CUDA 검산을 통과한 가중치는 `scholar/model.safetensors`로 보관하고 SHA-256으로 대조합니다. 가중치, 로컬 장치 정보와 오류 로그는 Codex에 보내지 않습니다.
 
 ### 실습 예시 · 페이지 교체 정책
 
