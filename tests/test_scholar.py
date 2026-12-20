@@ -13,7 +13,9 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 study = importlib.import_module("scholar")
-ALLOW = ["--allow-codex", "--allow-search"]
+V1_ALLOW = ["--allow-codex", "--allow-search"]
+ALLOW = [*V1_ALLOW, "--allow-full-text"]
+DATA = [*ALLOW, "--allow-data"]
 
 
 def blocked(*args, **kwargs):
@@ -33,7 +35,7 @@ def records():
 
 
 def responses():
-    design = dict(kind="literature", hypothesis="Most records meet the cutoff.", alternative="At most half qualify.",
+    design = dict(kind="literature", missing_data="Exclude missing years.", hypothesis="Most records meet the cutoff.", alternative="At most half qualify.",
                   method="Count years since 2021 inclusive.", decision_rule="Compare count with half the sample.",
                   limitations="Small search sample.", metrics=[dict(key="count", label="Recent", unit="records")],
                   evidence=[dict(source_id="S2", field="abstract", quote="temporal coverage in a sample",
@@ -45,7 +47,8 @@ def responses():
                    results="The subset contained {{count}} qualifying records.", discussion="Selection affects coverage.",
                    limitations="Search ranking constrains this observation.", conclusion="The sample majority qualified.")
     return {
-        "query": {"queries": ["temporal coverage literature indexing"]},
+        "query": {"queries": ["temporal coverage literature indexing"],
+                  "origins": ["original bibliometric coverage"], "dataset_queries": []},
         "design": design,
         "experiment": {"approach": "Direct count", "code": 'def experiment(papers):\n    return {"count": sum(1 for p in papers if p["year"] >= 2021)}\n'},
         "replicate": {"approach": "Complement", "code": 'def experiment(papers):\n    old = 0\n    for record in papers:\n        if record["year"] < 2021:\n            old += 1\n    return {"count": len(papers) - old}\n'},
@@ -72,6 +75,7 @@ def offline(tmp_path, monkeypatch, capsys):
         assert folder == project
         prompt = json.dumps(context, ensure_ascii=False)
         assert "private-" not in prompt and str(project) not in prompt
+        assert "unpreviewed-cell" not in prompt
         if key == "replicate":
             assert "experiment" not in context and "comparison" not in context
             assert json.dumps(answers["experiment"]["code"]) not in prompt
@@ -84,8 +88,15 @@ def offline(tmp_path, monkeypatch, capsys):
         calls.append("search")
         return records()
 
+    def read(queries, origins):
+        assert origins == answers["query"]["origins"]
+        review = {"texts": [], "links": [], "candidates": [], "notes": [], "examined": 3}
+        return search(queries), {**review, "sha256": study.digest(review)}
+
     monkeypatch.setattr(study.model, "ask", ask)
     monkeypatch.setattr(study.sources, "search", search)
+    monkeypatch.setattr(study.reading, "search", read)
+    monkeypatch.setattr(study.data, "search", blocked)
     capsys.readouterr()
 
     def cli(command, *args, fail=False):
@@ -109,6 +120,8 @@ def test_complete_track_on_existing_project_and_offline_replay(offline, monkeypa
     project, answers, calls, cli = offline
     before = {p: p.read_bytes() for p in project.iterdir()}
     start = cli("start")
+    assert start["schema_version"] == 2 and start["review_sources"] == {} and start["dataset"] is None
+    assert set(start["code_sha256"]) == set(study.SCRIPTS + study.DEEP_SCRIPTS)
     assert start["steps"] == start["sources"] == [] and calls == [] and start["status"] == "running"
     cli("start", *ALLOW, fail=True)
     for count in range(1, 9):
@@ -131,6 +144,7 @@ def test_complete_track_on_existing_project_and_offline_replay(offline, monkeypa
     assert result["verified"] and result["attempts"][0]["values"]["replicate"] == {"count": 2}
     monkeypatch.setattr(study.model, "ask", blocked)
     monkeypatch.setattr(study.sources, "search", blocked)
+    monkeypatch.setattr(study.reading, "search", blocked)
     saved = {p: p.read_bytes() for p in [project / "scholar.json", *folder.iterdir()]}
     cli("verify")
     cli("run", *ALLOW, fail=True)
@@ -217,6 +231,7 @@ def test_permission_and_attempts_survive_interruption(offline):
     for command in ("start", "run"):
         for flags in ([], ALLOW[:1], ALLOW[1:]):
             assert "--allow-search" in cli(command, *flags, fail=True)
+    assert "--allow-full-text" in cli("start", *V1_ALLOW, fail=True)
     assert not calls and not (project / "scholar.json").exists()
     cli("start")
     cli("step", fail=True)
@@ -243,14 +258,13 @@ def test_search_attempt_cap_and_no_document_overwrite(offline, monkeypatch):
     assert not calls and existing.read_bytes() == b"existing paper"
     existing.unlink()
 
-    def fail_search(queries):
+    def fail_search(queries, origins):
         raise ValueError("index unavailable")
 
-    monkeypatch.setattr(study.sources, "search", fail_search)
-    for _ in range(2):
-        cli("run", *ALLOW, fail=True)
-    assert cli("run")["status"] == "budget_exhausted"
-    assert cli("verify")["search_requests"] == 2
+    monkeypatch.setattr(study.reading, "search", fail_search)
+    state = cli("run")
+    assert state["status"] == "inconclusive" and "index unavailable" in state["conclusion"]
+    assert cli("verify")["search_requests"] == 1
 
 
 def test_recomputed_checksum_cannot_mask_fabricated_experiment(offline):
@@ -396,3 +410,252 @@ def test_app_flags_and_cli_errors(tmp_path):
                 assert data["status"] == "running" and data["step_count"] == 0
                 assert Path(data["file"]) == project / "scholar.json"
                 assert data.get("verified") == (True if i == 2 else None)
+
+
+def v1_project(project, answers):
+    manifest = {name: study.digest_file(SCRIPTS / name) for name in study.SCRIPTS}
+    manifest.update({
+        "scholar.py": "a25b454b7aa47e797991da1f93c76169460be1f9a8e34cb40c49e560452c9fb3",
+        "_scholar_model.py": "73793abf9655ebfefe6b9c09efc286c8126f545ad30a182f8b10c9376ca19ee2",
+        "_scholar_runtime.py": "63120981349b5e221850594a9c58db29ed0d1f020af3f4e076e6e52dde9ee064",
+        "_scholar_evidence.py": "4dad3c805d84bd31713270e5152844730eeca2029de684ec0e90e85eb69017a8",
+    })
+    answers["query"] = {"queries": answers["query"]["queries"]}
+    del answers["design"]["missing_data"]
+    question = json.loads((project / "research.json").read_bytes())["question"]
+    state = study.initial(question, version=1, legacy=manifest)
+    state.update(started_at="2026-01-01T00:00:00+00:00", python="3.11", platform="win32")
+    study.save(project, state, new=True)
+
+
+def test_legacy_resume_replay_and_exact_revision(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    v1_project(project, answers)
+    cli("run", *ALLOW, fail=True)
+    assert not calls
+    cli("step", *V1_ALLOW)
+    assert cli("verify")["schema_version"] == 1
+    state = cli("run", *V1_ALLOW)
+    assert state["status"] == "completed" and "review_sources" not in state
+    assert "Only the indicated metadata and abstracts" in (project / "scholar/paper.md").read_text(encoding="utf-8")
+    monkeypatch.setattr(study.model, "ask", blocked)
+    cli("verify")
+    state["code_sha256"]["scholar.py"] = "a" * 64
+    del state["state_sha256"]
+    study.checkpoint(project, state)
+    assert "6d0d153" in cli("verify", fail=True)
+
+
+def test_legacy_search_budget(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    v1_project(project, answers)
+
+    def fail(queries):
+        raise ValueError("index unavailable")
+
+    monkeypatch.setattr(study.sources, "search", fail)
+    for _ in range(2):
+        cli("run", *V1_ALLOW, fail=True)
+    assert cli("run", *V1_ALLOW)["status"] == "budget_exhausted"
+    assert cli("verify")["search_requests"] == 2
+
+
+def test_dataset_needs_opt_in_and_cannot_be_substituted(offline):
+    project, answers, calls, cli = offline
+    answers["query"]["dataset_queries"] = ["public observations"]
+    result = cli("run")
+    assert result["status"] == "inconclusive" and calls == ["query"]
+    assert result["dataset"] is None and cli("verify")["search_requests"] == 0
+
+
+def test_dataset_unavailable(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    answers["query"]["dataset_queries"] = ["public observations"]
+
+    def unavailable(terms):
+        assert terms == ["public observations"]
+        raise ValueError("no compatible dataset")
+
+    monkeypatch.setattr(study.data, "search", unavailable)
+    start = cli("start", *DATA)
+    assert start["allow_data"]
+    cli("run", *ALLOW, fail=True)
+    cli("step", *V1_ALLOW, fail=True)
+    assert not calls
+    final = cli("run", *DATA)
+    assert final["status"] == "inconclusive" and "no compatible dataset" in final["conclusion"]
+    assert calls == ["query", "search"] and cli("verify")["search_requests"] == 2
+
+
+def test_dataset_interpreter_inputs_and_metric_dependence():
+    program = 'def experiment(papers, rows):\n    rows[0]["x"] = 3\n    return {"sum": sum(r["x"] for r in rows)}'
+    rows = [{"x": 1}, {"x": 2}]
+    assert study.runtime.run(program, [], rows) == {"sum": 5}
+    assert rows == [{"x": 1}, {"x": 2}]
+    for invalid in ([], rows * 2501, [{"x": 1}, {"y": 2}], [{"x": {}}], [{"x": float("nan")}],
+                    [{"x": True}], [{str(i): i for i in range(51)}]):
+        with pytest.raises(ValueError):
+            study.runtime.run(program, [], invalid)
+    with pytest.raises(ValueError):
+        study.runtime.run(program, [])
+    with pytest.raises(ValueError):
+        study.runtime.run("def experiment(papers): return {'n': len(papers)}", [], rows)
+    plan = {"kind": "dataset", "metrics": [{"key": "sum"}]}
+    baseline = {"code": 'def experiment(papers, rows):\n    return {"sum": sum(r["x"] for r in rows)}'}
+    fake = {"code": 'def experiment(papers, rows):\n    return {"sum": 3 + 0 * len(rows)}'}
+    attempt = study.evidence.compare(plan, records(), baseline, fake, {"rows": rows})
+    assert not attempt["passed"] and "의존성" in attempt["errors"]["replicate"]
+    large = [{str(i): j for i in range(50)} for j in range(5000)]
+    assert study.runtime.run('def experiment(papers, rows): return {"sum": sum(r["0"] for r in rows)}',
+                             [], large) == {"sum": sum(range(5000))}
+
+
+def public_table(answers, monkeypatch):
+    # Offline CSV fixture. Its second row is intentionally outside the model preview.
+    csv = b"count,label\n2,a\n18,unpreviewed-cell\n?,b\n4,c\n6,d\n10,e\n"
+    info = dict(provider="Zenodo", id=101, title="Test counts", authors=["Example Author"],
+                license="CC BY 4.0", description="Example measurements", matched_query="test counts",
+                url="https://zenodo.org/records/101", doi="10.5281/zenodo.101", filename="fixture.csv",
+                download_url="https://zenodo.org/api/records/101/files/fixture.csv/content", variables=[])
+    table = study.data._table(info, csv)
+    answers["query"]["dataset_queries"] = ["test counts"]
+
+    def acquire(queries):
+        assert queries == ["test counts"]
+        return table
+
+    monkeypatch.setattr(study.data, "search", acquire)
+    return table
+
+
+def test_entire_dataset_is_computed_but_only_sample_is_shared(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    table = public_table(answers, monkeypatch)
+    question = project / "research.json"
+    content = json.loads(question.read_bytes())
+    content["question"] = "What is the average observed count in Test counts?"
+    question.write_text(json.dumps(content), encoding="utf-8")
+    design = answers["design"]
+    design.update(kind="dataset", method="Average recorded counts after removing missing values.",
+                  hypothesis="The observed mean exceeds zero.", alternative="The mean is nonpositive.",
+                  decision_rule="Compare the mean with zero.", missing_data="Exclude missing counts.",
+                  metrics=[dict(key="count", label="Mean", unit="items")])
+    answers["experiment"] = dict(approach="Sum present values", code="""def experiment(papers, rows):
+    values = [r["count"] for r in rows if r["count"] is not None]
+    return {"count": sum(values) / len(values)}""")
+    answers["replicate"] = dict(approach="Online mean", code="""def experiment(papers, rows):
+    n = 0
+    mean = 0
+    for row in rows:
+        x = row["count"]
+        if x is not None:
+            n += 1
+            mean += (x - mean) / n
+    return {"count": mean}""")
+    for key in ("draft", "revise"):
+        answers[key].update(title="Average observed count", methods=design["method"],
+                            results="Observed mean {{count}}.", conclusion="The average was positive.")
+    cli("start", *DATA)
+    for step in range(3):
+        current = cli("step", *DATA)
+        assert len(current["steps"]) == step + 1
+    assert current["dataset"] == table
+    assert current["search_requests"] == 2 and current["next"] == "design"
+    preview = study.context(current)["dataset"]
+    assert "rows" not in preview and len(preview["sample_rows"]) == 3
+    monkeypatch.setattr(study.data, "search", blocked)
+    final = cli("run", *DATA)
+    assert final["status"] == "completed" and final["codex_requests"] == 7
+    folder = project / "scholar"
+    results = json.loads((folder / "results.json").read_bytes())
+    assert results["attempts"][0]["values"]["experiment"]["count"] == 8
+    assert results["dataset_sha256"] == table["sha256"] and results["download_sha256"] == table["download_sha256"]
+    paper = (folder / "paper.md").read_text(encoding="utf-8")
+    for field in ("title", "doi", "url", "download_url", "license", "sha256", "download_sha256"):
+        assert table[field] in paper
+    assert "Exclude missing counts." in paper and "Example Author" in paper and "[D1]" in paper
+    assert "@misc{D1," in (folder / "references.bib").read_text(encoding="utf-8")
+    assert set(f.name for f in folder.iterdir()) == set(study.ARTIFACTS)
+    cli("verify")
+    del final["state_sha256"]
+    final["dataset"]["rows"][1]["count"] = 19
+    study.checkpoint(project, final)
+    cli("verify", fail=True)
+
+
+def test_data_mismatch_stops_before_execution(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    public_table(answers, monkeypatch)
+    answers["design"]["kind"] = "synthetic"
+    state = cli("run", *DATA)
+    assert state["status"] == "inconclusive" and "experiment" not in calls
+    assert not (project / "scholar/paper.md").exists()
+    cli("verify")
+
+
+def full_text_fixture(monkeypatch, *, long=False):
+    rows = records()
+    for i, row in enumerate(rows[:2], 1):
+        del row["sha256"]
+        doi = f"10.1000/fixture{i}"
+        row.update(doi=doi, url=f"https://doi.org/{doi}")
+        row["sha256"] = study.digest(row)
+    xml = """<article><front><article-meta>
+    <article-id pub-id-type="doi">10.1000/fixture2</article-id>
+    <article-id pub-id-type="pmcid">PMC101</article-id>
+    <article-id pub-id-type="pmcid-ver">PMC101.1</article-id>
+    <permissions><license>https://creativecommons.org/licenses/by/4.0/</license></permissions>
+    </article-meta></front><body>
+    <sec><title>Introduction</title><p>Coverage depends on the index.</p></sec>
+    <sec><title>Sampling</title><p>We examined temporal coverage in a sample.</p>
+    <p>{body}</p><p>Hidden final passage.</p></sec>
+    </body><back><ref-list><ref><pub-id pub-id-type="doi">10.1000/fixture1</pub-id></ref></ref-list></back>
+    </article>""".format(body="Example text. " * (6500 if long else 40))
+    monkeypatch.setattr(study.reading.public, "get", lambda *a, **kw: xml.encode())
+    text = study.reading._read_pmc("PMC101", rows[1]["doi"])
+    text["source_id"] = "S2"
+    text["sha256"] = study.digest(text)
+    review = {"texts": [text], "examined": 3, "notes": ["Example search."],
+              "candidates": [{"source_id": "S1", "reason": "Earlier referenced work."}],
+              "links": [{"citing": "S2", "cited": "S1", "via": "PMC JATS"}]}
+    review["sha256"] = study.digest(review)
+    study.reading.validate(rows, review)
+    monkeypatch.setattr(study.reading, "search", lambda queries, origins: (rows, review))
+    return rows, review
+
+
+def test_body_quote_trace_and_offline_verification(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    rows, review = full_text_fixture(monkeypatch)
+    answers["design"]["evidence"][0]["field"] = "full_text"
+    state = cli("run")
+    assert state["status"] == "completed" and state["review_sources"] == review
+    paper = (project / "scholar/paper.md").read_text(encoding="utf-8")
+    bibliography = (project / "scholar/references.bib").read_text(encoding="utf-8")
+    for token in ("section 2, Sampling, character 13", "CC BY 4.0", "Candidate original [S1]",
+                  "[S2] cites [S1]", "Complete JATS body", "original bibliometric coverage"):
+        assert token in paper
+    assert "@misc{S1," in bibliography and "@misc{S2," in bibliography and "S3," not in bibliography
+    monkeypatch.setattr(study.reading, "search", blocked)
+    monkeypatch.setattr(study.reading.public, "get", blocked)
+    monkeypatch.setattr(study.model, "ask", blocked)
+    cli("verify")
+    del state["state_sha256"]
+    state["review_sources"]["texts"][0]["sections"][1]["text"] = "changed"
+    study.checkpoint(project, state)
+    cli("verify", fail=True)
+
+
+def test_unseen_text_and_wrong_citation_cannot_support_a_claim(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    rows, review = full_text_fixture(monkeypatch, long=True)
+    assert "Hidden final passage" not in json.dumps(study.reading.context(review))
+    answers["design"]["evidence"][0].update(field="full_text", quote="Hidden final passage.")
+    state = cli("run")
+    assert state["status"] == "inconclusive" and "experiment" not in calls
+    cli("verify")
+    review["links"][0]["cited"] = "S3"
+    del review["sha256"]
+    review["sha256"] = study.digest(review)
+    with pytest.raises(ValueError):
+        study.reading.validate(rows, review)

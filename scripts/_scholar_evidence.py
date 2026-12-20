@@ -6,18 +6,31 @@ import html
 import math
 import re
 
+import _scholar_reading as reading
 import _scholar_runtime as runtime
 import _scholar_sources as sources
 
 TOLERANCE = {"rel_tol": 1e-9, "abs_tol": 1e-10}
 TOKEN = re.compile(r"\{\{([a-z][a-z0-9_]{0,39})\}\}")
-BASIS = {"literature": "Observational analysis of retrieved records",
+BASIS = {"literature": "Observational analysis of retrieved records", "dataset": "Analysis of a public dataset",
          "mathematical": "Mathematical calculation", "synthetic": "Synthetic experiment"}
 
 
-def check_design(plan, records):
+def locate(text, quote):
+    for number, section in enumerate(text["sections"], 1):
+        offset = section["text"].find(quote)
+        if offset >= 0:
+            return number, section["heading"], offset + 1
+    return None
+
+
+def check_design(plan, records, review=None, dataset=None):
     if plan["kind"] == "unsupported":
         return plan["limitations"]
+    if (plan["kind"] == "dataset") != (dataset is not None):
+        return "실증 설계와 사용 가능한 공개 데이터가 일치하지 않습니다. 다른 종류의 실험으로 대체할 수 없습니다."
+    if dataset is not None and re.search(r"\d|https?://|[\[\]{}]", plan["missing_data"], re.I):
+        return "숫자와 인용 표시 없이 결측 처리 기준을 명시하세요."
     if plan["hypothesis"].strip().casefold() == plan["alternative"].strip().casefold():
         return "경쟁 가설이 동일해 판별할 수 없습니다."
     keys = [m["key"] for m in plan["metrics"]]
@@ -25,12 +38,18 @@ def check_design(plan, records):
             or any(not re.fullmatch(r"[a-z][a-z0-9_]{0,39}", key) for key in keys)):
         return "분석 전에 구별되는 지표 1~6개를 확정할 수 없습니다."
     lookup = {r["id"]: r for r in records}
+    # A quote has to occur in the part supplied to the model, even when more text is stored.
+    texts = {t["source_id"]: t for t in reading.context(review)["texts"]} if review else {}
     used = set()
     for item in plan["evidence"]:
         ref, quote = item["source_id"], item["quote"].strip()
         if ref in used or ref not in lookup:
             return "근거가 중복되었거나 검색 기록에 없는 문헌을 사용했습니다."
-        if not 8 <= len(quote) <= 160 or quote not in lookup[ref][item["field"]]:
+        if ref in texts or item["field"] == "full_text":
+            if (ref not in texts or item["field"] != "full_text" or not 8 <= len(quote) <= 160
+                    or not locate(texts[ref], quote)):
+                return f"{ref} 본문 근거는 확보한 한 절에서 그대로 인용하세요. 본문이 없으면 초록이나 제목만 사용하세요."
+        elif not 8 <= len(quote) <= 160 or quote not in lookup[ref][item["field"]]:
             return f"{ref}의 근거 구절이 보존한 제목 또는 초록과 일치하지 않습니다."
         used.add(ref)
     if not 1 <= len(used) <= 6:
@@ -38,7 +57,7 @@ def check_design(plan, records):
     return ""
 
 
-def inspect_code(code, keys, literature):
+def inspect_code(code, keys, literature, *, dataset=False):
     """Check structure only. All execution belongs to the restricted interpreter."""
     try:
         tree = ast.parse(code)
@@ -57,7 +76,8 @@ def inspect_code(code, keys, literature):
         raise ValueError("설계에 등록한 지표 키로만 딕셔너리 리터럴을 반환하세요.")
 
     # Follow names through assignments. Plain literals and aliases cannot serve as measurements.
-    derived = {"papers"} if literature else set()
+    derived = {"rows" if dataset else "papers"} if literature or dataset else set()
+    literature = literature or dataset
 
     def computed(node):
         for part in ast.walk(node):
@@ -91,6 +111,8 @@ def inspect_code(code, keys, literature):
             for sub in ast.walk(stmt):
                 if isinstance(sub, ast.AugAssign) and isinstance(sub.target, ast.Name):
                     derived.add(sub.target.id)
+                if dataset and isinstance(sub, ast.AugAssign) and isinstance(sub.target, ast.Subscript):
+                    derived.update(n.id for n in ast.walk(sub.target.value) if isinstance(n, ast.Name))
         if isinstance(stmt, (ast.Assign, ast.AugAssign)):
             targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
             if computed(stmt.value):
@@ -114,23 +136,48 @@ def inspect_code(code, keys, literature):
     return ast.dump(tree)
 
 
-def compare(plan, records, primary, replica):
+def check_row_dependence(code, records, rows, values):
+    """Probe only retained rows. Never publish subset values as research measurements."""
+    unchanged = set(values)
+    for subset in (rows[::2], rows[1:], rows[-1:]):
+        if not subset or len(subset) == len(rows):
+            continue
+        try:
+            observed = runtime.run(code, records, subset)
+        except ValueError:
+            continue
+        unchanged = {k for k in unchanged if k not in observed or observed[k] == values[k]}
+        if not unchanged:
+            return
+    raise ValueError("행 부분집합으로 입력 의존성을 확인하지 못한 지표입니다. " + ", ".join(sorted(unchanged)))
+
+
+def compare(plan, records, primary, replica, dataset=None):
     keys = [metric["key"] for metric in plan["metrics"]]
+    if (plan["kind"] == "dataset") != (dataset is not None):
+        raise ValueError("실험과 공개 데이터가 일치하지 않습니다.")
+    rows = dataset["rows"] if dataset is not None else None
     results, errors, hashes, shapes = {}, {}, {}, {}
     for name, item in (("experiment", primary), ("replicate", replica)):
         code = item["code"]
         hashes[name] = hashlib.sha256(code.encode("utf-8")).hexdigest()
         try:
-            shapes[name] = inspect_code(code, keys, plan["kind"] == "literature")
-            values = runtime.run(code, records)
+            shapes[name] = inspect_code(code, keys, plan["kind"] == "literature", dataset=rows is not None)
+            values = runtime.run(code, records, rows)
             if (not isinstance(values, dict) or set(values) != set(keys)
                     or any(type(v) not in (int, float) or not math.isfinite(v) for v in values.values())):
                 raise ValueError("등록된 지표에 유한한 수치를 반환해야 합니다.")
-            if runtime.run(code, records) != values:
+            if runtime.run(code, records, rows) != values:
                 raise ValueError("같은 조건의 두 실행 결과가 다릅니다.")
+            if rows is not None:
+                check_row_dependence(code, records, rows, values)
             results[name] = values
         except (ValueError, ArithmeticError, RecursionError) as exc:
-            errors[name] = str(exc)[:400]
+            message = str(exc)[:400]
+            if rows is not None and (failure := re.match(r"Experiment line \d+: \w+Error:", message)):
+                # An exception can contain a non-preview cell value. Send only the line and category.
+                message = failure[0] + " Check column names, types, missing values and permitted operations."
+            errors[name] = message
     if not errors and shapes["experiment"] == shapes["replicate"]:
         errors["replicate"] = "두 구현의 구조가 같습니다. 다른 계산 경로가 필요합니다."
     if not errors:
@@ -164,9 +211,46 @@ def plain(text):
     return re.sub(r"([\\\[\]*_|#])", r"\\\1", html.escape(" ".join(text.split()), quote=False))
 
 
-def render(question, records, plan, comparison, article, queries):
+def describe_reading(review, origins, cited):
+    lines = ["### Source coverage and citation tracing", "",
+             "Searches for original work used " + ", ".join(plain(q) for q in origins) + ". "
+             "The following are retrieval leads. A citation or an early date does not establish priority.", ""]
+    if not review.get("texts"):
+        lines.extend(["No article body was available. Evidence is limited to abstracts and title metadata.", ""])
+    else:
+        lines.extend(["Article claims draw on the indicated passages. A retained body may be longer than "
+                      "the excerpts available to the model. Uninspected material remains unverified.", ""])
+    for text in reading.context(review)["texts"]:
+        ref = text["source_id"]
+        cited.add(ref)
+        lines.append(f"- [{ref}] {len(text['sections'])} retained sections, {plain(text['format'])}, "
+                     f"{plain(text['license'])}, <{text['url']}>. Model input included "
+                     f"{plain(text['coverage']).rstrip('.')}.")
+    for item in review.get("candidates", []):
+        cited.add(item["source_id"])
+        lines.append(f"- Candidate original [{item['source_id']}]. {plain(item['reason'])}")
+    for edge in review.get("links", []):
+        cited.update((edge["citing"], edge["cited"]))
+        lines.append(f"- [{edge['citing']}] cites [{edge['cited']}] ({plain(edge['via'])}).")
+    if not review.get("candidates"):
+        lines.append("- No candidate original was identified in this search.")
+    lines.extend(["", "Coverage is limited to the returned records and accessible passages.", ""])
+    for note in review.get("notes", []):
+        lines.extend([plain(note), ""])
+    return lines
+
+
+def dataset_bibtex(table):
+    fields = {"title": table["title"], "author": " and ".join(table["authors"]),
+              "publisher": table["provider"], "doi": table["doi"],
+              "url": table["url"], "note": table["license"] + ", accessed " + table["retrieved_at"][:10]}
+    body = ",\n".join(f"  {k} = {{{sources._tex(v)}}}" for k, v in fields.items() if v)
+    return "@misc{D1,\n" + body + "\n}"
+
+
+def render(question, records, plan, comparison, article, queries, review=None, dataset=None, origins=None):
     """All numeric substitutions and citations come from checked local records."""
-    if not comparison["passed"] or check_design(plan, records) or check_article(article, plan):
+    if not comparison["passed"] or check_design(plan, records, review, dataset) or check_article(article, plan):
         raise ValueError("근거 또는 수치 검산이 완료되지 않았습니다.")
     values = comparison["values"]
 
@@ -178,17 +262,38 @@ def render(question, records, plan, comparison, article, queries):
              "## Abstract", "", prose(article["abstract"]), "", "## Introduction", "",
              prose(article["introduction"]), "", f"**Research question** {plain(question)}", "",
              "## Related work", ""]
+    cited = set(fields)
+    texts = {text["source_id"]: text for text in (review or {}).get("texts", [])}
     for row in article["related_work"]:
         ref = row["source_id"]
         scope = "abstract" if fields[ref] == "abstract" else "title metadata only"
+        if fields[ref] == "full_text":
+            quote = next(e["quote"].strip() for e in plan["evidence"] if e["source_id"] == ref)
+            number, heading, offset = locate(texts[ref], quote)
+            scope = f"article body, section {number}, {plain(heading)}, character {offset}"
         lines.extend([f"{prose(row['discussion'])} [{ref}] ({scope})", ""])
+    if review is not None:
+        lines.extend(describe_reading(review, origins, cited))
     indexes = ", ".join(sorted({row["provider"] for row in records}))
     dates = ", ".join(sorted({row["retrieved_at"][:10] for row in records}))
     lines.extend(["## Methods", "", prose(article["methods"]), "",
                   f"The retained sample contained {len(records)} records from {indexes} ({dates}). "
                   f"Search terms were {', '.join(plain(q) for q in queries)}. "
-                  "Only the indicated metadata and abstracts were inspected.", "",
-                  "## Results", "", "### Local calculations", "",
+                  + ("Only the indicated metadata and abstracts were inspected." if review is None
+                     else "The sources and reading scope are listed above."), ""])
+    if dataset is not None:
+        lines.extend(["### Data and availability", "",
+                      f"{plain(dataset['title'])} [D1], {plain(dataset['provider'])}. "
+                      f"The analysis received {dataset['row_count']} rows and {len(dataset['columns'])} columns. "
+                      f"Accessed {plain(dataset['retrieved_at'][:10])} under {plain(dataset['license'])}. "
+                      f"The catalog search used {plain(dataset['matched_query'])}.", "",
+                      f"Source CSV <{dataset['download_url']}>. SHA-256 {dataset['download_sha256']}. "
+                      f"Normalized rows SHA-256 {dataset['sha256']}.", "",
+                      f"The retained table contains {sum(dataset['missing_values'].values())} missing cells. "
+                      + plain(plan["missing_data"]), "",
+                      "The programs used the retained table. Only a preview was supplied to the model. "
+                      "Row subsets were used separately to check input dependence.", ""])
+    lines.extend(["## Results", "", "### Local calculations", "",
                   "| Metric | Unit | Primary | Independent check |", "| --- | --- | ---: | ---: |"])
     for metric in plan["metrics"]:
         key = metric["key"]
@@ -213,11 +318,17 @@ def render(question, records, plan, comparison, article, queries):
     selected = []
     for row, entry in zip(records, entries, strict=True):
         ref = row["id"]
-        if ref not in fields:
+        if ref not in cited:
             continue
         if not re.match(r"^@\w+\{" + ref + ",", entry):
             raise ValueError("BibTeX 키와 문헌 기록이 일치하지 않습니다.")
         selected.append(entry)
         details = [", ".join(row["authors"]), row["title"], row["venue"], str(row["year"] or "")]
         lines.extend([f"[{ref}] " + ". ".join(plain(s) for s in details if s) + f". <{row['url']}>", ""])
+    if dataset is not None:
+        selected.append(dataset_bibtex(dataset))
+        doi = f" DOI {plain(dataset['doi'])}." if dataset["doi"] else ""
+        authors = ", ".join(dataset["authors"])
+        credit = plain(authors) + ". " if authors else ""
+        lines.extend([f"[D1] {credit}{plain(dataset['title'])}. {plain(dataset['provider'])}.{doi} <{dataset['url']}>", ""])
     return "\n".join(lines), "\n\n".join(selected) + "\n"

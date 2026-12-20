@@ -59,7 +59,7 @@ _ALLOWED = (ast.Module, ast.FunctionDef, ast.arguments, ast.arg, ast.Name, ast.L
             ast.GeneratorExp, *_OPS, *_TESTS, *_UNARY)
 
 
-def _functions(source):
+def _functions(source, dataset=False):
     if not isinstance(source, str) or len(source) > 16_000 or not source.strip():
         raise ValueError("Provide 1-16000 characters of Python source.")
     tree = ast.parse(source)
@@ -76,8 +76,9 @@ def _functions(source):
                 or len(set(names)) != len(names) or len(names) > 16):
             raise ValueError("Use simple positional arguments without annotations or defaults.")
         funcs[fn.name] = fn
-    if "experiment" not in funcs or [p.arg for p in funcs["experiment"].args.args] != ["papers"]:
-        raise ValueError("Expected def experiment(papers).")
+    arguments = ["papers", "rows"] if dataset else ["papers"]
+    if "experiment" not in funcs or [p.arg for p in funcs["experiment"].args.args] != arguments:
+        raise ValueError(f"Expected def experiment({', '.join(arguments)}).")
     for node in ast.walk(tree):
         if type(node) not in _ALLOWED or (isinstance(node, ast.FunctionDef) and node not in tree.body):
             raise ValueError(f"Unsupported {type(node).__name__} at line {getattr(node, 'lineno', '?')}.")
@@ -109,8 +110,8 @@ class _Continue(Exception):
 
 
 class _Program:
-    def __init__(self, source):
-        self.funcs = _functions(source)
+    def __init__(self, source, dataset=False):
+        self.funcs = _functions(source, dataset)
         self.remaining = _BUDGET
         self.stack = []
         self.line = 1
@@ -381,11 +382,30 @@ class _Program:
         raise ValueError(f"Unsupported expression: {type(node).__name__}.")
 
 
-def run(code: str, papers: list[dict]) -> dict[str, int | float]:
+def _dataset_rows(program, rows):
+    """Give each program a fresh table containing only flat public cells."""
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 5000:
+        raise ValueError("Expected 1 to 5000 data rows.")
+    table = []
+    for row in rows:
+        if (type(row) is not dict or not 1 <= len(row) <= 50
+                or (table and row.keys() != table[0].keys())):
+            raise ValueError("Expected a rectangular table of 1 to 50 columns.")
+        program.charge(len(row) + 1)
+        for key, value in row.items():
+            if (type(key) is not str or not key.strip() or len(key) > _LIMIT
+                    or type(value) not in (int, float, str, type(None))):
+                raise ValueError("Only named columns and plain data cells are allowed.")
+            program.check(value)
+        table.append(row.copy())
+    return table
+
+
+def run(code: str, papers: list[dict], rows: list[dict] | None = None) -> dict[str, int | float]:
     """Evaluate one program from scratch; never expose private state or Python objects."""
     program = None
     try:
-        program = _Program(code)
+        program = _Program(code, dataset=rows is not None)
         if not isinstance(papers, list) or len(papers) > 10:
             raise ValueError("Expected at most ten public source records.")
         data = []
@@ -400,7 +420,8 @@ def run(code: str, papers: list[dict]) -> dict[str, int | float]:
                     raise ValueError("Only plain metadata is accepted.")
             data.append(row)
         program.weigh(data)
-        result = program.invoke("experiment", [data])
+        inputs = [data] if rows is None else [data, _dataset_rows(program, rows)]
+        result = program.invoke("experiment", inputs)
         if not isinstance(result, dict) or not 1 <= len(result) <= 32 or not program.calculations:
             raise ValueError("Compute and return a non-empty metric dictionary with up to 32 keys.")
         for key, number in result.items():
