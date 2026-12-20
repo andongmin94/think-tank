@@ -401,13 +401,13 @@ def _dataset_rows(program, rows):
     return table
 
 
-def run(code: str, papers: list[dict], rows: list[dict] | None = None) -> dict[str, int | float]:
+def run(code: str, papers: list[dict], rows: list[dict] | None = None, *, paper_limit=10) -> dict[str, int | float]:
     """Evaluate one program from scratch; never expose private state or Python objects."""
     program = None
     try:
         program = _Program(code, dataset=rows is not None)
-        if not isinstance(papers, list) or len(papers) > 10:
-            raise ValueError("Expected at most ten public source records.")
+        if not isinstance(papers, list) or not len(papers) <= paper_limit <= 50:
+            raise ValueError(f"Expected at most {paper_limit} public source records.")
         data = []
         for paper in papers:
             if not isinstance(paper, dict):

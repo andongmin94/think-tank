@@ -52,7 +52,7 @@ def check_design(plan, records, review=None, dataset=None):
         elif not 8 <= len(quote) <= 160 or quote not in lookup[ref][item["field"]]:
             return f"{ref}의 근거 구절이 보존한 제목 또는 초록과 일치하지 않습니다."
         used.add(ref)
-    if not 1 <= len(used) <= 6:
+    if not 1 <= len(used) <= (50 if (review or {}).get("body_mode") == "batched" else 6):
         return "연구 질문을 뒷받침하는 문헌 근거가 부족합니다."
     return ""
 
@@ -163,11 +163,11 @@ def compare(plan, records, primary, replica, dataset=None):
         hashes[name] = hashlib.sha256(code.encode("utf-8")).hexdigest()
         try:
             shapes[name] = inspect_code(code, keys, plan["kind"] == "literature", dataset=rows is not None)
-            values = runtime.run(code, records, rows)
+            values = runtime.run(code, records, rows, paper_limit=50 if len(records) > 10 else 10)
             if (not isinstance(values, dict) or set(values) != set(keys)
                     or any(type(v) not in (int, float) or not math.isfinite(v) for v in values.values())):
                 raise ValueError("등록된 지표에 유한한 수치를 반환해야 합니다.")
-            if runtime.run(code, records, rows) != values:
+            if runtime.run(code, records, rows, paper_limit=50 if len(records) > 10 else 10) != values:
                 raise ValueError("같은 조건의 두 실행 결과가 다릅니다.")
             if rows is not None:
                 check_row_dependence(code, records, rows, values)
@@ -217,6 +217,9 @@ def describe_reading(review, origins, cited):
              "The following are retrieval leads. A citation or an early date does not establish priority.", ""]
     if not review.get("texts"):
         lines.extend(["No article body was available. Evidence is limited to abstracts and title metadata.", ""])
+    elif review.get("body_mode") == "batched":
+        lines.extend([f"The reading stage examined {len(review['texts'])} complete article bodies in batches. "
+                      "Synthesis used the recorded summaries and passages checked against each body.", ""])
     else:
         lines.extend(["Article claims draw on the indicated passages. A retained body may be longer than "
                       "the excerpts available to the model. Uninspected material remains unverified.", ""])
@@ -229,7 +232,12 @@ def describe_reading(review, origins, cited):
     for item in review.get("candidates", []):
         cited.add(item["source_id"])
         lines.append(f"- Candidate original [{item['source_id']}]. {plain(item['reason'])}")
-    for edge in review.get("links", []):
+    links = review.get("links", [])
+    if review.get("body_mode") == "batched" and len(links) > 25:
+        leads = {item["source_id"] for item in review["candidates"]}
+        lines.append(f"- Showing 25 of {len(links)} verified links. The full graph is in scholar.json.")
+        links = sorted(links, key=lambda edge: edge["cited"] not in leads)[:25]
+    for edge in links:
         cited.update((edge["citing"], edge["cited"]))
         lines.append(f"- [{edge['citing']}] cites [{edge['cited']}] ({plain(edge['via'])}).")
     if not review.get("candidates"):
@@ -253,6 +261,7 @@ def render(question, records, plan, comparison, article, queries, review=None, d
     if not comparison["passed"] or check_design(plan, records, review, dataset) or check_article(article, plan):
         raise ValueError("근거 또는 수치 검산이 완료되지 않았습니다.")
     values = comparison["values"]
+    sql = (dataset or {}).get("storage") == "csv"
 
     def prose(text):
         return plain(TOKEN.sub(lambda match: str(values["experiment"][match[1]]), text))
@@ -291,15 +300,18 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                       f"Normalized rows SHA-256 {dataset['sha256']}.", "",
                       f"The retained table contains {sum(dataset['missing_values'].values())} missing cells. "
                       + plain(plan["missing_data"]), "",
-                      "The programs used the retained table. Only a preview was supplied to the model. "
-                      "Row subsets were used separately to check input dependence.", ""])
+                      ("Two read-only SQLite queries analyzed the full retained CSV (scholar/dataset.csv). "
+                       "Only a preview was supplied to the model." if sql else
+                       "The programs used the retained table. Only a preview was supplied to the model. "
+                       "Row subsets were used separately to check input dependence."), ""])
     lines.extend(["## Results", "", "### Local calculations", "",
                   "| Metric | Unit | Primary | Independent check |", "| --- | --- | ---: | ---: |"])
     for metric in plan["metrics"]:
         key = metric["key"]
         lines.append(f"| {plain(metric['label'])} | {plain(metric['unit'])} | "
                      f"{values['experiment'][key]} | {values['replicate'][key]} |")
-    lines.extend(["", "Each implementation ran twice with the same inputs. Integer pairs had to match exactly. "
+    runs = "The two queries used the same CSV. " if sql else "Each implementation ran twice with the same inputs. "
+    lines.extend(["", runs + "Integer pairs had to match exactly. "
                   f"Other pairs used relative tolerance {TOLERANCE['rel_tol']} and absolute tolerance "
                   f"{TOLERANCE['abs_tol']}.", "", "### Interpretation", "", prose(article["results"]), "",
                   "## Discussion", "", prose(article["discussion"]), "", "## Limitations", "",
@@ -308,13 +320,14 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                   "## Conclusion", "", prose(article["conclusion"]), "", "## Reproducibility and assistance", "",
                   "Codex proposed the design, generated the two implementations in separate contexts, "
                   "and drafted and reviewed this text. The second implementation was written without the first "
-                  "program or its outputs. A restricted local interpreter produced the measurements. "
-                  "The review was automated. Scientific and author approval remain pending.", "",
+                  "program or its outputs. " + ("A restricted local SQLite engine" if sql else
+                                              "A restricted local interpreter") +
+                  " produced the measurements. The review was automated. Scientific and author approval remain pending.", "",
                   "The accompanying scholar.json retains the design, evidence locations and review. "
                   "Use python scripts/scholar.py verify PROJECT from the matching Think Tank checkout "
                   "to replay both programs and check results.json, the draft and bibliography offline.", "",
                   "## References", ""])
-    entries = sources.bibtex(records).strip().split("\n\n")
+    entries = sources.bibtex(records, limit=50 if (review or {}).get("body_mode") == "batched" else 10).strip().split("\n\n")
     selected = []
     for row, entry in zip(records, entries, strict=True):
         ref = row["id"]

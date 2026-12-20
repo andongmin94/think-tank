@@ -202,10 +202,10 @@ def search(queries: list[str]) -> list[dict]:
     return results
 
 
-def validate(records: list[dict]) -> None:
+def validate(records: list[dict], *, limit=_MAX_PAPERS) -> None:
     """Check the retained evidence without network access, not the truth of a paper."""
-    if not isinstance(records, list) or not 1 <= len(records) <= _MAX_PAPERS:
-        raise ValueError("문헌 목록에는 1~10개 레코드가 필요합니다.")
+    if not isinstance(records, list) or not 1 <= len(records) <= limit <= 50:
+        raise ValueError(f"문헌 목록에는 1~{limit}개 레코드가 필요합니다.")
     for i, rec in enumerate(records, 1):
         if (not isinstance(rec, dict) or set(rec) != _FIELDS
                 or not all(isinstance(rec[k], str) for k in _FIELDS - {"authors", "year"})
@@ -234,9 +234,9 @@ def _tex(text):
     return "".join(escape.get(c, c) for c in " ".join(text.split()))
 
 
-def bibtex(records: list[dict]) -> str:
+def bibtex(records: list[dict], *, limit=_MAX_PAPERS) -> str:
     """Use only retained fields. Never guess author names, publication types or dates."""
-    validate(records)
+    validate(records, limit=limit)
     entries = []
     for record in records:
         names = " and ".join("{" + _tex(n) + "}" if n != "others" else "others" for n in record["authors"])

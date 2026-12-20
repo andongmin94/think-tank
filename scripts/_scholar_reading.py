@@ -4,6 +4,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import hashlib
+import json
 from html import unescape
 from html.parser import HTMLParser
 import re
@@ -75,29 +76,42 @@ def _pmc_id(hit, doi):
     return ""
 
 
-def _pmc_search(query):
+def _pmc_search(query, maximum=8):
     if _target(query):
         keywords = f'DOI:"{query}"'
     else:
         keywords = " ".join(re.findall(r"[^\W_]+", query))
         keywords = re.sub(r"\b(\w+)\s+data\s*set\b", r'"\1 dataset"', keywords, flags=re.I)
     terms = f'({keywords}) AND OPEN_ACCESS:Y AND (LICENSE:"cc by" OR LICENSE:"cc0")'
-    result = public.read_json(public.EUROPE + "/europepmc/webservices/rest/search", {
-        "query": terms, "format": "json", "resultType": "core", "pageSize": 8, "sort": "CITED desc"})
-    return result["resultList"]["result"][:8]
+    params = {"query": terms, "format": "json", "resultType": "core",
+              "pageSize": min(32, maximum)}
+    if maximum == 8:  # Preserve v2 and exact DOI lookups. Larger topic searches use relevance.
+        params["sort"] = "CITED desc"
+    hits = []
+    while len(hits) < maximum:
+        result = public.read_json(public.EUROPE + "/europepmc/webservices/rest/search", params)
+        page = result["resultList"]["result"]
+        hits.extend(page[:maximum - len(hits)])
+        cursor = result.get("nextCursorMark")
+        if not page or not cursor or cursor == params.get("cursorMark"):
+            break
+        params["cursorMark"] = cursor
+    return hits
 
 
 def _search_one(task):
-    provider, query = task
+    provider, query, *limits = task
+    limit = limits[0] if limits else None
     try:
         if provider == "OpenAlex":
-            return _openalex({"search": query})
+            return _openalex({"search": query}, max(7, limit)) if limit else _openalex({"search": query})
         if provider == "Europe PMC":
-            return _pmc_search(query)
+            return _pmc_search(query, max(12, 3 * limit)) if limit else _pmc_search(query)
+        maximum = min(25, max(8, limit or 8))
         result = public.read_json(public.CROSSREF + "/works", {
-            "query.bibliographic": query, "rows": 8,
+            "query.bibliographic": query, "rows": maximum,
             "select": "DOI,title,author,published,abstract,container-title,type,reference"})
-        return result["message"]["items"][:8]
+        return result["message"]["items"][:maximum]
     except _ISSUES as error:
         if getattr(error.__cause__, "code", None) == 429:
             return "limited"
@@ -105,10 +119,10 @@ def _search_one(task):
 
 
 def _query_index(batch):
-    provider, phrases = batch
+    provider, phrases, *limits = batch
     results = []
     for phrase in phrases:
-        rows = _search_one((provider, phrase))
+        rows = _search_one((provider, phrase, *limits))
         results.append(rows)
         if rows == "limited":
             break
@@ -277,7 +291,7 @@ def _read_arxiv(record):
             or sources._key(unescape(title[1])) != sources._key(record["title"])):
         raise ValueError("arXiv HTML의 제목·라이선스·판본이 서지와 일치하지 않습니다.")
     url = f"{public.ARXIV}/html/{version[1]}"
-    time.sleep(15)  # arxiv.org's published crawl delay, one identified paper per study
+    time.sleep(15)  # arxiv.org crawl delay between metadata and the identified body
     raw = public.get(url, limit=4_000_000)
     html = raw.decode("utf-8")
     if f'href="/abs/{version[1]}"' not in html:
@@ -309,7 +323,9 @@ def _target(doi):
 
 
 class _Index:
-    def __init__(self, queries, origins):
+    def __init__(self, queries, origins, paper_limit=None):
+        self.paper_limit = paper_limit
+        self.arxiv_limited = False
         self.topics = [_words(q) for q in queries]
         self.origins = [_words(q) for q in origins]
         self.records = {}
@@ -371,6 +387,23 @@ class _Index:
             except _ISSUES:
                 self.notes.append("Some OpenAlex references could not be resolved.")
 
+    def arxiv_body(self, key):
+        if self.arxiv_limited or key not in self.arxiv:
+            return None
+        if any(_ARX.fullmatch(k) for k in self.inspected):
+            if self.paper_limit is None:
+                return None
+            time.sleep(15)  # Also respect the crawl delay between successive papers.
+        self.inspected[key] = None
+        try:
+            text = _read_arxiv(self.records[key])
+        except _ISSUES as exc:
+            if getattr(exc.__cause__, "code", None) == 429:
+                self.arxiv_limited = True
+            raise
+        self.inspected[key] = text
+        return text
+
     def bodies(self, hits):
         """Resolve DOI identities through the index before accepting any article text."""
         scores = {}
@@ -386,7 +419,8 @@ class _Index:
             score = (_overlap(self.topics, label) * 2 + _overlap(self.topics, abstract)
                      + (1 if doi in self.seeds else 0))
             scores[doi] = (score, pmcid)
-        best = sorted(scores, key=lambda key: -scores[key][0])[:5]
+        count = max(5, self.paper_limit * 3) if self.paper_limit else 5
+        best = sorted(scores, key=lambda key: -scores[key][0])[:count]
         self.expand("doi", [doi for doi in best if doi not in self.records])
         matches = []
         for doi in best:
@@ -399,26 +433,31 @@ class _Index:
                 score = _proximity(self.topics, text["sections"])
                 if score:
                     matches.append((score, doi, text))
-            except _ISSUES:
+            except _ISSUES as exc:
                 self.notes.append("A PMC article was unavailable, unsuitable or failed its identity/license check.")
-        if self.arxiv:
-            key = max(self.arxiv, key=lambda k: _overlap(self.topics, self.records[k]["title"]))
-            if _overlap(self.topics, self.records[key]["title"]) >= 0.33:
-                try:
-                    self.inspected[key] = None
-                    text = self.inspected[key] = _read_arxiv(self.records[key])
-                    score = _proximity(self.topics, text["sections"])
-                    if score:
-                        matches.append((score, key, text))
-                except _ISSUES:
-                    self.notes.append("The arXiv edition was unavailable or failed identity, license or format checks.")
+                if getattr(exc.__cause__, "code", None) == 429:
+                    break
+            if self.paper_limit and len(matches) >= self.paper_limit + 2:
+                break
+        ranked = sorted(self.arxiv, key=lambda k: -_overlap(self.topics, self.records[k]["title"]))
+        for key in ranked[:self.paper_limit or 1]:
+            if self.arxiv_limited or (self.paper_limit and len(matches) >= self.paper_limit):
+                break
+            if _overlap(self.topics, self.records[key]["title"]) < 0.33:
+                break
+            try:
+                text = self.arxiv_body(key)
+                if text and (score := _proximity(self.topics, text["sections"])):
+                    matches.append((score, key, text))
+            except _ISSUES:
+                self.notes.append("The arXiv edition was unavailable or failed identity, license or format checks.")
         self.retain([(doi, t) for _, doi, t in sorted(matches, key=lambda m: -m[0])])
 
     def retain(self, ordered):
-        remaining = _MAX_TEXT
+        remaining = _MAX_TEXT * (self.paper_limit or 1)
         self.texts = {}
         for doi, text in ordered:
-            if len(self.texts) == 2:
+            if len(self.texts) == (self.paper_limit or 2):
                 break
             size = sum(len(s["text"]) for s in text["sections"])
             if size > remaining:
@@ -435,8 +474,7 @@ class _Index:
         try:
             if key not in self.inspected:
                 if _ARX.fullmatch(key):
-                    if key in self.arxiv and not any(_ARX.fullmatch(k) for k in self.inspected):
-                        text = _read_arxiv(self.records[key])
+                    text = self.arxiv_body(key)
                 elif pmc_allowed:
                     for hit in _pmc_search(key):
                         if isinstance(hit, dict) and (pmcid := _pmc_id(hit, key)):
@@ -450,8 +488,8 @@ class _Index:
         citing = {a for a, b, _ in self.edges() if b == key}
         others = sorted(self.texts.items(), key=lambda item: item[0] not in citing)
         self.retain([(key, text), *others])
-        if len(others) == 2:
-            self.notes.append("The leading candidate was prioritized within the two-article reading limit.")
+        if len(others) == (self.paper_limit or 2):
+            self.notes.append("The leading candidate was prioritized within the article reading limit.")
 
     def edges(self):
         for origin, targets in self.refs.items():
@@ -547,7 +585,9 @@ class _Index:
         related = [k for k in self.seeds if _overlap(self.topics, self.records[k]["title"]) >= 0.33
                    or _overlap(self.topics, self.records[k]["abstract"]) >= 0.5]
         ordered = [*self.texts, *leads, *preferred, *sorted(related, key=lambda k: -relevance(k))]
-        records = list(sources._unique(self.records[k] for k in dict.fromkeys(ordered)))[:_LIMIT]
+        if self.paper_limit and leads and leads[0] not in self.texts:
+            ordered.insert(0, leads[0])
+        records = list(sources._unique(self.records[k] for k in dict.fromkeys(ordered)))[:50 if self.paper_limit else _LIMIT]
         if not records:
             raise ValueError("확인 가능한 공개 논문을 찾지 못했습니다.")
         ids = {}
@@ -583,17 +623,23 @@ class _Index:
         self.notes.append("Bounded citation search. Unindexed, unmatched and inaccessible material may be missing.")
         review = {"texts": texts, "links": links, "candidates": candidates, "notes": list(dict.fromkeys(self.notes)),
                   "examined": len(self.records), "body_mode": "complete"}
-        review["sha256"] = public.digest(review)
+        if self.paper_limit:
+            review["body_mode"] = "batched"
+        review["sha256"] = digest_collection(review) if self.paper_limit else public.digest(review)
         validate(records, review)
         return records, review
 
 
-def search(queries: list[str], origins: list[str]) -> tuple[list[dict], dict]:
+def search(queries: list[str], origins: list[str], *, paper_limit=None) -> tuple[list[dict], dict]:
     """Search ordinary and origin-oriented phrases separately, then follow verified references."""
     queries, origins = public.terms(queries), public.terms(origins, 2)
-    index = _Index(queries, origins)
+    if paper_limit is not None and (type(paper_limit) is not int or not 1 <= paper_limit <= 50):
+        raise ValueError("전문 수는 1~50편입니다.")
+    index = _Index(queries, origins, paper_limit)
     terms = list(dict.fromkeys(queries + origins))
     batches = [("OpenAlex", terms), ("Crossref", terms), ("Europe PMC", queries)]
+    if paper_limit:
+        batches = [(provider, phrases, paper_limit) for provider, phrases in batches]
     hits = []
     pmc_allowed = True
     # Independent indexes can run together; each index receives requests serially.
@@ -618,18 +664,29 @@ def search(queries: list[str], origins: list[str]) -> tuple[list[dict], dict]:
     return index.finalize(leads)
 
 
+def digest_collection(value):
+    """Match the original canonical digest without expanding all Unicode bodies at once."""
+    hasher = hashlib.sha256()
+    encoder = json.JSONEncoder(allow_nan=False, sort_keys=True, separators=(",", ":"))
+    for chunk in encoder.iterencode(value):
+        hasher.update(chunk.encode("ascii"))
+    return hasher.hexdigest()
+
+
 def _hash_ok(record):
-    return record.get("sha256") == public.digest({k: v for k, v in record.items() if k != "sha256"})
+    checksum = digest_collection if record.get("body_mode") == "batched" else public.digest
+    return record.get("sha256") == checksum({k: v for k, v in record.items() if k != "sha256"})
 
 
 def validate(records: list[dict], review: dict) -> None:
     """Offline verification never downloads a replacement for missing evidence."""
-    sources.validate(records)
+    batched = isinstance(review, dict) and review.get("body_mode") == "batched"
+    sources.validate(records, limit=50 if batched else _LIMIT)
     lookup = {r["id"]: r for r in records}
     try:
         if not _hash_ok(review) or not isinstance(review["notes"], list):
             raise ValueError("전문·인용 조사 기록의 해시가 일치하지 않습니다.")
-        if (review.get("body_mode") not in (None, "complete") or len(review["texts"]) > 2
+        if (review.get("body_mode") not in (None, "complete", "batched") or len(review["texts"]) > (50 if batched else 2)
                 or (review.get("body_mode") == "complete" and
                     sum(len(s["text"]) for t in review["texts"] for s in t["sections"]) > _MAX_TEXT)):
             raise ValueError("허용된 전문 수나 텍스트 크기를 초과했습니다.")
@@ -641,8 +698,9 @@ def validate(records: list[dict], review: dict) -> None:
                     or not item["doi"] or item["doi"] != lookup[ref]["doi"]
                     or not re.fullmatch("[0-9a-f]{64}", item["download_sha256"])
                     or datetime.fromisoformat(item["retrieved_at"]).utcoffset() is None
-                    or not item["sections"] or any(not section["text"] or not section["heading"]
-                                                  for section in item["sections"])):
+                    or not 1 <= len(item["sections"]) <= 500
+                    or sum(len(s["text"]) for s in item["sections"]) > _MAX_TEXT
+                    or any(not section["text"] or not section["heading"] for section in item["sections"])):
                 raise ValueError("저장한 원문의 출처 또는 본문이 일치하지 않습니다.")
             found[ref] = item
         seen = set()
@@ -659,11 +717,23 @@ def validate(records: list[dict], review: dict) -> None:
         raise ValueError("전문 또는 인용 기록이 올바르지 않습니다.") from exc
 
 
+def next_batch(review, count):
+    """Each article appears in one request, always with every section."""
+    batch, size = [], 0
+    for text in review["texts"][count:]:
+        length = sum(len(s["text"]) for s in text["sections"])
+        if len(batch) == 5 or size + length > _MAX_TEXT:
+            break
+        batch.append({k: text[k] for k in ("source_id", "format", "license", "sections")})
+        size += length
+    return batch
+
+
 def context(review: dict, evidence=None) -> dict:
     """Design and review read the whole body. Writers receive the passage and nearby text."""
     out = {k: review[k] for k in ("links", "candidates", "notes")}
     out["texts"] = []
-    complete = review.get("body_mode") == "complete"
+    complete = review.get("body_mode") in ("complete", "batched")
     quotes = {item["source_id"]: item["quote"].strip() for item in evidence or []
               if item["field"] == "full_text"}
     for text in review["texts"]:

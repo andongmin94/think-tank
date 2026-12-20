@@ -28,19 +28,25 @@ DEEP_SCRIPTS = ("_scholar_public.py", "_scholar_reading.py", "_scholar_data.py")
 V1_MANIFEST = "dddcf65275e07d02bc60c7011f51588ab39a79b21696f4a1c0e49dda0c71362b"
 # Only completed studies from Git d77d6bc used the legacy excerpt policy.
 EXCERPT_MANIFEST = "b8bbef9665f1e7c16e3161e5d250be5bb2381081167fb857aab0633e23cf578f"
+# Complete-body v2 checkpoints in Git 40314d3 and e526e4a.
+V2_MANIFESTS = {"c8a5f6bed55211788dc742510dba2585e1f4a6a5e4c989ad2899fda3947ba450",
+                "adc3382ec771ed86579ee40af2310f20f34d7c59b127bece0aac66a4da60a8a2"}
 FULL_TEXT_NOTICE = ("새 연구의 --allow-full-text는 Europe PMC·PMC와 arXiv의 공개 본문을 조사하고 "
                     "설계·검토 시 Codex에 본문 전체(최대 2편, 절 텍스트 합계 280,000자)를 전송합니다. "
                     "초안 작성·교정에는 채택한 인용과 주변 문맥만 보냅니다.")
-PHASE = {"dataset": "공개 데이터 탐색과 검증", "query": "공개 문헌 검색어 설계", "search": "공개 학술 문헌 검색", "design": "근거 대조와 실험 설계",
+BATCH_NOTICE = ("--allow-full-text와 --paper-limit N은 전문 1~50편(각 280,000자, 총 1,400만 자 이내)을 나눠 읽고 "
+                "Codex 요청을 최대 N+10회 사용합니다. --allow-data는 공개 CSV 최대 2 GiB를 저장하고 "
+                "설명과 최대 세 행을 공유하며 로컬 SQLite로 분석합니다.")
+PHASE = {"read": "논문 본문 검토", "dataset": "공개 데이터 탐색과 검증", "query": "공개 문헌 검색어 설계", "search": "공개 학술 문헌 검색", "design": "근거 대조와 실험 설계",
          "experiment": "실험 코드 작성", "replicate": "독립 검산 코드 작성", "check": "제한 실행과 지표 검증",
          "draft": "근거 기반 원고 작성", "review": "근거와 초안 검토", "revise": "원고 교정과 인용 확인",
          "completed": "논문 초안 완성", "inconclusive": "판단 유보", "budget_exhausted": "요청 한도 도달"}
 
 
-def initial(question, *, version=2, allow_data=False, legacy=None):
+def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=None):
     if len(question) > 2000:
         raise ValueError("연구 질문을 2,000자 이내로 줄여 주세요.")
-    if type(version) is not int or version not in (1, 2) or type(allow_data) is not bool:
+    if type(version) is not int or version not in (1, 2, 3) or type(allow_data) is not bool:
         raise ValueError("지원하지 않는 연구 버전 또는 데이터 설정입니다.")
     state = {"schema_version": version, "question": question, "status": "running", "phase": PHASE["query"],
              "next": "query", "codex_requests": 0, "max_requests": 10, "search_requests": 0,
@@ -48,7 +54,7 @@ def initial(question, *, version=2, allow_data=False, legacy=None):
     if version == 1:
         if digest(legacy) != V1_MANIFEST:
             raise ValueError("v1 연구 코드 해시가 기준 버전 6d0d153과 다릅니다.")
-        for name in SCRIPTS[4:]:  # The four scholar implementation files changed for v2.
+        for name in SCRIPTS[5:]:  # Shared non-scholar dependencies remain pinned.
             if digest_file(Path(__file__).with_name(name)) != legacy[name]:
                 raise ValueError(f"v1 연구의 공용 도구가 변경되었습니다. {name}")
         state["code_sha256"] = legacy
@@ -56,6 +62,11 @@ def initial(question, *, version=2, allow_data=False, legacy=None):
         state.update(allow_data=allow_data, review_sources={}, dataset=None,
                      code_sha256={name: digest_file(Path(__file__).with_name(name))
                                   for name in SCRIPTS + DEEP_SCRIPTS})
+        if version == 3:
+            if type(paper_limit) is not int or not 1 <= paper_limit <= 50:
+                raise ValueError(BATCH_NOTICE)
+            state.update(paper_limit=paper_limit, max_requests=paper_limit + 10)
+            state["code_sha256"]["_scholar_large.py"] = digest_file(Path(__file__).with_name("_scholar_large.py"))
     return state
 
 
@@ -63,11 +74,41 @@ def latest(state, key):
     return next((s["response"] for s in reversed(state["steps"]) if s["key"] == key), None)
 
 
+def read_notes(state):
+    return [note for step in state["steps"] if step["key"] == "read" for note in step["response"]["notes"]]
+
+
+def batch_context(state):
+    review = state["review_sources"]
+    notes = read_notes(state)
+    if state["next"] == "read":
+        batch = reading.next_batch(review, len(notes))
+        ids = {text["source_id"] for text in batch}
+        return {"texts": batch, "papers": [{k: p[k] for k in ("id", "title", "year", "doi")}
+                                          for p in state["sources"] if p["id"] in ids]}
+    # Later stages receive the grounded summaries, never the body collection.
+    payload = {}
+    if state["next"] in ("design", "draft", "review", "revise"):
+        payload["review_sources"] = {"notes": review["notes"], "candidates": review["candidates"],
+                                     "links": review["links"][:150],
+                                     "reading_notes": [n for n in notes if n["quote"]]}
+    if state["dataset"] is not None:
+        import _scholar_large as large
+        payload["dataset"] = large.context(state["dataset"])
+    return payload
+
+
 def context(state):
     """Build each request from an allowlist. The verifier never sees the other program or its values."""
     key = state["next"]
     payload = {"question": state["question"]}
-    if state["schema_version"] == 2:
+    batched = state["schema_version"] == 3
+    if batched:
+        payload["schema_version"] = 3
+        payload.update(batch_context(state))
+        if key == "read":
+            return payload
+    elif state["schema_version"] == 2:
         payload["schema_version"] = 2
         if key in ("design", "draft", "review", "revise"):
             review = state["review_sources"]
@@ -81,10 +122,19 @@ def context(state):
         return payload
     payload["papers"] = [{field: p[field] for field in (
         "id", "title", "abstract", "year", "authors", "venue", "doi", "url", "provider")} for p in state["sources"]]
+    if batched:
+        read_ids = {n["source_id"] for n in read_notes(state)}
+        for paper in payload["papers"]:
+            if paper["id"] in read_ids or key != "design":
+                paper.pop("abstract")
+            paper["authors"] = paper["authors"][:2]
     design = latest(state, "design")
     if key in ("design", "experiment", "replicate"):
         guide = runtime.GUIDE
-        if "dataset" in payload:
+        if batched and "dataset" in payload:
+            import _scholar_large as large
+            guide = large.GUIDE
+        elif "dataset" in payload:
             guide = guide.replace("experiment(papers)", "experiment(papers, rows)")
         payload.update(language=guide, tolerance=evidence.TOLERANCE)
         if key == "design":
@@ -106,19 +156,49 @@ def context(state):
 
 
 def design_issue(state, design):
-    return evidence.check_design(design, state["sources"], state.get("review_sources"), state.get("dataset"))
+    issue = evidence.check_design(design, state["sources"], state.get("review_sources"), state.get("dataset"))
+    if issue or state["schema_version"] != 3:
+        return issue
+    quotes = {n["source_id"]: n["quote"] for n in read_notes(state) if n["quote"]}
+    selected = [e for e in design["evidence"] if e["field"] == "full_text"]
+    if not selected or any(quotes.get(e["source_id"]) != e["quote"].strip() for e in selected):
+        return "검토 기록에서 확인한 본문 인용을 해당 문헌과 정확히 연결하세요."
+    return ""
 
 
 def finish(state, status, reason):
     state.update(status=status, next=None, phase=PHASE[status], conclusion=reason)
 
 
-def advance(state, response=None):
+def checked_notes(state, response):
+    batch = reading.next_batch(state["review_sources"], len(read_notes(state)))
+    notes = response["notes"]
+    if not batch or [n["source_id"] for n in notes] != [t["source_id"] for t in batch]:
+        raise ValueError("검토한 논문 목록과 응답 순서가 다릅니다.")
+    checked = []
+    for note, text in zip(notes, batch, strict=True):
+        quote = note["quote"].strip()
+        if len(note["summary"]) > 700 or (note["quote"] and not quote):
+            raise ValueError("논문별 요약은 700자 이내로 작성하고 근거가 없으면 사유를 남기세요.")
+        item = {**note, "quote": quote}
+        if quote:
+            location = evidence.locate(text, quote)
+            if not 8 <= len(quote) <= 160 or not location:
+                # Retain the rejected string only for replay. Discard its unsupported summary.
+                item.update(quote="", rejected_quote=quote, summary="본문 인용 불일치로 해당 요약과 인용을 제외했습니다.")
+            else:
+                item["section"], item["heading"], item["offset"] = location
+        checked.append(item)
+    return checked
+
+
+def advance(state, response=None, *, project=None):
     """One deterministic transition. No external requests, even during replay."""
     key = state["next"]
-    deep = state["schema_version"] == 2
+    batched = state["schema_version"] == 3
+    deep = state["schema_version"] >= 2
     if key in model.SCHEMAS:
-        model.validate(key, response, deep=deep)
+        model.validate(key, response, deep=deep, batched=batched)
     step = {"index": len(state["steps"]) + 1, "key": key, "stage": PHASE[key]}
     if response is not None:
         step["response"] = response
@@ -159,11 +239,36 @@ def advance(state, response=None):
             review = state["review_sources"]
             summary = (f"문헌 {len(records)}건, 초록 {count}건, 본문 {len(review.get('texts', []))}건, "
                        f"인용 관계 {len(review.get('links', []))}건, 원논문 후보 {len(review.get('candidates', []))}건입니다.")
-            if latest(state, "query")["dataset_queries"]:
+            if batched:
+                if review.get("body_mode") != "batched" or len(review["texts"]) > state["paper_limit"]:
+                    raise ValueError("전문 조사 범위가 요청과 다릅니다.")
+                if not review["texts"]:
+                    finish(state, "inconclusive", "검토할 수 있는 공개 본문을 확보하지 못했습니다.")
+                following = "read"
+            elif latest(state, "query")["dataset_queries"]:
                 following = "dataset"
+    elif key == "read":
+        try:
+            notes = checked_notes(state, response)
+        except ValueError as exc:
+            step["response"] = {"notes": [], "rejected": response}
+            summary = str(exc)
+            finish(state, "inconclusive", summary)
+        else:
+            step["response"] = {"notes": notes}
+            collected = read_notes(state) + notes
+            count, total = len(collected), len(state["review_sources"]["texts"])
+            summary = f"본문 {count}/{total}편 검토, 인용 대조 {sum(bool(n['quote']) for n in collected)}편."
+            if count < total:
+                following = "read"
+            elif not any(n["quote"] for n in collected):
+                finish(state, "inconclusive", "검토한 본문에서 질문과 연결되는 근거 구절을 찾지 못했습니다.")
+            else:
+                following = "dataset" if latest(state, "query")["dataset_queries"] else "design"
     elif key == "dataset":
         dataset = state["dataset"]
-        data.validate(dataset)
+        if not batched:
+            data.validate(dataset)
         summary = f"{dataset['title']} · {dataset['row_count']}행, {len(dataset['columns'])}열 · {dataset['license']}"
         following = "design"
     elif key == "design":
@@ -181,11 +286,17 @@ def advance(state, response=None):
         need_replica = not check or "replicate" in check["errors"]
         following = "replicate" if key == "experiment" and need_replica else "check"
     elif key == "check":
-        result = evidence.compare(latest(state, "design"), state["sources"],
-                                  latest(state, "experiment"), latest(state, "replicate"), state.get("dataset"))
+        inputs = (latest(state, "design"), state["sources"], latest(state, "experiment"), latest(state, "replicate"))
+        if batched and state["dataset"] is not None:
+            import _scholar_large as large
+            result = large.compare(*inputs, state["dataset"], project)
+        else:
+            result = evidence.compare(*inputs, state.get("dataset"))
         step["response"] = result
         if result["passed"]:
-            summary = "두 구현을 각각 두 번 실행해 지표를 대조했습니다. " + ", ".join(
+            measured = ("두 SQL 집계 결과를 대조했습니다. " if batched and state["dataset"] is not None else
+                        "두 구현을 각각 두 번 실행해 지표를 대조했습니다. ")
+            summary = measured + ", ".join(
                 f"{k}={v}" for k, v in result["values"]["experiment"].items())
             following = "draft"
         else:
@@ -216,6 +327,8 @@ def advance(state, response=None):
     state["steps"].append(step)
     if state["status"] == "running":
         state.update(next=following, phase=PHASE[following])
+        if following == "read":
+            state["phase"] += f" ({len(read_notes(state))}/{len(state['review_sources']['texts'])}편 완료)"
 
 
 def exhausted(state):
@@ -244,7 +357,8 @@ def outputs(state):
     files["results.json"] = research.serialize(result)
     if result["verified"]:
         for key in ("experiment", "replicate"):
-            files[key + ".py"] = latest(state, key)["code"]
+            extension = ".sql" if state["schema_version"] == 3 and state["dataset"] is not None else ".py"
+            files[key + extension] = latest(state, key)["code"]
     if state["status"] == "completed":
         paper, refs = evidence.render(state["question"], state["sources"], plan, checks[-1],
                                       latest(state, "revise"), latest(state, "query")["queries"],
@@ -253,11 +367,12 @@ def outputs(state):
     return {name: text.encode("utf-8") for name, text in files.items()}
 
 
-def check_files(project, expected, *, publish=()):
+def check_files(project, expected, *, publish=(), batched=False):
     folder = project / "scholar"
     if folder.exists() and not folder.is_dir():
         raise ValueError("scholar 경로에 폴더가 아닌 파일이 있습니다.")
-    for name in ARTIFACTS:
+    extra = ("experiment.sql", "replicate.sql") if batched else ()
+    for name in ARTIFACTS + extra:
         path = folder / name
         ensure_unlinked(path)
         if path.exists():
@@ -270,9 +385,18 @@ def check_files(project, expected, *, publish=()):
             write_atomic(path, expected[name], new=True)
 
 
+def state_digest(state):
+    return reading.digest_collection(state) if state.get("schema_version") == 3 else digest(state)
+
+
 def checkpoint(project, state, *, new=False):
-    data = research.serialize({**state, "state_sha256": digest(state)})
-    write_atomic(project / STATE, data.encode("utf-8"), new=new)
+    record = {**state, "state_sha256": state_digest(state)}
+    if state["schema_version"] == 3:
+        encoder = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        output = b"".join(chunk.encode("utf-8") for chunk in encoder.iterencode(record))
+    else:
+        output = research.serialize(record).encode("utf-8")
+    write_atomic(project / STATE, output, new=new)
 
 
 def save(project, state, *, new=False):
@@ -283,13 +407,13 @@ def save(project, state, *, new=False):
     if pending:
         state["pending"] = pending
     checkpoint(project, state, new=new)
-    check_files(project, files, publish=pending)
+    check_files(project, files, publish=pending, batched=state["schema_version"] == 3)
     if pending:
         del state["pending"]
         checkpoint(project, state)
 
 
-def replay(state, base):
+def replay(state, base, project):
     """Reconstruct the decisions from recorded answers and recompute all comparison attempts."""
     for saved in state["steps"]:
         key = base["next"]
@@ -297,66 +421,87 @@ def replay(state, base):
             raise ValueError("연구 단계 순서가 달라졌습니다.")
         if key == "search":
             base["sources"] = state["sources"]
-            if state["schema_version"] == 2:
+            if state["schema_version"] >= 2:
                 base["review_sources"] = state["review_sources"]
         if key == "dataset":
             base["dataset"] = state["dataset"]
-        recorded = key in model.SCHEMAS or (state["schema_version"] == 2 and key in ("search", "dataset"))
-        advance(base, saved.get("response") if recorded else None)
+        recorded = key in model.SCHEMAS or (state["schema_version"] >= 2 and key in ("search", "dataset"))
+        response = saved.get("response") if recorded else None
+        if key == "read":
+            response = response.get("rejected") or {"notes": [
+                {"source_id": n["source_id"], "summary": n["summary"], "quote": n.get("rejected_quote", n["quote"])}
+                for n in response["notes"]]}
+        advance(base, response, project=project)
         if base["steps"][-1] != saved:
             raise ValueError(f"{saved['index']}단계 재계산 결과가 일치하지 않습니다.")
     for key in ("codex_requests", "search_requests", "started_at", "python", "platform", "artifacts"):
         base[key] = state[key]
     if exhausted(base) and state["status"] == "budget_exhausted":
         stop_for_budget(base)
-    if digest(base) != digest(state):
+    if state_digest(base) != state_digest(state):
         raise ValueError("저장된 판단이나 결론이 재검산 결과와 다릅니다.")
 
 
 def load(project, question, args):
     verify = args.command == "verify"
     state = json.loads((project / STATE).read_text(encoding="utf-8"))
-    if not isinstance(state, dict) or state.pop("state_sha256", None) != digest(state):
+    if not isinstance(state, dict) or state.pop("state_sha256", None) != state_digest(state):
         raise ValueError("scholar.json이 손상되었거나 변경되었습니다.")
     base = initial(question, version=state["schema_version"], allow_data=state.get("allow_data", False),
-                   legacy=state["code_sha256"])
-    if (verify and state["schema_version"] == 2 and state["status"] == "completed"
-            and isinstance(state["review_sources"], dict) and "body_mode" not in state["review_sources"]
-            and digest(state["code_sha256"]) == EXCERPT_MANIFEST):
-        # Keep all shared dependencies pinned and replay the original reading scope below.
-        for name in ("scholar.py", "_scholar_model.py", "_scholar_reading.py"):
-            base["code_sha256"][name] = state["code_sha256"][name]
+                   legacy=state["code_sha256"], paper_limit=state.get("paper_limit"))
+    batched = state["schema_version"] == 3
+    if not verify and args.paper_limit is not None and (not batched or args.paper_limit != state["paper_limit"]):
+        raise ValueError("기존 연구의 전문 한도는 바꿀 수 없습니다.")
+    compatible = False
+    if state["schema_version"] == 2:
+        manifest = digest(state["code_sha256"])
+        review = state["review_sources"]
+        compatible = (manifest in V2_MANIFESTS and (not review or review.get("body_mode") == "complete"))
+        excerpt = (verify and state["status"] == "completed" and "body_mode" not in review
+                   and manifest == EXCERPT_MANIFEST)
+        if compatible or excerpt:
+            # Only exact released sets qualify. Shared dependencies must still match on disk.
+            for name in ("scholar.py", "_scholar_model.py", "_scholar_reading.py", "_scholar_data.py",
+                         "_scholar_sources.py", "_scholar_runtime.py", "_scholar_evidence.py"):
+                base["code_sha256"][name] = state["code_sha256"][name]
     for key in ("schema_version", "question", "code_sha256", "max_requests"):
         if state[key] != base[key]:
             raise ValueError(f"연구 질문, 도구 버전 또는 예산이 변경되었습니다. {key}")
     if not verify:
-        if state["schema_version"] == 2:
+        if state["schema_version"] >= 2:
             if not args.allow_full_text or args.allow_data != state["allow_data"]:
-                raise ValueError("시작할 때와 같은 동의 옵션을 사용하세요. " + FULL_TEXT_NOTICE)
+                raise ValueError("시작할 때와 같은 동의 옵션을 사용하세요. " + (BATCH_NOTICE if batched else FULL_TEXT_NOTICE))
         elif args.allow_full_text or args.allow_data:
             raise ValueError("v1 연구는 기존 --allow-codex --allow-search 옵션만 사용하세요.")
     calls = sum(s["key"] in model.SCHEMAS for s in state["steps"])
     searches = sum(s["key"] in ("search", "dataset") for s in state["steps"])
-    if not (calls <= state["codex_requests"] <= 10 and searches <= state["search_requests"] <= 2):
+    if not (calls <= state["codex_requests"] <= base["max_requests"] and searches <= state["search_requests"] <= 2):
         raise ValueError("요청 기록과 예산이 일치하지 않습니다.")
-    if state["schema_version"] == 2:
+    if state["schema_version"] >= 2:
         if state["sources"] or state["review_sources"]:
             reading.validate(state["sources"], state["review_sources"])
+            review = state["review_sources"]
+            if batched != (review.get("body_mode") == "batched") or (batched and len(review["texts"]) > state["paper_limit"]):
+                raise ValueError("본문 목록이 연구 범위와 다릅니다.")
         if state["dataset"] is not None:
             if not state["allow_data"]:
                 raise ValueError("데이터 동의 기록이 일치하지 않습니다.")
-            data.validate(state["dataset"])
+            if batched:
+                import _scholar_large as large
+                large.validate(state["dataset"], project, verify=verify)
+            else:
+                data.validate(state["dataset"])
     elif state["sources"]:
         sources.validate(state["sources"])
     if verify and "pending" in state:
         raise ValueError("산출물 기록이 중단되었습니다. run으로 재개한 뒤 검산하세요.")
-    if verify or (state["schema_version"] == 1 and "pending" not in state):
-        replay(state, base)
+    if verify or ((state["schema_version"] == 1 or compatible) and "pending" not in state):
+        replay(state, base, project)
     files = outputs(state)
     if {k: hashlib.sha256(v).hexdigest() for k, v in files.items()} != state["artifacts"]:
         raise ValueError("산출물 해시가 기록과 일치하지 않습니다.")
     pending = state.pop("pending", [])
-    check_files(project, files, publish=pending)
+    check_files(project, files, publish=pending, batched=batched)
     if pending:
         checkpoint(project, state)
     return state, bool(pending)
@@ -385,16 +530,22 @@ def one_step(project, state):
             else:
                 try:
                     if key == "search":
-                        records, review = reading.search(query["queries"], query["origins"])
+                        options = {"paper_limit": state["paper_limit"]} if state["schema_version"] == 3 else {}
+                        records, review = reading.search(query["queries"], query["origins"], **options)
                         reading.validate(records, review)
                         state.update(sources=records, review_sources=review)
+                    elif state["schema_version"] == 3:
+                        import _scholar_large as large
+                        table = large.search(query["dataset_queries"], project)
+                        large.validate(table, project)
+                        state["dataset"] = table
                     else:
                         table = data.search(query["dataset_queries"])
                         data.validate(table)
                         state["dataset"] = table
                 except ValueError as exc:
                     response = {"error": str(exc)[:500] or "자료를 확보하지 못했습니다."}
-        advance(state, response)
+        advance(state, response, project=project)
         if exhausted(state):
             stop_for_budget(state)
     save(project, state)
@@ -404,7 +555,7 @@ def execute(project, args):
     verify = args.command == "verify"
     if not verify and not (args.allow_codex and args.allow_search):
         raise ValueError("질문·공개 근거·생성 자료의 Codex 전송과 OpenAlex·Crossref 검색에 동의할 때만 "
-                         "--allow-codex --allow-search를 사용하세요. " + FULL_TEXT_NOTICE +
+                         "--allow-codex --allow-search를 사용하세요. " + (BATCH_NOTICE if args.paper_limit is not None else FULL_TEXT_NOTICE) +
                          " UCI·Zenodo 검색과 Codex에 자료 설명·표본 전송은 --allow-data로 선택하세요. "
                          "질문에서 민감한 정보는 빼세요.")
     question = research.read_project(project / "research.json")["question"]
@@ -412,10 +563,17 @@ def execute(project, args):
     if args.command == "start" or (args.command == "run" and not exists):
         if exists:
             raise ValueError("기존 scholar.json을 덮어쓰지 않습니다. run으로 재개하거나 verify로 검산하세요.")
+        batched = args.paper_limit is not None
         if not args.allow_full_text:
-            raise ValueError(FULL_TEXT_NOTICE)
-        check_files(project, {})
-        state = {**initial(question, allow_data=args.allow_data), "started_at": datetime.now(timezone.utc).isoformat(),
+            raise ValueError(BATCH_NOTICE if batched else FULL_TEXT_NOTICE)
+        check_files(project, {}, batched=batched)
+        if batched:
+            dataset_path = project / "scholar" / "dataset.csv"
+            ensure_unlinked(dataset_path)
+            if dataset_path.exists():
+                raise ValueError("기존 scholar/dataset.csv를 덮어쓰지 않습니다.")
+        base = initial(question, version=3 if batched else 2, allow_data=args.allow_data, paper_limit=args.paper_limit)
+        state = {**base, "started_at": datetime.now(timezone.utc).isoformat(),
                  "python": sys.version.split()[0], "platform": sys.platform}
         save(project, state, new=True)
     else:
@@ -428,6 +586,10 @@ def execute(project, args):
             if args.command == "step" or state["status"] != "running":
                 break
     result = {"status": state["status"], "step_count": len(state["steps"]), "file": str(project / STATE)}
+    if state["schema_version"] == 3:
+        result.update(paper_limit=state["paper_limit"], bodies_read=len(read_notes(state)),
+                      bodies_available=len(state["review_sources"].get("texts", [])),
+                      codex_requests=state["codex_requests"], max_requests=state["max_requests"])
     if verify:
         result["verified"] = True
     return result
@@ -448,8 +610,11 @@ def main(argv=None):
             cmd.add_argument("--allow-codex", action="store_true", help="Share this question and study outputs with Codex")
             cmd.add_argument("--allow-search", action="store_true", help="Send search terms to OpenAlex and Crossref")
             cmd.add_argument("--allow-full-text", action="store_true",
-                             help="Share complete licensed PMC/arXiv bodies with Codex for design and review "
-                                  "(up to two papers, 280,000 characters total). Drafts and revisions use cited passages.")
+                             help="Share licensed PMC/arXiv bodies with Codex. Default up to two papers, "
+                                  "280,000 characters total. With --paper-limit share once per reading batch.")
+            cmd.add_argument("--paper-limit", type=int, metavar="N",
+                             help="Opt into v3: 1-50 bodies of up to 280,000 characters each, N+10 Codex requests "
+                                  "(max 60), optional full CSV up to 2 GiB for local read-only SQL.")
             cmd.add_argument("--allow-data", action="store_true", help="Search UCI and Zenodo and share a small preview with Codex")
     args = parser.parse_args(argv)
     project = args.project.absolute()
