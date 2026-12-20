@@ -25,6 +25,24 @@ V2_DEPENDENCIES = {
 }
 
 
+def pin_pre_workload(state):
+    """Restore only the files changed since the 7a49b24 release."""
+    hashes = state["code_sha256"]
+    hashes.update({
+        "scholar.py": "9a5dc2f274bf4f0f1c0960b0ec11cd079318393b7b71509a4cdc6baa3a6bcbd8",
+        "_scholar_evidence.py": "2339c92907bf1513c815e35db63110232d0596121e0cb230842c58438b914c28",
+        "_scholar_model.py": "2671b584fafafb1edb0b2e8da5204495e8335ab6810df1668a80fef3ccef6e97",
+    })
+    if "ddp_config" in state:
+        hashes.update({
+            "_scholar_ddp.py": "d02309339c7d8b5f5f1b1e813d94b1d6bdd8168c164b4c1a739d4f9628b26d0a",
+            "ddp_train.py": "8875c0abcbec308af8ccd964224344a470e1a4f31811e69b619182913a19d236",
+        })
+        for name in study.DDP_WORKLOADS:
+            del hashes[name]
+    assert study.digest(hashes) == study.PRE_WORKLOAD_MANIFESTS[len(hashes)]
+
+
 def blocked(*args, **kwargs):
     pytest.fail("Unexpected external call")
 
@@ -1233,7 +1251,8 @@ def test_b6c9372_manifest_replays_without_a_new_training_budget(offline, monkeyp
 
 
 @pytest.mark.parametrize("mode", ["v2", "v3", "cpu", "cuda", "extended"])
-def test_pre_ddp_version_replay(offline, monkeypatch, python_runner, mode):
+@pytest.mark.parametrize("revision", ["39d4426", "7a49b24"])
+def test_non_ddp_version_replay(offline, monkeypatch, python_runner, mode, revision):
     project, answers, calls, cli = offline if mode == "v2" else batched_study(offline, monkeypatch, 2)
     consent = ALLOW if mode == "v2" else [*ALLOW, "--paper-limit", "2"]
     options = []
@@ -1245,12 +1264,15 @@ def test_pre_ddp_version_replay(offline, monkeypatch, python_runner, mode):
     assert "ddp_config" not in state and not set(study.DDP_SCRIPTS) & state["code_sha256"].keys()
     del state["state_sha256"]
     hashes = state["code_sha256"]
-    hashes.update({
-        "scholar.py": "bf85d242e7e87fee53551f6d9a814819e00b88569d55980d78f1ee79706f0264",
-        "_scholar_evidence.py": "388d4844323d2ca5896f1e8a85ac5f8c249042acc4e9f5a5d428960d7d36b109",
-        "_scholar_model.py": "22e789f79c27545dcc7e9ef343d7726c9235961ba88a6786438e6eccb73cb747",
-    })
-    assert study.digest(hashes) == study.PRE_DDP_MANIFESTS[len(hashes)]
+    if revision == "7a49b24":
+        pin_pre_workload(state)
+    else:
+        hashes.update({
+            "scholar.py": "bf85d242e7e87fee53551f6d9a814819e00b88569d55980d78f1ee79706f0264",
+            "_scholar_evidence.py": "388d4844323d2ca5896f1e8a85ac5f8c249042acc4e9f5a5d428960d7d36b109",
+            "_scholar_model.py": "22e789f79c27545dcc7e9ef343d7726c9235961ba88a6786438e6eccb73cb747",
+        })
+        assert study.digest(hashes) == study.PRE_DDP_MANIFESTS[len(hashes)]
     study.checkpoint(project, state)
     assert cli("run", *consent, *options)["status"] == "completed"
     monkeypatch.setattr(study.model, "ask", blocked)
@@ -1375,11 +1397,20 @@ def distributed(monkeypatch):
 
     monkeypatch.setattr(study.pyexp, "training_budget", budget)
 
-    def compare(plan, records, primary, replica, dataset, project, config, *, endpoint=None, verify=False):
+    def compare(plan, records, primary, replica, dataset, project, config, *, endpoint=None, verify=False,
+                local_inputs=None):
         calls.append((endpoint, verify))
         assert records and (plan["kind"] == "dataset") == (dataset is not None)
-        spec = study.ddp.parse(primary["code"], dataset is not None)
-        assert spec["evaluation"] == "direct" and plan["metrics"][0]["key"] == study.ddp.metric(spec)
+        training = {"steps": 7, "parameters": 24}
+        work = config.get("workload")
+        study.ddp.workload.check_inputs(config, local_inputs)
+        spec = study.ddp.parse(primary["code"], dataset is not None, work)
+        metric = study.ddp.metric(spec)
+        if work:
+            assert all("private-" in value for value in local_inputs.values())
+            assert plan["kind"] == "local" and dataset is None and metric == "loss"
+            training["trainable_parameters"] = 8 if work.get("finetune") == "lora" else 24
+        assert spec["evaluation"] == "direct" and plan["metrics"][0]["key"] == metric
         world = config["workers"] * config["nodes"]
         gpus = ["private-gpu"] * world if config["device"] == "cuda" else []
         runtime = dict(device="ddp", ddp_config=config, world_size=world, python="3.12", torch="test",
@@ -1390,15 +1421,16 @@ def distributed(monkeypatch):
             runtime.update(gpus=[], gpu="")
             return dict(passed=False, code_sha256=hashes, errors={"replicate": "Invalid JSON plan"},
                         values={}, training={}, runtime=runtime)
-        assert study.ddp.parse(replica["code"], dataset is not None) == {**spec, "evaluation": "aggregate"}
+        other = study.ddp.parse(replica["code"], dataset is not None, work)
+        assert other == {**spec, "evaluation": "aggregate"}
         weights = project / "scholar/model.safetensors"
         if not verify:
             weights.parent.mkdir(exist_ok=True)
             assert not weights.exists()
             weights.write_bytes(b"DDP fixture weights only")
-        values = {"accuracy": 0.5}
+        values = {metric: 0.5}
         return dict(passed=True, errors={}, code_sha256=hashes, runtime=runtime,
-                    training={key: {"steps": 7, "parameters": 24} for key in hashes},
+                    training={key: training for key in hashes},
                     values={key: values for key in hashes}, model_sha256=study.digest_file(weights))
 
     monkeypatch.setattr(study.ddp, "compare", compare)
@@ -1430,8 +1462,8 @@ def test_ddp_requires_explicit_configuration_and_permissions(offline, distribute
     assert (folder / "replicate.json").read_bytes() == b"existing"
 
 
-@pytest.mark.parametrize("multi", [False, True])
-def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, multi):
+@pytest.mark.parametrize("multi,legacy", [(False, False), (True, False), (False, True)])
+def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, multi, legacy):
     if multi:
         project, answers, calls, cli = v3_csv(offline, monkeypatch, target_column=True)
         flags = [*DATA, "--paper-limit", "30"]
@@ -1471,6 +1503,10 @@ def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, mul
                                        gpu_ids=[3, 1] if multi else [], gpu_memory_percent=85 if multi else 0)
     for name in (*study.PYTHON_SCRIPTS, "_scholar_training.py", *study.DDP_SCRIPTS):
         assert state["code_sha256"][name] == study.digest_file(SCRIPTS / name)
+    if legacy:
+        del state["state_sha256"]
+        pin_pre_workload(state)
+        study.checkpoint(project, state)
     if multi:
         def pause(*args, endpoint, verify):
             assert not verify and endpoint == ("10.23.45.67", 29457)
@@ -1488,7 +1524,7 @@ def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, mul
         monkeypatch.setattr(study.ddp, "compare", compare)
         assert cli("step", *flags, *options)["next"] == "replicate" and calls == prior
     result = cli("run", *flags, *options)
-    assert result["status"] == "completed"
+    assert result["status"] == "completed" and result["code_sha256"] == state["code_sha256"]
     assert calls.count("replicate") == 2
     folder = project / "scholar"
     assert not list(folder.glob("*.py")) and not list(folder.glob("*.sql"))
@@ -1521,19 +1557,164 @@ def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, mul
     assert not distributed
 
 
-def test_ddp_model_requests_declarative_plans_only(tmp_path, monkeypatch):
+@pytest.mark.parametrize("mode", ["module", "module_data", "lora", "full"])
+def test_local_ddp_inputs_never_leave_invocation(offline, monkeypatch, distributed, mode):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 2)
+    flags = [*ALLOW, "--paper-limit", "2"]
+    topology = DDP_CUDA + PEERS if mode == "full" else DDP_CPU
+    corpus = project.parent / "private-학습 자료.jsonl"
+    corpus.write_bytes(b'{"prompt":"private-question","completion":"private-answer"}\n')
+    module = project.parent / "private-사용자 모델.py"
+    module.write_bytes(b'raise AssertionError("private-source never imported by the CLI")')
+    local = ["--ddp-data", str(corpus)] if mode != "module" else []
+    spec = dict(optimizer="adamw", learning_rate=0.001, batch_size=4, steps=7, checkpoint_every=2)
+    if mode.startswith("module"):
+        spec["task"] = "module"
+        local.extend(["--ddp-module", str(module), "--trust-ddp-module"])
+        cli("start", *flags, *topology, *local[:-1], fail=True)
+        public = {"kind": "module"}
+    else:
+        base = project.parent / "private-base"
+        base.mkdir()
+        (base / "config.json").write_bytes(b'{"model_type":"gpt2"}')
+        (base / "tokenizer.json").write_bytes(b'{"private-tokenizer":"dummy"}')
+        (base / "model.safetensors").write_bytes(b"private-fixture-weights")
+        spec.update(task="causal_lm", max_length=128)
+        local.extend(["--ddp-model", str(base)])
+        if mode == "full":
+            local.extend(["--ddp-finetune", mode])
+        public = dict(kind="causal_lm", finetune=mode)
+    options = topology + local
+    assert "DDP" in cli("start", *flags, *options, "--allow-data", fail=True)
+    assert not calls and not (project / study.STATE).exists()
+    answers["design"].update(kind="local", method="Train and score the registered model on the validation split.",
+                             metrics=[dict(key="loss", label="Validation loss", unit="mean")])
+    for role, evaluation in (("experiment", "direct"), ("replicate", "aggregate")):
+        answers[role]["code"] = json.dumps(dict(spec, evaluation=evaluation))
+    for key in ("draft", "revise"):
+        answers[key]["results"] = "Validation loss was {{loss}}."
+    state = cli("start", *flags, *options)
+    workload = state["ddp_config"]["workload"]
+    assert workload["data_sha256"] == (None if mode == "module" else study.digest_file(corpus))
+    assert not state["allow_data"] and state["dataset"] is None
+    assert len(state["code_sha256"]) == 22 and all(n in state["code_sha256"] for n in study.DDP_WORKLOADS)
+    original = study.model.ask
+
+    def ask(stage, context, folder):
+        if stage != "read":
+            assert context["workload"] == public
+        assert "dataset" not in context
+        prompt = json.dumps(context)
+        assert all(value not in prompt for key, value in workload.items() if key.endswith("_sha256") and value)
+        if stage in ("draft", "review", "revise"):
+            assert context["comparison"] == {"passed": True, "values": {"experiment": {"loss": 0.5},
+                                                                       "replicate": {"loss": 0.5}}}
+        return original(stage, context, folder)
+
+    monkeypatch.setattr(study.model, "ask", ask)
+    cli("step", *flags, *topology, fail=True)
+    assert not calls
+    assert cli("step", *flags, *options)["next"] == "search"
+    finished = cli("run", *flags, *options)
+    assert finished["status"] == "completed" and "dataset" not in calls
+    folder = project / "scholar"
+    report = json.loads((folder / "results.json").read_bytes())
+    assert report["kind"] == "local" and report["ddp_config"] == state["ddp_config"]
+    check = report["attempts"][0]
+    assert check["runtime"]["ddp_config"]["workload"] == workload
+    assert check["training"]["experiment"]["trainable_parameters"] == (8 if mode == "lora" else 24)
+    paper = (folder / "paper.md").read_text(encoding="utf-8")
+    assert "trainable" in paper and "0.5" in paper and "Local inputs" in paper
+    assert "adamw" in paper and "learning rate of 0.001" in paper and "per-rank batch limit of 4" in paper
+    if mode.startswith("module"):
+        assert "--ddp-module MODULE.py --trust-ddp-module" in paper
+        assert ("--ddp-data DATA_FILE" in paper) == (mode == "module_data")
+        assert workload["module_sha256"] == study.digest_file(module)
+        cli("verify", *options[:-1], fail=True)
+    else:
+        assert "--ddp-model BASE_DIR --ddp-data CORPUS_FILE --ddp-finetune " + mode in paper
+        assert "negative log likelihood" in paper and "128 tokens" in paper
+        assert ("LoRA adapter weights only" in paper) == (mode == "lora")
+        cli("verify", *topology, *local[:4], "--ddp-finetune", "full" if mode == "lora" else "lora", fail=True)
+    saved = {p: p.read_bytes() for p in [project / study.STATE, *folder.iterdir()]}
+    secrets = [module.name, corpus.name, "private-base", "private-source", "private-question", "private-answer",
+               "private-tokenizer", "private-fixture-weights", "ddp_inputs"]
+    for value in saved.values():
+        assert not any(secret.encode() in value for secret in secrets)
+    monkeypatch.setattr(study.model, "ask", blocked)
+    original_input = module if mode == "module" else corpus
+    blob = original_input.read_bytes()
+    original_input.write_bytes(blob + b"\n")
+    assert "DDP" in cli("verify", *options, fail=True) and len(distributed) == 1
+    original_input.write_bytes(blob)
+    moved = original_input.rename(original_input.with_name("private-new" + original_input.suffix))
+    options[options.index(str(original_input))] = str(moved)
+    assert cli("verify", *options) == finished
+    assert [verify for _, verify in distributed] == [False, True]
+    assert all(p.read_bytes() == value for p, value in saved.items())
+    del finished["state_sha256"]
+    pin_pre_workload(finished)
+    study.checkpoint(project, finished)
+    assert "code_sha256" in cli("verify", *options, fail=True)
+    assert len(distributed) == 2
+
+
+def test_ddp_stops_before_sending_an_input_path_or_requesting_a_catalog(offline, distributed):
+    project, answers, calls, cli = offline
+    script = project.parent / "private-model.py"
+    script.write_bytes(b"raise AssertionError()")
+    args = [*ALLOW, "--paper-limit", "2", *DDP_CPU, "--ddp-module", str(script), "--trust-ddp-module"]
+    source = project / "research.json"
+    original = source.read_bytes()
+    question = {**json.loads(original), "question": "Train the model at " + script.as_posix()}
+    source.write_text(json.dumps(question), encoding="utf-8")
+    error = cli("run", *args, fail=True)
+    assert "경로" in error and script.name not in error and not calls and not (project / study.STATE).exists()
+    source.write_bytes(original)
+    answers["query"]["dataset_queries"] = ["public data"]
+    finished = cli("run", *args)
+    assert finished["status"] == "inconclusive" and calls == ["query"] and not distributed
+
+
+def test_local_design_requires_the_matching_runner_and_loss_metric():
+    local = {**responses()["design"], "kind": "local"}
+    with pytest.raises(ValueError):
+        study.model.validate("design", local, deep=True, batched=True)
+    assert "local" in study.evidence.check_design(local, records())
+    assert "loss" in study.evidence.check_design(local, records(), workload={"kind": "module"})
+    local["metrics"] = [dict(key="loss", label="Validation loss", unit="mean")]
+    study.model.validate("design", local, deep=True, batched=True, local=True)
+    assert not study.evidence.check_design(local, records(), workload={"kind": "module"})
+
+
+@pytest.mark.parametrize("task", [None, "module", "causal_lm"])
+def test_ddp_model_requests_declarative_plans_only(tmp_path, monkeypatch, task):
     model = study.model
     monkeypatch.setattr(model, "_executable", lambda: tmp_path / "test-cli")
     answers = responses()
     payload = {"schema_version": 3, "question": "Compare classifiers", "python_experiment": "ddp",
-               "language": "Fixture JSON schema", "ddp": {"world_size": 4}, "dataset": {"sample_rows": []}}
+               "language": "Fixture JSON schema", "ddp": {"world_size": 4}}
+    if task:
+        payload["workload"] = {"kind": task}
+        answers["design"].update(kind="local", metrics=[dict(key="loss", label="Validation loss", unit="mean")])
+    else:
+        payload["dataset"] = {"sample_rows": []}
 
     def simulate(args, **kwargs):
         if args[1] == "login":
             return subprocess.CompletedProcess(args, 0, b"ChatGPT")
         instructions, data = kwargs["input"].decode().split("\n\nDATA\n")
         assert json.loads(data) == payload
-        assert "JSON" in instructions and "DDP" in instructions
+        if stage != "query":
+            assert "JSON" in instructions and "DDP" in instructions
+        if task:
+            assert "cannot see the module" in instructions and "catalog terms" not in instructions
+            if stage == "query":
+                assert "dataset_queries=[]" in instructions
+            if stage == "design":
+                assert "key loss" in instructions and "accuracy" not in instructions
+                schema = json.loads(Path(args[args.index("--output-schema") + 1]).read_bytes())
+                assert schema["properties"]["kind"]["enum"] == ["local", "unsupported"]
         for forbidden in ("def experiment", "experiment(data_path", "SQLite", "AppContainer", "TRAINING."):
             assert forbidden not in instructions
         if stage in ("experiment", "replicate"):
@@ -1545,7 +1726,7 @@ def test_ddp_model_requests_declarative_plans_only(tmp_path, monkeypatch):
         return subprocess.CompletedProcess(args, 0)
 
     monkeypatch.setattr(subprocess, "run", simulate)
-    for stage in ("design", "experiment", "replicate", "draft", "review", "revise"):
+    for stage in ("query", "design", "experiment", "replicate", "draft", "review", "revise"):
         assert model.ask(stage, payload, tmp_path / "project") == answers[stage]
 
 

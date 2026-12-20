@@ -13,7 +13,8 @@ import _scholar_sources as sources
 TOLERANCE = {"rel_tol": 1e-9, "abs_tol": 1e-10}
 TOKEN = re.compile(r"\{\{([a-z][a-z0-9_]{0,39})\}\}")
 BASIS = {"literature": "Observational analysis of retrieved records", "dataset": "Analysis of a public dataset",
-         "mathematical": "Mathematical calculation", "synthetic": "Synthetic experiment"}
+         "mathematical": "Mathematical calculation", "synthetic": "Synthetic experiment",
+         "local": "Distributed training with local inputs"}
 
 
 def locate(text, quote):
@@ -24,9 +25,13 @@ def locate(text, quote):
     return None
 
 
-def check_design(plan, records, review=None, dataset=None):
+def check_design(plan, records, review=None, dataset=None, *, workload=None):
     if plan["kind"] == "unsupported":
         return plan["limitations"]
+    if (plan["kind"] == "local") != (workload is not None):
+        return "Use kind local only for an explicitly selected local DDP workload."
+    if workload and [metric["key"] for metric in plan["metrics"]] != ["loss"]:
+        return "Register only loss, the validation loss for the selected local DDP workload."
     if (plan["kind"] == "dataset") != (dataset is not None):
         return "실증 설계와 사용 가능한 공개 데이터가 일치하지 않습니다. 다른 종류의 실험으로 대체할 수 없습니다."
     if dataset is not None and re.search(r"\d|https?://|[\[\]{}]", plan["missing_data"], re.I):
@@ -257,12 +262,17 @@ def dataset_bibtex(table):
 
 
 def render(question, records, plan, comparison, article, queries, review=None, dataset=None, origins=None, *,
-           python_experiment=None):
+           python_experiment=None, local_spec=None):
     """All numeric substitutions and citations come from checked local records."""
-    if not comparison["passed"] or check_design(plan, records, review, dataset) or check_article(article, plan):
+    workload = None
+    if python_experiment == "ddp":
+        workload = comparison["runtime"]["ddp_config"].get("workload")
+    if (not comparison["passed"] or check_design(plan, records, review, dataset, workload=workload)
+            or check_article(article, plan)):
         raise ValueError("근거 또는 수치 검산이 완료되지 않았습니다.")
     values = comparison["values"]
     verify = "python scripts/scholar.py verify PROJECT"
+    weight_label = "Primary weights"
     if python_experiment == "ddp":
         info = comparison["runtime"]
         config = info["ddp_config"]
@@ -277,6 +287,15 @@ def render(question, records, plan, comparison, article, queries, review=None, d
             verify += f" --gpu-ids {ids} --gpu-memory-percent {config['gpu_memory_percent']}"
         if nodes > 1:
             verify += " --master-addr MASTER_IP --master-port PORT --allow-ddp-network"
+        if workload:
+            if workload["kind"] == "module":
+                verify += " --ddp-module MODULE.py --trust-ddp-module"
+                if workload["data_sha256"]:
+                    verify += " --ddp-data DATA_FILE"
+            else:
+                verify += f" --ddp-model BASE_DIR --ddp-data CORPUS_FILE --ddp-finetune {workload['finetune']}"
+                if workload["finetune"] == "lora":
+                    weight_label = "LoRA adapter weights only"
     elif python_experiment:
         engine = "Isolated local Python programs"
         data_note = ("The programs received the full retained CSV (scholar/dataset.csv). "
@@ -332,6 +351,25 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                       f"The retained table contains {sum(dataset['missing_values'].values())} missing cells. "
                       + plain(plan["missing_data"]), "",
                       data_note, ""])
+    if workload:
+        lines.extend(["### Local inputs and validation", "",
+                      f"Both plans specified {local_spec['optimizer']} at a learning rate of {local_spec['learning_rate']} "
+                      f"with a per-rank batch limit of {local_spec['batch_size']} and a checkpoint interval of "
+                      f"{local_spec['checkpoint_every']} updates.", ""])
+        if workload["kind"] == "module":
+            lines.extend(["The user-supplied PyTorch module defined the model, data splits and validation loss.",
+                          f"Module SHA-256 {workload['module_sha256']}."])
+        else:
+            method = "LoRA (rank 8, alpha 16)" if workload["finetune"] == "lora" else "full fine-tuning"
+            lines.extend([f"The local causal language model used {method} and a maximum sequence length of "
+                          f"{local_spec['max_length']} tokens. Every fifth nonempty record starting with the first "
+                          "was held out. The validation loss was the mean negative log likelihood per scored token. "
+                          "For prompt-completion pairs the prompt was masked.",
+                          f"Base model SHA-256 {workload['model_sha256']}."])
+        if workload["data_sha256"]:
+            lines.append(f"Local data SHA-256 {workload['data_sha256']}.")
+        lines.extend(["", "The writing model had no access to the local inputs. A single validation loss "
+                      "cannot quantify improvement over an unmeasured baseline.", ""])
     if python_experiment == "ddp":
         heading, columns = "Distributed evaluation", "| Metric | Unit | Direct | Aggregate |"
     else:
@@ -360,9 +398,10 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                               "Offline verification trains both implementations from scratch.", ""])
             for key in ("experiment", "replicate"):
                 training = comparison["training"][key]
+                trainable = f", including {training['trainable_parameters']} trainable" if workload else ""
                 lines.append(f"The {key} run recorded {training['steps']} optimizer steps and "
-                             f"{training['parameters']} parameters.")
-            lines.extend(["", f"Primary weights in scholar/model.safetensors, SHA-256 {comparison['model_sha256']}.",
+                             f"{training['parameters']} parameters{trainable}.")
+            lines.extend(["", f"{weight_label} in scholar/model.safetensors, SHA-256 {comparison['model_sha256']}.",
                           "Repeating the training protocol checks evaluation agreement under the same seed. "
                           "It does not establish robustness to other splits or seeds."])
     lines.extend(["", runs + "Integer pairs had to match exactly. "
@@ -379,6 +418,12 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                       f"Use `{verify}` with the matching Think Tank version to retrain from scratch and compare "
                       "the metrics, weight hash, draft and bibliography. Verification uses the saved study records "
                       "without model or literature requests.", ""])
+        if workload:
+            lines.extend(["Supply matching local inputs on each host, replacing the input placeholders above. "
+                          "The saved hashes identify inputs but cannot reconstruct them.", ""])
+            if workload["kind"] == "module":
+                lines.extend(["Review the local module on every host before authorizing it. The trust flag "
+                              "allows code execution with the training account's privileges.", ""])
         if nodes > 1:
             lines.extend(["Replace MASTER_IP and PORT at execution time on a trusted isolated private network. "
                           "Start a fresh ddp_train.py join on each additional node for this comparison. "

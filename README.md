@@ -8,7 +8,8 @@
 | 논문 수십 편과 공개 데이터를 이용한 연구 | [문헌 검색부터 초안까지](#문헌-검색부터-논문-초안까지) | 본문 인용 위치, 두 구현의 검산 결과, 영문 초안과 참고문헌 |
 | 직접 쓴 Python 실험 또는 PyTorch 학습 | [Windows CPU·CUDA 실행](#windows에서-python-실험과-gpu-학습-선택하기) | 지표와 해시, CUDA 학습 시 모델 가중치 |
 | 여러 GPU에서 장시간 학습 | [학습 설정과 재개](#장시간-학습과-멀티-gpu) | 구현당 최대 168시간, 데이터 병렬 또는 모델 분할, 체크포인트 재개 |
-| 한 대 또는 여러 서버에서 DDP 학습 | [DDP 분산 학습](#ddp-분산-학습) | CPU·GPU 분류와 회귀, 검증된 JSON 설계, 작업자별 분산 학습과 재검산 |
+| 한 대 또는 여러 서버에서 DDP 학습 | [DDP 분산 학습](#ddp-분산-학습) | 수치형 분류·회귀 또는 [사용자 PyTorch 모델](#사용자-pytorch-모듈로-학습하기)의 학습과 검산 |
+| 로컬 언어 모델을 내 자료로 학습 | [LLM 파인튜닝](#로컬-llm-파인튜닝) | 토큰당 검증 손실, PEFT용 LoRA 어댑터 또는 Transformers 전체 모델 |
 | 기존 소프트웨어 연구를 논문으로 정리 | [지원 매체와 출력 범위](#지원-매체와-출력-범위) | 11개 매체별 원고 검사와 투고 준비 자료 |
 
 로컬 수치 연구와 직접 작성한 실험은 모델 계정 없이 실행할 수 있습니다. 문헌 조사와 자동 집필은 로그인된 Codex CLI와 자료 전송 동의가 필요합니다. 생성한 Python 코드를 실행하려면 CPU 또는 CUDA를 명시적으로 선택하세요. 여러 서버에서 DDP를 실행할 때는 사설망 통신에 별도로 동의해야 합니다. 외부 투고는 자동으로 진행하지 않습니다.
@@ -221,7 +222,11 @@ python scripts/python_experiment.py verify area.py "../적분 결과" --device c
 
 ### DDP 분산 학습
 
-한 대의 CPU에서 두 작업자로 시험하거나 여러 서버의 GPU로 같은 신경망을 학습할 수 있습니다. 내장 PyTorch DistributedDataParallel(DDP) 학습기가 검증된 JSON 설계를 읽고 작업자별로 모델 복제본을 학습합니다. 각 장치에 모델이 들어가야 합니다. 합성 자료와 수치형 CSV를 이용해 분류는 정확도(`accuracy`), 회귀는 평균제곱오차(`mse`)로 평가합니다. 네트워크 권한으로 사용자가 작성하거나 모델이 생성한 Python을 실행하지 않습니다.
+PyTorch DistributedDataParallel(DDP)로 한 대의 CPU부터 여러 서버의 GPU까지 같은 모델을 학습합니다. 각 작업자가 모델 복제본을 가지므로 장치마다 모델이 들어가야 합니다. 단독 학습과 검산에는 문헌 검색이나 Codex 계정이 필요 없습니다.
+
+- 기본 다층 신경망은 합성 자료나 수치형 CSV로 분류 정확도(`accuracy`) 또는 회귀 평균제곱오차(`mse`)를 측정합니다.
+- [사용자 모듈](#사용자-pytorch-모듈로-학습하기)은 모델 구조, 데이터셋과 손실 함수를 직접 정합니다. 실행할 때마다 해당 파일을 신뢰한다는 명시적 동의가 필요합니다.
+- [로컬 언어 모델](#로컬-llm-파인튜닝)은 준비한 텍스트나 질문·응답 자료로 LoRA 또는 전체 파인튜닝을 수행합니다.
 
 모든 서버에 같은 Think Tank 판본과 동일한 Python·PyTorch·NumPy 버전을 준비합니다. 각 저장소 루트에서 명령을 실행하세요. Windows에서는 위 `setup_experiments.py`로 준비한 전용 환경을 사용합니다. Linux에서는 프로젝트 `.venv/`에 PyTorch, NumPy, safetensors가 필요합니다. 아래 GPU 예제는 NCCL을 지원하는 Linux용 PyTorch 빌드를 사용합니다.
 
@@ -235,7 +240,7 @@ CUDA는 서버마다 작업자 하나당 GPU 한 장을 사용합니다. Windows
 
 #### 한 대에서 CPU로 시험하기
 
-[합성 분류 예제](examples/ddp_classification.json)를 이용합니다. 이 단독 실험에는 문헌 검색이나 Codex 로그인이 필요 없습니다. 한 대에서는 서버 주소·포트·네트워크 동의 옵션을 받지 않습니다.
+[합성 분류 예제](examples/ddp_classification.json)를 이용합니다. 한 대에서는 서버 주소·포트·네트워크 동의 옵션을 받지 않습니다.
 
 ```sh
 python scripts/ddp_train.py run examples/ddp_classification.json "../DDP CPU" --ddp-device cpu --ddp-backend gloo --ddp-nodes 1 --ddp-workers 2 --training-hours 1
@@ -271,33 +276,83 @@ UTF-8 CSV의 첫 행에는 열 이름이 있어야 합니다. 선택 열에 빈 
 
 </details>
 
+#### 사용자 PyTorch 모듈로 학습하기
+
+**직접 검토하고 신뢰하는 파일에만 `--trust-ddp-module`을 지정하세요.** 각 서버의 작업자가 AppContainer 밖에서 해당 계정 권한으로 Python을 실행합니다. 모듈은 파일이나 네트워크에 접근할 수 있습니다. Think Tank는 모델이 생성한 코드를 서버에 배포하지 않습니다.
+
+[합성 줄무늬를 구분하는 CNN](examples/ddp_cnn.py)과 [학습 설계](examples/ddp_module.json)를 확인한 뒤 실행하세요. 데이터 파일을 생략하면 예제 모듈이 직접 합성 데이터를 만듭니다.
+
+```sh
+python scripts/ddp_train.py run examples/ddp_module.json "../DDP CNN" --ddp-module examples/ddp_cnn.py --trust-ddp-module --ddp-device cpu --ddp-backend gloo --ddp-nodes 1 --ddp-workers 2 --training-hours 1
+python scripts/ddp_train.py verify examples/ddp_module.json "../DDP CNN" --ddp-module examples/ddp_cnn.py --trust-ddp-module --ddp-device cpu --ddp-backend gloo --ddp-nodes 1 --ddp-workers 2 --training-hours 1
+```
+
+자신의 모델은 단일 `.py` 파일에 다음 함수를 정의합니다. 학습기가 장치 배치, 작업자별 데이터 분할, 옵티마이저, 분산 통신과 체크포인트를 관리합니다.
+
+| 함수 | 반환값과 사용법 |
+| --- | --- |
+| `build_model()` | 학습 가능한 파라미터를 가진 `torch.nn.Module`을 반환합니다. |
+| `build_datasets(data_path)` | 길이와 정수 인덱싱을 지원하는 훈련·검증 데이터셋 쌍을 반환합니다. 선택한 `--ddp-data FILE` 한 개의 `pathlib.Path` 또는 `None`을 받습니다. 훈련 예시는 전체 작업자 수 이상, 검증 예시는 한 개 이상 필요합니다. |
+| `loss(model, batch)` | 전달받은 `model(...)`로 순전파합니다. 훈련 중에는 DDP로 감싼 모델입니다. 배치 평균을 나타내는 스칼라 텐서 또는 `(손실 합계 텐서, 유효 항목 수)`를 반환합니다. 유효 항목 수는 양의 정수입니다. |
+| `collate_fn(samples)` | 선택 사항입니다. 가변 길이 입력처럼 기본 배치 구성이 맞지 않을 때 사용합니다. |
+
+학습 설계의 `task`는 `module`입니다. `optimizer`는 `adamw` 또는 `sgd`이고 학습률, 작업자당 배치 크기, 갱신 횟수, 저장 간격과 평가 방법을 JSON으로 정합니다. 데이터 구성과 검증 손실의 의미는 모듈에서 결정합니다. 실행할 때마다 같은 훈련·검증 분할을 만들고 추가 의존성도 각 서버에 동일하게 준비하세요.
+
+#### 로컬 LLM 파인튜닝
+
+각 서버에 PyTorch 환경을 준비한 뒤 Think Tank 루트의 [선택 패키지](requirements-llm.txt)를 해당 프로젝트 가상환경에만 설치합니다. 아래는 Windows 예시입니다. 설치 도구가 `.venv-3.12`를 선택했다면 해당 경로로 바꾸세요. Linux는 `.venv/bin/python`을 사용합니다.
+
+```powershell
+$env:UV_PYTHON_DOWNLOADS = "manual"
+$env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location).Path ".uv-python"
+uv pip install --python .venv/Scripts/python.exe -r requirements-llm.txt
+```
+
+- **기본 모델** · `../base`를 사용 권한이 있는 로컬 모델 폴더로 바꾸세요. Transformers 내장 인과 언어 모델의 비양자화 `config.json`, `tokenizer.json`과 `model.safetensors` 또는 표준 분할 파일 및 인덱스가 필요합니다. 자동 다운로드, 원격 코드, 피클 가중치를 사용하지 않습니다.
+- **학습 자료** · UTF-8 텍스트는 한 줄에 한 문서를 넣습니다. `.jsonl`은 행마다 `{"text":"문서"}` 또는 `{"prompt":"질문","completion":"응답"}`을 씁니다. 질문·응답 쌍에서는 질문을 손실 계산에서 제외합니다. 빈 줄을 뺀 첫 레코드부터 다섯 개마다 한 개를 검증용으로 남깁니다. 검증 지표 `loss`는 평가 대상 토큰당 평균 음의 로그우도입니다.
+- **학습 방식** · 기본값 `lora`는 선형층에 LoRA(rank 8, alpha 16)를 적용하고 어댑터 가중치만 저장합니다. `full`은 전체 모델을 갱신합니다. 두 방식 모두 각 장치에 기본 모델이 들어가야 합니다. [설계 JSON](examples/ddp_lm.json)의 `task`는 `causal_lm`이며 `max_length`는 8~32,768 토큰 범위에서 모델의 문맥 길이에 맞춥니다.
+
+다음은 [예제 지시문과 응답](examples/ddp_sft.jsonl)으로 학습하고 같은 조건으로 처음부터 검산한 뒤 새 폴더로 내보내는 명령입니다.
+
+```sh
+python scripts/ddp_train.py run examples/ddp_lm.json "../DDP LoRA" --ddp-model "../base" --ddp-data examples/ddp_sft.jsonl --ddp-finetune lora --ddp-device cpu --ddp-backend gloo --ddp-nodes 1 --ddp-workers 2 --training-hours 1
+python scripts/ddp_train.py verify examples/ddp_lm.json "../DDP LoRA" --ddp-model "../base" --ddp-data examples/ddp_sft.jsonl --ddp-finetune lora --ddp-device cpu --ddp-backend gloo --ddp-nodes 1 --ddp-workers 2 --training-hours 1
+python scripts/ddp_train.py export "../DDP LoRA" "../PEFT 어댑터" --ddp-model "../base"
+```
+
+`export`는 기본 모델과 결과 가중치의 해시를 대조합니다. LoRA 결과는 원래 기본 모델과 함께 쓸 PEFT 어댑터로, 전체 학습 결과는 Transformers 모델 폴더로 내보냅니다. 논문 연구 결과라면 첫 인자에 연구 폴더 아래의 `scholar` 폴더를 지정하세요.
+
 #### 여러 서버에서 논문 연구하기
 
-**신뢰하는 격리 사설망에서만 사용하세요.** [PyTorch 분산 통신](https://github.com/pytorch/pytorch/blob/main/SECURITY.md#distributed-computing)에는 자체 인증과 암호화가 없습니다. 주 서버는 설계, 작업자별 수치 데이터, 재개할 때 필요한 체크포인트를 전송합니다. 지정한 포트는 작업자들이 처음 만날 때 사용하며 이후 각 서버 간 직접 통신도 가능해야 합니다. Think Tank는 원격 배포나 방화벽 변경을 하지 않습니다.
+**신뢰하는 격리 사설망에서만 사용하세요.** [PyTorch 분산 통신](https://github.com/pytorch/pytorch/blob/main/SECURITY.md#distributed-computing)에는 자체 인증과 암호화가 없습니다. 기본 분류·회귀에서는 주 서버가 설계와 작업자별 수치 데이터를 전송합니다. 로컬 모듈과 LLM에서는 각 서버가 입력을 직접 준비하고 내용 해시를 대조합니다. 서버 간에는 학습 설계와 모델 파라미터·기울기, 재개에 필요한 체크포인트 등이 오갑니다. 지정한 포트는 작업자들이 처음 만날 때 사용하며 이후 각 서버 간 직접 통신도 가능해야 합니다. Think Tank는 원격 배포나 방화벽 변경을 하지 않습니다.
 
 아래는 Linux 서버 두 대에 GPU가 한 장씩 있는 구성의 사용 예입니다. `10.0.0.10`은 주 서버의 사설 IPv4 주소로 바꾸세요. RFC 1918 사설 주소와 같은 호스트에서 모의 실행할 때 쓰는 `127.0.0.1`만 허용합니다. 포트는 1024~65535입니다. 여러 서버를 쓸 때는 `--master-addr`, `--master-port`, `--allow-ddp-network`를 검산을 포함한 매 실행에 명시합니다. 주소와 포트는 연구 기록과 모델 요청에 넣지 않습니다.
 
-**주 서버**에서 연구 폴더를 만들고 실행합니다. 기존 연구 폴더라면 `init`을 생략하세요. 공개 CSV를 쓸 때는 별도로 `--allow-data`를 추가합니다.
+**주 서버**에서 연구 폴더를 만들고 실행합니다. 기존 연구 폴더라면 `init`을 생략하세요. 아래 명령의 `LOCAL_BASE`와 `LOCAL_CORPUS.jsonl`을 각 서버에 준비한 모델과 자료의 로컬 경로로 바꾸세요. 서버마다 경로는 달라도 파일 내용과 자료 형식은 같아야 합니다.
+
+질문에는 민감한 내용이나 경로를 쓰지 마세요. Codex에는 질문과 공개 문헌, 선택한 학습 방식과 분산 설정, 생성한 JSON 설계, 검증 손실과 원고를 제공합니다. 로컬 모듈 소스·입력 경로·코퍼스·기본 모델 파일을 Codex나 다른 서버에 배포하지 않습니다. `scholar.json`의 `ddp_config.workload`에는 작업 종류와 입력 SHA-256, LLM의 경우 파인튜닝 방식을 기록합니다. 로컬 입력은 `--allow-data`나 단독 학습의 `--csv`와 함께 사용할 수 없습니다.
 
 ```sh
-python scripts/research.py init "../DDP 연구" --question "합성 분류 표본에서 다층 신경망을 학습하고 유보 표본의 정확도를 직접 계산과 집계 계산으로 대조해 줘."
-python scripts/scholar.py run "../DDP 연구" --paper-limit 5 --allow-codex --allow-search --allow-full-text --python-experiment ddp --ddp-device cuda --ddp-backend nccl --ddp-nodes 2 --ddp-workers 1 --training-hours 2 --master-addr 10.0.0.10 --master-port 29500 --allow-ddp-network
+python scripts/research.py init "../DDP 연구" --question "로컬 인과 언어 모델을 LoRA로 파인튜닝한 뒤 유보한 응답 토큰당 평균 음의 로그우도가 3 미만인지 검정하고 평가 계산을 대조해 줘."
+python scripts/scholar.py run "../DDP 연구" --paper-limit 5 --allow-codex --allow-search --allow-full-text --python-experiment ddp --ddp-model "LOCAL_BASE" --ddp-data "LOCAL_CORPUS.jsonl" --ddp-finetune lora --ddp-device cuda --ddp-backend nccl --ddp-nodes 2 --ddp-workers 1 --training-hours 2 --master-addr 10.0.0.10 --master-port 29500 --allow-ddp-network
 ```
 
 **추가 서버**에서는 주 서버가 학습과 검산 단계(`check`)에 도달할 때 아래 명령으로 참여합니다. 참여 대기 시간은 최대 300초입니다. `start` 후 같은 옵션으로 `step`을 호출해 학습 시작 시점을 맞출 수도 있습니다. 추가 서버마다 `--node-rank`를 1부터 N−1까지 서로 다르게 지정하세요. `join`에는 `--python-experiment`를 붙이지 않습니다.
 
 ```sh
-python scripts/ddp_train.py join --node-rank 1 --ddp-device cuda --ddp-backend nccl --ddp-nodes 2 --ddp-workers 1 --training-hours 2 --master-addr 10.0.0.10 --master-port 29500 --allow-ddp-network
+python scripts/ddp_train.py join --node-rank 1 --ddp-model "LOCAL_BASE" --ddp-data "LOCAL_CORPUS.jsonl" --ddp-finetune lora --ddp-device cuda --ddp-backend nccl --ddp-nodes 2 --ddp-workers 1 --training-hours 2 --master-addr 10.0.0.10 --master-port 29500 --allow-ddp-network
 ```
 
 **재개와 검산** · 한 번의 `join`은 실험과 검산 한 쌍 또는 단독 학습 한 번을 처리합니다. 재개·재시도·검산마다 추가 서버에서 다시 참여하세요. 아래 주 서버 검산은 저장된 자료를 사용하며 Codex와 문헌 검색을 호출하지 않습니다. 서버 간 통신은 다시 필요합니다.
 
 ```sh
-python scripts/scholar.py verify "../DDP 연구" --python-experiment ddp --ddp-device cuda --ddp-backend nccl --ddp-nodes 2 --ddp-workers 1 --training-hours 2 --master-addr 10.0.0.10 --master-port 29500 --allow-ddp-network
+python scripts/scholar.py verify "../DDP 연구" --python-experiment ddp --ddp-model "LOCAL_BASE" --ddp-data "LOCAL_CORPUS.jsonl" --ddp-finetune lora --ddp-device cuda --ddp-backend nccl --ddp-nodes 2 --ddp-workers 1 --training-hours 2 --master-addr 10.0.0.10 --master-port 29500 --allow-ddp-network
 ```
 
-- 시작·재개·검산에는 같은 학습 설정을 지정합니다. `scholar.json`의 `ddp_config`에 저장된 구성을 확인하세요. 실행 중 `scholar/.training/identity`가 있으면 같은 폴더에 빈 `pause.request` 파일을 만들어 모든 작업자에 중단을 요청합니다. `run`으로 마지막 체크포인트에서 재개하고, `verify`로 처음부터 다시 학습합니다.
-- 논문 연구는 학습 조건을 맞춘 `scholar/experiment.json`과 `scholar/replicate.json`으로 직접 평가와 집계 평가를 대조합니다. `results.json`에는 작업자 수·지표·학습 기록이 남습니다. CPU와 CUDA 모두 `model.safetensors`의 해시를 검증합니다. 같은 학습기의 두 평가가 일치하더라도 다른 데이터에서의 성능이나 분산 가속 효과는 따로 측정해야 합니다.
+- **사용자 모델로 연구할 때**는 새 질문에 맞춰 모든 명령에서 LLM 옵션 세 개를 `--ddp-module "LOCAL_MODULE.py"`와 필요시 `--ddp-data "LOCAL_DATA"`로 바꿉니다. 각 서버의 사용자가 코드를 검토하고 실행에 동의할 때만 직접 `--trust-ddp-module`을 추가합니다. 두 로컬 모드의 연구 설계는 `kind=local`이며 단일 지표 `loss`를 대조합니다.
+- **기본 분류·회귀**는 LLM 옵션 세 개를 생략하고 합성 또는 공개 수치형 자료에 맞는 질문을 입력합니다. 공개 CSV를 검색할 때만 주 서버의 `start`·`step`·`run`에 `--allow-data`를 추가합니다.
+- 시작·재개·검산에는 같은 학습 설정과 입력을 지정합니다. `scholar.json`의 `ddp_config`에 저장된 구성을 확인하세요. 실행 중 `scholar/.training/identity`가 있으면 같은 폴더에 빈 `pause.request` 파일을 만들어 모든 작업자에 중단을 요청합니다. `run`으로 마지막 체크포인트에서 재개하고, `verify`로 처음부터 다시 학습합니다.
+- 논문 연구는 학습 조건을 맞춘 `scholar/experiment.json`과 `scholar/replicate.json`으로 직접 평가와 집계 평가를 대조합니다. `results.json`에는 작업자 수·지표·학습 기록이 남습니다. 로컬 모드에서는 각 실행의 갱신 횟수와 전체·학습 가능 파라미터 수도 확인할 수 있습니다. CPU와 CUDA 모두 `model.safetensors`의 해시를 검증합니다. 같은 학습기의 두 평가가 일치하더라도 다른 데이터에서의 성능이나 분산 가속 효과는 따로 측정해야 합니다.
 
 ### 실습 예시 · 페이지 교체 정책
 
@@ -569,7 +624,7 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 | 로컬 수치 연구 CLI | Python 3.11 이상과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
 | 선택형 Codex 자율 연구 | 위 환경과 ChatGPT 계정으로 로그인한 Codex CLI, 사용자 전송 승인. 검산은 오프라인 |
 | 문헌 검색부터 초안 작성까지 | Python 3.11 이상, 로그인한 Codex CLI, 공개 검색·본문 조사 승인과 선택형 데이터 승인. 검산에는 Codex·문헌 요청이 없습니다. |
-| DDP 분산 학습 | 프로젝트 전용 PyTorch 환경, 지원하는 Gloo 또는 NCCL 백엔드, 다중 서버 구성에는 격리된 사설망 |
+| DDP 분산 학습 | 프로젝트 전용 PyTorch 환경과 Gloo 또는 NCCL. LLM은 `requirements-llm.txt`와 로컬 모델, 다중 서버는 격리된 사설망 필요 |
 | 직접 작성하거나 생성한 Python 실험 | Windows x64, `uv`, 프로젝트 전용 Python과 패키지. CUDA 학습은 호환되는 NVIDIA GPU와 드라이버 필요 |
 | 대화형 연구·집필 | Claude 또는 Codex와 해당 연구에 필요한 자료에 대한 접근 |
 | 저장소 URL 자료 보존 | 설치된 Git과 대상 GitHub 저장소 읽기 권한; 프로젝트 코드 실행 없음 |
