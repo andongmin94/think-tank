@@ -1,12 +1,29 @@
 # Think Tank
 
-GitHub 저장소와 1차 문헌을 바탕으로 영문 논문을 작성하는 Agent Skills 형식의 스킬입니다. **Claude Code·Claude.ai·Codex에서 같은 지침과 Python 도구를 재사용**합니다. **IEEE Software, IEEE Security & Privacy, Journal of Open Source Software(JOSS), Empirical Software Engineering(EMSE), JMLR의 MLOSS 트랙, Software: Practice and Experience, Science of Computer Programming(소프트웨어 트랙), Journal of Systems and Software, Information and Software Technology, Automated Software Engineering, Journal of Statistical Software**를 지원합니다. 모두 **게재료 없이 낼 수 있는 경로가 있는 곳**만 다루며, 게재료(APC)가 반드시 드는 IEEE Access와 JORS는 지원하지 않습니다. 에이전트가 연구 질문 선정부터 기존 연구 비교·집필·검토까지 직접 조율하고, 파일 도구가 매체별 원고 출력과 투고 준비를 돕습니다.
+Think Tank는 연구 질문에서 출발해 경쟁 가설을 세우고, 실험을 설계하고, 관측 결과로 다음 실험을 결정하는 Agent Skills 형식의 스킬입니다. **Claude Code·Claude.ai·Codex에서 같은 지침과 Python 도구를 재사용**합니다. 첫 수치 분석 도구는 수렴성을 다룹니다.
+
+논문이 필요하면 GitHub 저장소와 1차 문헌을 바탕으로 영문 원고를 작성합니다. **IEEE Software, IEEE Security & Privacy, Journal of Open Source Software(JOSS), Empirical Software Engineering(EMSE), JMLR의 MLOSS 트랙, Software: Practice and Experience, Science of Computer Programming(소프트웨어 트랙), Journal of Systems and Software, Information and Software Technology, Automated Software Engineering, Journal of Statistical Software**를 지원합니다. 모두 **게재료 없이 낼 수 있는 경로가 있는 곳**만 다루며, 게재료(APC)가 반드시 드는 IEEE Access와 JORS는 지원하지 않습니다. 에이전트가 연구 질문 선정부터 기존 연구 비교·집필·검토까지 직접 조율하고, 파일 도구가 매체별 원고 출력과 투고 준비를 돕습니다.
 
 ## 3분 사용법
 
-Think Tank는 두 가지로 씁니다.
+**1. 연구 질문부터 시작하기** — 코드 저장소나 원고가 없어도 됩니다. [설치](#설치)한 스킬에 무엇을 결정하려는지 알려 주세요.
 
-**1. AI와 함께 논문 쓰기 (주 용도)** — 아래 [설치](#설치)를 마친 뒤 Claude Code에서 저장소 주소를 주면 됩니다.
+```text
+$think-tank 격자 크기를 늘려도 관측량이 거의 변하지 않아. 이산화 오차가 작아진 건지
+출력 정밀도 때문인지 구별할 실험과 중단 조건을 정해 줘. 아직 계산은 실행하지 마.
+```
+
+직접 계산하려면 Think Tank 루트에서 Python 3.11 이상으로 실행합니다. 이 예제는 표준 라이브러리만 사용합니다.
+
+```sh
+python scripts/research.py init "../중점법 예제" --question "절대오차가 1e-6 이하가 되는 첫 분할 수는?"
+python scripts/research.py run "../중점법 예제" --demo
+python scripts/research.py verify "../중점법 예제"
+```
+
+결과는 `../중점법 예제/research.json`에 남습니다. [수렴성 분석과 재검증](#수렴성-분석과-재검증)에서 CSV 입력과 Docker 사용법을 확인하세요.
+
+**2. AI와 함께 논문 쓰기** — 아래 [설치](#설치)를 마친 뒤 Claude Code에서 저장소 주소를 주면 됩니다.
 
 ```text
 /think-tank https://github.com/owner/repository
@@ -14,7 +31,7 @@ Think Tank는 두 가지로 씁니다.
 
 AI가 저장소와 관련 문헌을 읽고, 맞는 학술지 후보를 비교해 근거에 맞는 영문 초안과 확인 목록을 만듭니다.
 
-**2. 원고 파일을 직접 검사·출력하기** — 스킬 폴더에서 `think_tank.py` 하나로 합니다. 경로는 상대 경로로 써도 되고, 결과는 한국어로 요약됩니다(시스템 언어가 한국어일 때; `--lang en`으로 영어).
+**3. 원고 파일을 직접 검사·출력하기** — 스킬 폴더에서 `think_tank.py` 하나로 합니다. 경로는 상대 경로로 써도 되고, 결과는 한국어로 요약됩니다(시스템 언어가 한국어일 때; `--lang en`으로 영어).
 
 ```sh
 python scripts/think_tank.py doctor                    # 이 PC에서 무엇이 되는지 확인
@@ -28,7 +45,67 @@ python scripts/think_tank.py export article.md         # 공식 템플릿 DOCX(+
 - 다른 매체는 `--venue ist`처럼 지정합니다. `check`는 11개 매체 모두 그 매체의 규칙(초록·키워드 수, 구조화 초록, highlights, 단어 수, 필수 선언 섹션)으로 검사합니다. `--repo`(라이선스, 재현 스크립트), `--pdf`(참고문헌 전 본문 쪽수), `--tex`(공식 LaTeX 템플릿)를 주면 원고 밖 요건도 자동 확인합니다. `export`는 IEEE 2곳과 JOSS만 지원하고, 나머지는 각 안내 문서대로 DOCX나 PDF를 준비합니다. 전체 기계용 보고서가 필요하면 `--json`을 붙입니다.
 - macOS는 `python` 대신 `python3`을 씁니다. 먼저 `python -m pip install -r requirements.txt`로 문서 패키지를 설치합니다.
 
-자세한 흐름은 [빠른 시작 문서](references/quickstart.md)에 있습니다.
+원고 작업의 자세한 흐름은 [빠른 시작 문서](references/quickstart.md)에 있습니다.
+
+## 수렴성 분석과 재검증
+
+`init`은 새 폴더나 빈 폴더에 질문을 기록합니다. `--hypothesis`로 가설, `--alternative`로 경쟁 가설, `--plan`으로 통제 조건과 비교 방법, `--stop-when`으로 판정 기준과 예산을 남길 수 있습니다. 이 문구는 연구 설계 기록입니다. 수치 기준은 `run`에 `--atol`로 따로 전달합니다.
+
+**내장 계산**은 `--demo`로 선택합니다. 0부터 1까지 x²를 중점법으로 적분하고 해석값 1/3과 비교합니다. 분할 수를 4부터 두 배씩 늘려 절대오차가 허용치(기본 `1e-6`) 이하가 되거나 4,096에 도달하면 멈춥니다. 이론 오차는 `1/(12×size²)`입니다. 기본값에서는 256분할에서 약 1.27×10⁻⁶, 512분할에서 약 3.18×10⁻⁷로 처음 기준을 충족합니다. 이 결과는 적분 예제에만 해당합니다.
+
+**외부 계산값**은 `--input`으로 읽습니다. 아래는 형식을 보여 주는 가상 데이터입니다. `../계산 값.csv`로 저장한 뒤 명령을 실행하세요.
+
+```csv
+size,value
+2,1.5
+4,1.25
+8,1.125
+```
+
+```sh
+python scripts/research.py init "../격자 연구" --question "크기를 더 늘릴까?" --hypothesis "변화량이 감소한다" --alternative "출력 자릿수가 변화를 가린다"
+python scripts/research.py run "../격자 연구" --input "../계산 값.csv" --atol 0.25
+python scripts/research.py verify "../격자 연구" --input "../계산 값.csv"
+```
+
+- 첫 줄이 `size,value`인 UTF-8 CSV를 사용합니다. `size`는 서로 다른 양의 정수(앱의 64비트 부호 없는 정수 범위), `value`는 유한한 실수입니다. 크기순으로 정렬한 뒤 이웃한 두 값의 차이에 절댓값을 취합니다. 반복 측정은 조건별로 분리하고 크기 간격, 단위, 정밀도와 나머지 조건을 기록하세요.
+- 점이 3개 미만이면 추가 측정을 제안합니다. 방향 반전, 변화량이 줄지 않는 구간, 같은 값의 반복은 각각 진동·측정 조건·정밀도를 먼저 점검합니다. 변화량이 계속 줄면 예산 내에서 크기를 두 배로 늘려 다시 비교하도록 제안합니다.
+- CSV에는 기본 허용치가 없습니다. `--atol`을 주고 감소하는 마지막 두 변화량이 모두 기준 이하면 크기 증가를 보류하고 독립적인 기준값과 비교하도록 제안합니다. 예시의 변화량은 0.25와 0.125입니다. **인접 변화량만으로 참오차나 수렴 여부를 확정할 수 없습니다.**
+
+### 두 준위 혼합각 비교
+
+격자를 더 잘게 나누면 계산값이 거의 변하지 않아도 적분 구간이 짧으면 오차가 남습니다. [두 준위 모형](https://ocw.mit.edu/courses/5-61-physical-chemistry-fall-2017/ac16fefea96c9cc1f373a9cd60db196c_MIT5_61F17_lec13_lec14.pdf#page=8)의 대각 원소를 1과 −1로 두고, 이 예제에서는 결합 세기 V를 0에서 R까지 x² exp(−x)를 적분한 값의 0.1배로 정합니다. 합성 모형이며 실제 입자 측정값이나 논문 재현 결과를 사용하지 않습니다.
+
+```sh
+python scripts/mixing_angle.py "../혼합각 실험"
+```
+
+새 폴더에 적분 상한 R이 4와 24인 두 CSV와 `research.json`이 생깁니다. Paper Factory의 **연구 열기**에서 이 폴더를 고르고 두 실행을 비교하세요. `size`는 단위 길이당 분할 수, `value`는 혼합각(도)입니다. 마지막 두 변화량은 두 경우 모두 0.00001° 이하입니다. 상한을 무한대로 보낸 기준각 ½ arctan(0.2) ≈ 5.654966°와 비교하면 R=4에서 약 1.323°의 오차가 남습니다. R=24에서만 목표 오차를 충족합니다. 콘솔의 `within_target`은 이 독립 비교까지 반영합니다.
+
+### 기록과 연동
+
+대화 에이전트와 Paper Factory는 같은 명령을 호출하고 성공(종료 코드 0) 후 UTF-8 `PROJECT/research.json`을 읽습니다. 실패하면 0이 아닌 코드와 표준 오류를 반환합니다. `run`에는 `--demo`와 `--input FILE` 중 하나만 지정합니다. 사용자 파일은 데이터로만 읽으며 외부 계산 코드를 실행하지 않습니다.
+
+- 버전 1은 `schema_version`, `question`, `hypothesis`(생략 시 빈 문자열), `status`, `runs`를 갖습니다. 초기 상태는 `ready`입니다. `completed`는 분석 실행이 끝났다는 뜻이며 자료가 부족할 때도 기록됩니다.
+- 성공할 때마다 `runs`에 고유 `id`, `kind`(`demo` 또는 `csv`), `points`, `conditions`, `metrics`, `decision`, `conclusion`, `next_step`을 추가합니다. UTC 시각, Python 버전, 플랫폼, 분석 스크립트 SHA-256과 CSV의 경우 입력 경로·원본 바이트의 SHA-256도 보존합니다. 원본 파일은 직접 보관하세요.
+- `verify`는 같은 코드 해시에서 마지막 실행을 다시 계산해 비교합니다. 이전 실행은 `--run-id ID`로 고릅니다. CSV는 저장된 수치로 분석을 검산하고, `--input FILE`도 주면 파일 해시와 수치를 함께 확인합니다. 검산은 기록을 바꾸지 않으며 원래 측정의 타당성은 별도로 판단합니다.
+
+### Docker에서 GUI 없이 실행하기
+
+Linux 컨테이너용 `python:3.11-slim` 이미지가 로컬에 있을 때 Think Tank 루트에서 아래 PowerShell 명령을 실행합니다. 소스는 읽기 전용으로 연결하고 결과는 호스트의 `../연구 자료`에 저장합니다. 네트워크와 이미지 다운로드는 끕니다.
+
+```powershell
+$data = New-Item -ItemType Directory -Force -Path "../연구 자료"
+$research = @("run", "--rm", "--pull=never", "--network", "none",
+    "--mount", "type=bind,source=$PWD,target=/tool,readonly",
+    "--mount", "type=bind,source=$($data.FullName),target=/data",
+    "-w", "/tool", "python:3.11-slim", "python", "-B", "scripts/research.py")
+docker @research init "/data/예제" --question "중점법의 오차가 어떻게 줄어드는가?"
+docker @research run "/data/예제" --demo
+docker @research verify "/data/예제"
+```
+
+호스트의 `../연구 자료/계산 값.csv`를 분석할 때는 `--demo` 대신 `--input "/data/계산 값.csv"`를 씁니다. 연구 CLI에는 GUI, Word, Pandoc, API 키가 필요 없습니다.
 
 ## 설치
 
@@ -85,7 +162,8 @@ $think-tank https://github.com/owner/repository
 
 | 기능 | 제공 내용 |
 | --- | --- |
-| 연구·집필 | 저장소 분석, 연구 질문 선정, 1차 문헌 비교, 근거에 맞는 기여와 한계 정리 |
+| 연구 설계·계산 | 경쟁 가설과 중단 조건, 중점법 예제, CSV 수렴성 분석, 실행별 검산과 후속 실험 제안 |
+| 논문 연구·집필 | 저장소 분석, 연구 질문 선정, 1차 문헌 비교, 근거에 맞는 기여와 한계 정리 |
 | 원고 출력 | IEEE 공식 템플릿 Word/PDF와 형식·페이지 검사, JOSS 공식 형식의 Markdown·BibTeX·그림 소스 묶음 |
 | 문헌·근거 관리 | BibTeX/RIS/CSL-JSON 메타데이터 가져오기, 읽은 범위를 명시한 문헌 카드, 주장별 소스 위치·인용·해시 연결, 변경된 근거의 영향 표시 |
 | 연구 이어가기 | 자료와 결정의 포터블 저장, 현재·과거 버전 현황표, 필요한 주장만 재검토, 새 PC 환경 진단 |
@@ -125,7 +203,8 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 
 | 작업 | 필요한 환경 |
 | --- | --- |
-| 연구·집필 | Claude 또는 Codex와 대상 저장소·문헌에 대한 접근 |
+| 연구 CLI | Python 3.11 이상과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
+| 대화형 연구·집필 | Claude 또는 Codex와 해당 연구에 필요한 자료에 대한 접근 |
 | 저장소 URL 자료 보존 | 설치된 Git과 대상 GitHub 저장소 읽기 권한; 프로젝트 코드 실행 없음 |
 | 파일 도구 | PC에 설치된 로컬 Python(`PATH`의 `python`, macOS는 `python3`). 3.15 기준으로 개발·테스트하며 3.11 이상 지원. 문서 처리 의존성은 [requirements.txt](requirements.txt) 참조 |
 | IEEE 2개 매체 DOCX (`export --docx-only`) | Pandoc, 문서 처리 의존성, 해당 공식 템플릿. Word 불필요; native Word/PDF 검증은 미완료 |
@@ -143,9 +222,9 @@ python -m pip install -r requirements.txt
 
 ## 이름과 제품 구분
 
-**Think Tank**는 이 저장소의 연구·집필 스킬입니다. 호출명은 `$think-tank`, 설치 폴더는 `think-tank`입니다. 소프트웨어 연구 논문 11개 매체 지원과 파일 도구를 제공하며, 새 이름이 지원 분야 확대를 뜻하지는 않습니다.
+**Think Tank**는 이 저장소의 연구·집필 스킬입니다. 호출명은 `$think-tank`, 설치 폴더는 `think-tank`입니다. 연구 질문과 실험 설계는 분야에 관계없이 시작할 수 있고, 매체별 원고 지원은 위 소프트웨어 연구 논문 11개 매체에 적용됩니다.
 
-**[Paper Factory](https://github.com/andongmin94/paper-factory)**는 별도로 개발할 Rust + GPUI 논문 작성 데스크톱 앱의 이름입니다. 앱은 `gpui-design`을 화면 구성에 사용하고 Think Tank를 연구·집필 스킬로 활용하는 방향입니다. 현재 이 저장소에 데스크톱 앱이나 LaTeX 편집기가 구현된 것은 아닙니다.
+**[Paper Factory](https://github.com/andongmin94/paper-factory)**는 별도 저장소의 데스크톱 앱입니다. 수렴성 분석과 판단 규칙은 Think Tank의 `scripts/research.py`에서 관리합니다.
 
 기존 스킬 저장소는 [`andongmin94/think-tank`](https://github.com/andongmin94/think-tank)로 개명했으며, 구현과 Git 이력을 유지합니다. 아래 설치 명령은 Think Tank 저장소를 `think-tank` 스킬 폴더에 설치합니다. 과거 `docs/*verification*` 기록과 기존 연구 산출물은 당시의 기록으로 보존합니다. 이전 호출명을 위한 별칭이나 자동 마이그레이션은 제공하지 않습니다.
 

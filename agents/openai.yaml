@@ -1,4 +1,4 @@
 interface:
   display_name: "Think Tank"
-  short_description: "Research repositories and draft evidence-grounded papers"
-  default_prompt: "Use $think-tank to research this repository and prepare an editable, evidence-grounded paper draft with any missing evidence stated explicitly."
+  short_description: "Design experiments, analyze data and write research papers"
+  default_prompt: "Use $think-tank to turn my question into a testable hypothesis, compare alternative explanations and recommend the next experiment based on the evidence."
