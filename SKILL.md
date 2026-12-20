@@ -51,6 +51,8 @@ python scripts/scholar.py verify PROJECT
 - Match the selected device on `start`, `step`, `run` and `verify`. Offline verification reruns both programs and repeats any training. Never infer permission from a saved setting or switch devices silently. Never send local environment details, diagnostic logs or model weights to Codex.
 - Check `experiment.py`, `replicate.py` and `results.json` under `scholar/`. For CUDA, require identical training with seed 42, the same split, model and update order, and independent evaluation calculations. Check the device, optimizer steps, parameter counts and SHA-256 of `scholar/model.safetensors`. Never load a pickle. Distinguish reproducibility on this split from evidence of generalization.
 
+For a standalone local experiment, use the user's explicitly selected UTF-8 script and device with `python scripts/python_experiment.py run SCRIPT.py NEW_OUTPUT --device cpu` or `--device cuda`. Supply `--csv FILE` only for the selected input. With permission to rerun, replace `run` with `verify` and specify the same files, output and device. This offline path checks repeatability of one program. It needs no study, search or model call.
+
 ## From a question to the next experiment
 
 Identify what observation would change the decision, a working hypothesis, a credible alternative and a test that separates them. Specify units, controls, uncertainty, limits and the stopping condition. Respect requests for advice or design only. For an authorized end-to-end study, continue through measurement, adaptation, verification and reporting without asking the user to drive each step.

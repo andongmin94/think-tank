@@ -117,6 +117,24 @@ python scripts/scholar.py verify "../분류 실험" --python-experiment cuda
 - 검산을 통과한 두 구현은 `scholar/experiment.py`와 `scholar/replicate.py`로 남습니다. `experiment(data_path, device)`는 CSV 경로나 `None`을 받아 CPU에서는 지표 딕셔너리, CUDA에서는 지표와 학습한 `torch.nn.Module`을 반환합니다. CUDA는 시드 42, 같은 분할·모델·학습 순서를 지정하고 평가 지표를 서로 다른 방식으로 계산합니다. 같은 시드의 일치만으로 다른 분할에서도 성능이 유지된다고 판단할 수 없습니다.
 - `scholar/results.json`의 `attempts`에서 실행 환경과 지표, CUDA 학습의 갱신 횟수·파라미터 수를 확인하세요. CUDA 검산을 통과한 가중치는 `scholar/model.safetensors`로 보관하고 SHA-256으로 대조합니다. 가중치, 로컬 장치 정보와 오류 로그는 Codex에 보내지 않습니다.
 
+#### 직접 작성한 실험만 실행하기
+
+위 환경을 준비하면 문헌 검색이나 Codex 호출 없이 UTF-8 Python 파일 한 개(128 KiB 이하)를 지정할 수도 있습니다. 예를 들어 아래 코드를 `area.py`로 저장하면 균등 격자에서 중점법으로 제곱 함수의 적분을 근사합니다.
+
+```python
+def experiment(data_path, device):
+    import numpy as np
+    x = (np.arange(1000) + 0.5) / 1000
+    return {"area": float(np.mean(x**2))}
+```
+
+```sh
+python scripts/python_experiment.py run area.py "../적분 결과" --device cpu
+python scripts/python_experiment.py verify area.py "../적분 결과" --device cpu
+```
+
+`run`에는 아직 없는 결과 폴더를 지정하세요. 직접 만든 CSV 분석 함수라면 두 명령 모두에 `--csv FILE`을 붙여 읽기 전용 입력 한 개(최대 2 GiB)를 제공합니다. `verify`는 같은 스크립트와 입력을 다시 지정해 해시와 실행 환경을 확인하고, 재실행 결과를 `results.json`과 대조합니다. `--device cuda`로 학습한 경우에는 `model.safetensors`의 해시도 대조합니다. 이 검사는 같은 프로그램의 재현성을 확인합니다.
+
 ### 실습 예시 · 페이지 교체 정책
 
 > 참조열 `1 2 3 4 1 2 5 1 2 3 4 5`의 시작점을 한 칸씩 옮긴 12가지 순환 이동을 비교해 줘. 매번 빈 캐시에서 한 바퀴씩 읽고, FIFO와 LRU 각각에 대해 프레임을 3개에서 4개로 늘리면 페이지 폴트가 증가하는 시작점 수와 최대 차이(4개일 때 − 3개일 때)를 구해 줘. 관련 연구와 이 실험으로 알 수 있는 범위도 설명해 줘.
