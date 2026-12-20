@@ -89,7 +89,7 @@ def _table(meta, raw, missing="", expected=None):
     return result
 
 
-def _uci(query, entry):
+def _uci(query, entry, fetch=None):
     key = entry["id"]
     if type(key) is not int or not 0 < key <= 9999999:
         raise ValueError("UCI 식별자를 확인하세요.")
@@ -97,20 +97,23 @@ def _uci(query, entry):
     page = meta["repository_url"]
     download = f"{public.UCI}/static/public/{key}/data.csv"
     if (meta.get("uci_id") != key or meta["name"] != entry["name"] or meta["data_url"] != download
-            or not _uci_page(key, page) or not 1 <= meta["num_instances"] <= 5000):
+            or not _uci_page(key, page) or meta["num_instances"] < 1
+            or (fetch is None and meta["num_instances"] > 5000)):
         raise ValueError("UCI 원본 식별자, CSV 주소 또는 전체 표본 크기를 확인하세요.")
     license_page = public.get(page)
     if not re.search(rb'This dataset is licensed under a\s*<a [^>]*href="https://creativecommons\.org/licenses/by/4\.0/', license_page, re.I):
         raise ValueError("UCI 자료에서 허용하는 CC BY 4.0 라이선스를 확인할 수 없습니다.")
     variables = [{key: _text(v.get(key), 128) for key in ("name", "type", "units", "role")}
                  for v in meta.get("variables") or []]
-    return _table({"provider": _UCI, "id": key, "title": _text(meta["name"]), "url": page,
-                   "download_url": download, "doi": _text(meta.get("dataset_doi"), 240),
-                   "license": "CC BY 4.0", "description": _text(meta.get("abstract"), 800),
-                   "authors": [_text(c, 150) for c in (meta.get("creators") or [])[:40]],
-                   "matched_query": query, "variables": variables},
-                  public.get(download, limit=_MAX_BYTES), _text(meta.get("missing_values_symbol"), 32),
-                  meta["num_instances"])
+    record = {"provider": _UCI, "id": key, "title": _text(meta["name"]), "url": page,
+              "download_url": download, "doi": _text(meta.get("dataset_doi"), 240),
+              "license": "CC BY 4.0", "description": _text(meta.get("abstract"), 800),
+              "authors": [_text(c, 150) for c in (meta.get("creators") or [])[:40]],
+              "matched_query": query, "variables": variables}
+    missing = _text(meta.get("missing_values_symbol"), 32)
+    if fetch:
+        return fetch(record, missing=missing, expected=meta["num_instances"])
+    return _table(record, public.get(download, limit=_MAX_BYTES), missing, meta["num_instances"])
 
 
 def _uci_page(key, page):
@@ -124,30 +127,33 @@ def _zen_url(key, filename):
     return f"{public.ZENODO}/api/records/{key}/files/{quote(filename, safe='')}/content"
 
 
-def _zenodo(query, hit):
+def _zenodo(query, hit, fetch=None):
     meta, key = hit["metadata"], hit["id"]
     if (type(key) is not int or key <= 0 or meta["access_right"] != "open"
             or meta["resource_type"]["type"] != "dataset" or meta["license"]["id"] not in _LICENSES):
         raise ValueError("공개 재사용 조건을 확인할 수 없는 자료입니다.")
     files = [f for f in hit["files"] if f["key"].lower().endswith(".csv")]
-    if len(files) != 1 or not 0 < files[0]["size"] <= _MAX_BYTES:
+    if len(files) != 1 or files[0]["size"] <= 0 or (fetch is None and files[0]["size"] > _MAX_BYTES):
         raise ValueError("데이터를 일부만 읽지 않도록 단일 CSV가 있는 레코드만 사용합니다.")
     file = files[0]
     url = _zen_url(key, file["key"])
+    record = {"provider": "Zenodo", "id": key, "title": _text(meta["title"]),
+              "url": f"{public.ZENODO}/records/{key}", "download_url": url, "filename": file["key"],
+              "doi": _text(hit.get("doi"), 240), "license": _LICENSES[meta["license"]["id"]],
+              "authors": [_text(c.get("name"), 150) for c in (meta.get("creators") or [])[:40]],
+              "description": _text(meta.get("description"), 800),
+              "matched_query": query, "variables": []}
+    if fetch:
+        return fetch(record, size=file["size"], checksum=file["checksum"])
     raw = public.get(url, limit=_MAX_BYTES)
     # Zenodo publishes an MD5 transport checksum. The study itself records SHA-256.
     if (len(raw) != file["size"]
             or file["checksum"] != "md5:" + hashlib.md5(raw, usedforsecurity=False).hexdigest()):
         raise ValueError("Zenodo에서 제공한 CSV 체크섬 또는 크기와 다릅니다.")
-    return _table({"provider": "Zenodo", "id": key, "title": _text(meta["title"]),
-                   "url": f"{public.ZENODO}/records/{key}", "download_url": url, "filename": file["key"],
-                   "doi": _text(hit.get("doi"), 240), "license": _LICENSES[meta["license"]["id"]],
-                   "authors": [_text(c.get("name"), 150) for c in (meta.get("creators") or [])[:40]],
-                   "description": _text(meta.get("description"), 800),
-                   "matched_query": query, "variables": []}, raw)
+    return _table(record, raw)
 
 
-def search(queries: list[str]) -> dict:
+def search(queries: list[str], *, fetch=None) -> dict:
     """Check the catalog locally before querying Zenodo for a matching open title."""
     queries = public.terms(queries)
     skipped, ranked = [], []
@@ -161,7 +167,7 @@ def search(queries: list[str]) -> dict:
         skipped.append(str(exc))
     for _, query, entry in sorted(ranked, key=lambda a: -a[0])[:3]:
         try:
-            return _uci(query, entry)
+            return _uci(query, entry, fetch)
         except (ValueError, KeyError, TypeError, AttributeError, ArithmeticError) as exc:
             skipped.append(str(exc))
     for query in queries:
@@ -180,11 +186,24 @@ def search(queries: list[str]) -> dict:
         for hit in candidates[:3]:
             try:
                 if _rank(hit["metadata"]["title"], query):
-                    return _zenodo(query, hit)
+                    return _zenodo(query, hit, fetch)
             except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError) as exc:
                 skipped.append(str(exc))
     reason = " · ".join(dict.fromkeys(skipped))[:350] or "일치하는 제목 없음"
     raise ValueError(f"UCI·Zenodo에서 검증 가능한 공개 CSV 전체를 확보하지 못했습니다. {reason}")
+
+
+def valid_source(info):
+    """Both storage modes bind downloads to the original repository and its license."""
+    key = info["id"]
+    if type(key) is not int or key <= 0 or not isinstance(info["title"], str) or not info["title"]:
+        return False
+    if info["provider"] == _UCI:
+        return (_uci_page(key, info["url"]) and info["license"] == "CC BY 4.0"
+                and info["download_url"] == f"{public.UCI}/static/public/{key}/data.csv")
+    return (info["provider"] == "Zenodo" and info["url"] == f"{public.ZENODO}/records/{key}"
+            and info["download_url"] == _zen_url(key, info["filename"])
+            and info["license"] in _LICENSES.values())
 
 
 def validate(dataset: dict) -> None:
@@ -192,15 +211,7 @@ def validate(dataset: dict) -> None:
     try:
         info = {k: v for k, v in dataset.items() if k not in ("rows", "metadata_sha256")}
         headers, rows = info["columns"], dataset["rows"]
-        key = info["id"]
-        if info["provider"] == _UCI:
-            valid = (_uci_page(key, info["url"]) and info["license"] == "CC BY 4.0"
-                     and info["download_url"] == f"{public.UCI}/static/public/{key}/data.csv")
-        else:
-            valid = (info["provider"] == "Zenodo" and info["url"] == f"{public.ZENODO}/records/{key}"
-                     and info["download_url"] == _zen_url(key, info["filename"])
-                     and info["license"] in _LICENSES.values())
-        if (not valid or type(key) is not int or key <= 0 or not isinstance(info["title"], str) or not info["title"]
+        if (not valid_source(info)
                 or (info["doi"] and not _DOI.fullmatch(info["doi"]))
                 or not _HEX.fullmatch(info["download_sha256"]) or info["sha256"] != public.digest(rows)
                 or public.digest(info) != dataset["metadata_sha256"]
