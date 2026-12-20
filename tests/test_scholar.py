@@ -16,6 +16,12 @@ study = importlib.import_module("scholar")
 V1_ALLOW = ["--allow-codex", "--allow-search"]
 ALLOW = [*V1_ALLOW, "--allow-full-text"]
 DATA = [*ALLOW, "--allow-data"]
+V2_DEPENDENCIES = {
+    "_scholar_sources.py": "fb4ec6e8d9c9c180d9cf830a2d8549fd11526b19339f82f3d4af479c08ff9d12",
+    "_scholar_runtime.py": "340ca165f308e3f5e654915b98ff406427a6c3538fd1c62cc1483fa88101bcf6",
+    "_scholar_evidence.py": "1bec45faf6f22ada050085bbb5562fa74cf5909e09a0e0ab6b3406c462a6ef2a",
+    "_scholar_data.py": "1ac33d568603cca3664a0813221323d7b6af55e84f69315f4ac638a8353f541e",
+}
 
 
 def blocked(*args, **kwargs):
@@ -420,6 +426,7 @@ def v1_project(project, answers):
         "_scholar_model.py": "73793abf9655ebfefe6b9c09efc286c8126f545ad30a182f8b10c9376ca19ee2",
         "_scholar_runtime.py": "63120981349b5e221850594a9c58db29ed0d1f020af3f4e076e6e52dde9ee064",
         "_scholar_evidence.py": "4dad3c805d84bd31713270e5152844730eeca2029de684ec0e90e85eb69017a8",
+        "_scholar_sources.py": V2_DEPENDENCIES["_scholar_sources.py"],
     })
     answers["query"] = {"queries": answers["query"]["queries"]}
     del answers["design"]["missing_data"]
@@ -689,6 +696,27 @@ def test_complete_body_in_design_and_review_and_only_passages_in_writing(offline
     cli("verify")
 
 
+@pytest.mark.parametrize("reader", [
+    "e4de1e089c6db13261c50326e064403c95c4394ec962c60f3ef44043ff89f4da",
+    "ffba8ba555ffea4ad9ce74e16147a501100cf58faef9e018db104c9a6a85240b",
+])
+def test_prior_complete_body_v2_resume_and_replay(offline, reader):
+    project, answers, calls, cli = offline
+    state = cli("start")
+    del state["state_sha256"]
+    state["code_sha256"].update({
+        **V2_DEPENDENCIES,
+        "scholar.py": "244dd98742da9ab06ecc1f9976627603037a912136c63da57792ef15bb104fd8",
+        "_scholar_model.py": "0e09e9cdcc78e707c406f6e9f3a82ff0f243cb12222c637bed91a7e07c880eaf",
+        "_scholar_reading.py": reader,
+    })
+    assert study.digest(state["code_sha256"]) in study.V2_MANIFESTS
+    study.checkpoint(project, state)
+    assert cli("step")["schema_version"] == 2
+    assert cli("run")["status"] == "completed"
+    assert cli("verify")["code_sha256"] == state["code_sha256"]
+
+
 def test_previous_excerpt_manifest_is_completed_verify_only(offline, monkeypatch):
     project, answers, calls, cli = offline
     rows, review = full_text_fixture(monkeypatch, long=True, legacy=True)
@@ -701,6 +729,7 @@ def test_previous_excerpt_manifest_is_completed_verify_only(offline, monkeypatch
         "scholar.py": "353e36ed846b851c321c40fb70390e0bb084f3522a32641259cc972d40a8edaa",
         "_scholar_model.py": "543d5a9b29adb8920ca4978d06e587a5e456c436e878b072a16e4cbdd57cc6eb",
         "_scholar_reading.py": "9c6fceaac1bd23d7f9b6d53dbec6d89393dc609edfba8234f518953e25185146",
+        **V2_DEPENDENCIES,
     })
     assert study.digest(state["code_sha256"]) == study.EXCERPT_MANIFEST
     monkeypatch.setattr(study.model, "ask", blocked)
@@ -729,3 +758,234 @@ def test_previous_excerpt_manifest_is_completed_verify_only(offline, monkeypatch
     study.checkpoint(project, state)
     paper.write_bytes(before[paper] + b"changed")
     assert "paper.md" in cli("verify", fail=True)
+
+
+def batched_study(offline, monkeypatch, count, *, length=700):
+    project, answers, calls, cli = offline
+    records_out, texts, items, related = [], [], [], []
+    for i in range(1, count + 1):
+        ref, doi, pmcid = f"S{i}", f"10.1000/batch{i}", f"PMC{1000+i}"
+        row = {**records()[0], "id": ref, "doi": doi, "url": "https://doi.org/" + doi,
+               "title": f"Annual catalog coverage witness {i}", "year": 2022 if i % 2 else 2018}
+        del row["sha256"]
+        records_out.append({**row, "sha256": study.digest(row)})
+        quote = f"Annual coverage for catalog number {i} was evaluated."
+        text = dict(source_id=ref, doi=doi, pmcid=pmcid, license="CC BY 4.0", format="JATS XML",
+                    url=study.reading._document(pmcid), download_sha256="b"*64,
+                    retrieved_at=row["retrieved_at"], references=[],
+                    sections=[{"heading": "Sampling", "text": "Batch-only " + "a"*length + " " + quote}])
+        texts.append({**text, "sha256": study.digest(text)})
+        items.append(dict(source_id=ref, field="full_text", quote=quote, relevance="Coverage by year."))
+        related.append(dict(source_id=ref, discussion="The study examined annual coverage."))
+    review = dict(texts=texts, links=[], candidates=[], examined=count, notes=[], body_mode="batched")
+    review["sha256"] = study.digest(review)
+
+    def search(queries, origins, *, paper_limit):
+        assert paper_limit == count
+        calls.append("search")
+        return records_out, review
+
+    def read(context):
+        assert len(context["texts"]) <= 5
+        assert sum(len(s["text"]) for t in context["texts"] for s in t["sections"]) <= 280_000
+        return {"notes": [dict(source_id=t["source_id"], summary="Reports annual coverage.",
+                               quote="Annual " + t["sections"][0]["text"].split(" Annual ")[-1])
+                          for t in context["texts"]]}
+
+    answers["read"] = read
+    answers["design"]["evidence"] = items
+    for key in ("draft", "revise"):
+        answers[key]["related_work"] = related
+    monkeypatch.setattr(study.reading, "search", search)
+    return project, answers, calls, cli
+
+
+def test_fifty_bodies_stop_resume_and_synthesize_all(offline, monkeypatch):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 50)
+    original = study.model.ask
+
+    def capture(stage, context, folder):
+        if stage != "read":
+            assert "Batch-only" not in json.dumps(context)
+        if stage in ("design", "draft", "review", "revise"):
+            assert len(context["review_sources"]["reading_notes"]) == 50
+        return original(stage, context, folder)
+
+    monkeypatch.setattr(study.model, "ask", capture)
+    state = cli("start", *ALLOW, "--paper-limit", "50")
+    assert state["schema_version"] == 3 and state["paper_limit"] == 50 and state["max_requests"] == 60
+    assert "_scholar_large.py" in state["code_sha256"]
+    cli("step", *ALLOW, "--paper-limit", "49", fail=True)
+    cli("step", *V1_ALLOW, fail=True)
+    assert not calls
+    for _ in range(3):
+        state = cli("step")
+    assert state["next"] == "read" and len(study.read_notes(state)) == 5
+    assert cli("verify")["steps"] == state["steps"]
+    final = cli("run")
+    notes = study.read_notes(final)
+    assert final["status"] == "completed" and final["codex_requests"] == 17
+    assert calls.count("read") == 10 and calls.count("search") == 1
+    assert [n["source_id"] for n in notes] == [f"S{i}" for i in range(1, 51)]
+    assert all(n["section"] == 1 and n["offset"] == 713 for n in notes)
+    assert "[S50]" in (project / "scholar/paper.md").read_text(encoding="utf-8")
+    assert (project / "scholar/references.bib").read_text(encoding="utf-8").count("@misc{") == 50
+    assert study.latest(final, "check")["values"]["experiment"]["count"] == 25
+    monkeypatch.setattr(study.model, "ask", blocked)
+    monkeypatch.setattr(study.reading, "search", blocked)
+    cli("verify")
+    del final["state_sha256"]
+    notes[-1]["offset"] = 1
+    study.checkpoint(project, final)
+    assert "재계산" in cli("verify", fail=True)
+
+
+@pytest.mark.parametrize("problem", ["source", "invented", "empty", "omitted", "unread"])
+def test_batch_cannot_use_unverified_passages(offline, monkeypatch, problem):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 2)
+    original = answers["read"]
+
+    def read(context):
+        result = original(context)
+        notes = result["notes"]
+        if problem == "source":
+            notes.reverse()
+        elif problem == "invented":
+            notes[0]["quote"] = "not in a retained body"
+        elif problem == "empty":
+            for note in notes:
+                note.update(quote="", summary="The source offers no relevant observation.")
+        elif problem == "omitted":
+            notes.pop()
+        return result
+
+    answers["read"] = read
+    if problem == "unread":
+        answers["design"]["evidence"][0]["quote"] = "a" * 24
+    final = cli("run", *ALLOW, "--paper-limit", "2")
+    assert final["status"] == "inconclusive" and "experiment" not in calls
+    assert not (project / "scholar/paper.md").exists()
+    cli("verify")
+
+
+def test_one_unmatched_quote_keeps_the_other_papers_without_resending(offline, monkeypatch):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 6)
+    original = answers["read"]
+
+    def read(context):
+        response = original(context)
+        if response["notes"][0]["source_id"] == "S1":
+            response["notes"][1].update(quote="Absent quotation.", summary="Unsupported interpretation.")
+        return response
+
+    answers["read"] = read
+    design = answers["design"]
+    del design["evidence"][1]
+    for stage in ("draft", "revise"):
+        answers[stage]["related_work"] = [r for r in answers[stage]["related_work"] if r["source_id"] != "S2"]
+    original_ask = study.model.ask
+
+    def capture(stage, context, folder):
+        if stage in ("design", "draft", "review", "revise"):
+            notes = context["review_sources"]["reading_notes"]
+            assert [n["source_id"] for n in notes] == ["S1", "S3", "S4", "S5", "S6"]
+            assert "Absent quotation." not in json.dumps(context)
+            assert "Unsupported interpretation." not in json.dumps(context)
+        return original_ask(stage, context, folder)
+
+    monkeypatch.setattr(study.model, "ask", capture)
+    state = cli("run", *ALLOW, "--paper-limit", "6")
+    assert state["status"] == "completed" and calls.count("read") == 2
+    notes = study.read_notes(state)
+    assert len(notes) == 6 and notes[1]["quote"] == "" and "불일치" in notes[1]["summary"]
+    assert "Unsupported interpretation" not in json.dumps(state)
+    assert all(n["quote"] and n["section"] == 1 for n in notes if n["source_id"] != "S2")
+    assert "Absent quotation" not in (project / "scholar/paper.md").read_text(encoding="utf-8")
+    monkeypatch.setattr(study.model, "ask", blocked)
+    cli("verify")
+
+
+def test_all_quotes_mismatched_stop_without_design(offline, monkeypatch):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 3)
+    answers["read"] = lambda context: {"notes": [
+        {"source_id": t["source_id"], "summary": "Unsupported", "quote": "Invented evidence"}
+        for t in context["texts"]]}
+    state = cli("run", *ALLOW, "--paper-limit", "3")
+    assert state["status"] == "inconclusive" and "design" not in calls
+    assert all(not n["quote"] and "불일치" in n["summary"] for n in study.read_notes(state))
+    cli("verify")
+
+
+def test_large_collection_checkpoint_preserves_final_sections(offline, monkeypatch):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 50, length=279900)
+    cli("start", *ALLOW, "--paper-limit", "50")
+    cli("step")
+    state = cli("step")
+    texts = state["review_sources"]["texts"]
+    assert 13_990_000 < sum(len(s["text"]) for t in texts for s in t["sections"]) <= 14_000_000
+    assert texts[-1]["sections"][0]["text"].endswith("number 50 was evaluated.")
+    assert len(study.context(state)["texts"]) == 1
+    assert (project / "scholar.json").stat().st_size < 15_000_000
+    monkeypatch.setattr(study.model, "ask", blocked)
+    cli("verify")
+
+
+def test_v3_request_and_body_limits(offline, monkeypatch):
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 2, length=160_000)
+    for invalid in ("0", "51", "-1"):
+        cli("start", *ALLOW, "--paper-limit", invalid, fail=True)
+    assert not calls and not (project / "scholar.json").exists()
+    assert cli("run", *ALLOW, "--paper-limit", "2")["status"] == "completed"
+    assert calls.count("read") == 2
+
+
+def test_v3_sql_uses_complete_csv_and_rechecks_original(offline, monkeypatch):
+    import hashlib
+    import _scholar_large as large
+
+    project, answers, calls, cli = batched_study(offline, monkeypatch, 30)
+    answers["query"]["dataset_queries"] = ["observed annual values"]
+    answers["design"].update(kind="dataset", method="Measure the population and mean on all rows.",
+                             metrics=[dict(key="n", label="Number", unit="rows"),
+                                      dict(key="x", label="Average", unit="items")])
+    answers["experiment"]["code"] = "SELECT COUNT(*) AS n, avg(a) AS x FROM observations"
+    answers["replicate"]["code"] = "SELECT SUM(1) n, 1.0 * sum(a) / count(a) x FROM observations"
+    for key in ("draft", "revise"):
+        answers[key]["results"] = "Mean {{x}} from {{n}} observations."
+    original = study.model.ask
+
+    def ask(stage, context, folder):
+        if stage in ("design", "experiment", "replicate"):
+            assert context["language"] == large.GUIDE
+            assert len(context["dataset"]["sample_rows"]) == 3 and "rows" not in context["dataset"]
+        return original(stage, context, folder)
+
+    def catalog(queries, *, fetch):
+        assert queries == answers["query"]["dataset_queries"]
+        return fetch(dict(provider="Zenodo", id=101, title="Annual values", authors=["Example Author"],
+                          license="CC BY 4.0", description="Offline data", matched_query=queries[0],
+                          url="https://zenodo.org/records/101", doi="10.5281/zenodo.101", filename="fixture.csv",
+                          download_url="https://zenodo.org/api/records/101/files/fixture.csv/content", variables=[]))
+
+    def download(meta, target, *args):
+        body = ("a\n" + "".join(f"{i}\n" for i in range(1, 10002))).encode()
+        target.write_bytes(body)
+        return len(body), hashlib.sha256(body).hexdigest()
+
+    monkeypatch.setattr(study.model, "ask", ask)
+    monkeypatch.setattr(study.data, "search", catalog)
+    monkeypatch.setattr(large, "_download", download)
+    state = cli("run", *DATA, "--paper-limit", "30")
+    assert state["status"] == "completed" and state["search_requests"] == 2
+    assert state["dataset"]["row_count"] == 10001 and len(state["dataset"]["rows"]) == 5
+    assert study.latest(state, "check")["values"]["replicate"] == {"n": 10001, "x": 5001.0}
+    folder = project / "scholar"
+    assert {p.name for p in folder.iterdir()} == {"dataset.csv", "experiment.sql", "replicate.sql",
+                                                  "paper.md", "results.json", "references.bib"}
+    assert "SQLite" in (folder / "paper.md").read_text(encoding="utf-8")
+    monkeypatch.setattr(study.model, "ask", blocked)
+    monkeypatch.setattr(large, "search", blocked)
+    cli("verify")
+    csv = folder / "dataset.csv"
+    csv.write_bytes(csv.read_bytes().replace(b"9999\n", b"8888\n"))
+    assert "dataset.csv" in cli("verify", fail=True)

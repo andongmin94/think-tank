@@ -89,6 +89,7 @@ def test_followed_primary_gets_exact_doi_check_and_a_full_text_slot(monkeypatch)
                     [root] if params["filter"].startswith("openalex_id:") else []}
         if url.startswith(public.CROSSREF):
             return {"message": {"items": []}}
+        assert params["sort"] == "CITED desc"
         calls.append(params["query"])
         if 'DOI:"10.1234/c2"' in params["query"]:
             return {"resultList": {"result": [hit(9), hit(2)]}}
@@ -294,3 +295,63 @@ def test_arxiv_checks_version_and_license_and_never_fetches_links(monkeypatch):
     with pytest.raises(ValueError):
         reading._read_arxiv(record)
     assert len(requests) == 1
+
+
+def test_batch_pmc_pagination_and_real_jats_association(monkeypatch):
+    articles = [paper(i, f"Cache replacement trial {i}", refs=[1] if i != 1 else [])
+                for i in range(1, 51)]
+    hits = [{"doi": f"10.1234/c{i}", "pmcid": f"PMC{1000+i}", "license": "cc by",
+             "title": articles[i - 1]["title"]} for i in range(1, 51)]
+    pages = []
+
+    def catalog(url, params=None):
+        if url.startswith(public.EUROPE):
+            pages.append(params.get("cursorMark"))
+            assert 8 < params["pageSize"] <= 50 and "sort" not in params
+            if "cursorMark" not in params:
+                return {"resultList": {"result": hits[:32]}, "nextCursorMark": "next"}
+            return {"resultList": {"result": hits[32:]}}
+        if url.startswith(public.CROSSREF):
+            return {"message": {"items": []}}
+        if url.endswith("/references"):
+            return {"references": []}
+        assert url.startswith(public.OPENALEX)
+        return {"results": articles if "search" in params else []}
+
+    def get(url, **kwargs):
+        index = next(i for i in range(1, 51) if url == reading._document(f"PMC{1000+i}"))
+        return ARTICLE.replace("PMC101", f"PMC{1000+index}").replace("10.1234/c1", f"10.1234/c{index}").encode()
+
+    monkeypatch.setattr(public, "read_json", catalog)
+    monkeypatch.setattr(public, "get", get)
+    rows, review = reading.search(["cache replacement"], ["cache replacement trial"], paper_limit=50)
+    assert pages == [None, "next"]
+    assert review["body_mode"] == "batched" and len(review["texts"]) == len(rows) == 50
+    assert len({text["source_id"] for text in review["texts"]}) == 50
+    assert any(edge["citing"] == "S50" for edge in review["links"])
+    reading.validate(rows, review)
+    with pytest.raises(ValueError):
+        reading.search(["cache replacement"], ["cache replacement trial"], paper_limit=51)
+
+
+def test_batched_arxiv_serial_delay_and_rate_limit(monkeypatch):
+    index = reading._Index(["cache replacement"], ["storage anomaly"], paper_limit=5)
+    ids = [f"10.48550/arxiv.2501.1234{i}" for i in range(3)]
+    calls = []
+    for i, doi in enumerate(ids):
+        index.add("OpenAlex", {**paper(i+1, f"Cache replacement study {i}"), "doi": doi,
+                               "primary_location": {"license": "cc-by"}})
+
+    def read(record):
+        calls.append(record["doi"])
+        if record["doi"] == ids[1]:
+            cause = OSError("limited")
+            cause.code = 429
+            raise ValueError("limited") from cause
+        return {"sections": [{"text": "Cache replacement study"}]}
+
+    monkeypatch.setattr(reading, "_read_arxiv", read)
+    monkeypatch.setattr(reading.time, "sleep", lambda delay: calls.append(delay))
+    index.bodies([])
+    assert calls == [ids[0], 15, ids[1]]
+    assert list(index.texts) == ids[:1]
