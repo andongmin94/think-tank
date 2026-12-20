@@ -231,10 +231,17 @@ no body claim. Use at least one verified body passage. Keep each discussion conc
             instructions.append(PYTHON_CODE)
         if device == "cuda":
             instructions.append(TRAINING)
-    elif device == "cuda" and stage in ("draft", "review", "revise"):
-        instructions.append("Check that both programs follow the same training protocol. "
-                            "Assess independence of the evaluation calculations. Agreement on one held-out "
-                            "split and seed cannot establish robustness to different training samples.")
+    elif device and stage in ("draft", "review", "revise"):
+        instructions.append("A passed comparison records completed local execution of both programs and agreement "
+                            "of the reported metrics. Earlier implementation notes predate execution. Disregard stale "
+                            "statements to the contrary in drafts or critiques. Distinguish local evidence from "
+                            "external replication. Do not claim personal access to logs, weights or full raw rows. "
+                            "Spell out data types and seed values in words without digits in article prose.")
+        if device == "cuda":
+            instructions.append("A passed CUDA comparison requires observed optimizer steps and changed GPU weights. "
+                                "Check that both programs follow the same training protocol. "
+                                "Assess independence of the evaluation calculations. Agreement on one held-out "
+                                "split and seed cannot establish robustness to different training samples.")
     elif stage in ("experiment", "replicate") and sql:
         instructions.append("Return the read-only SQLite query as plain text in code and the method in approach. "
                             "Follow the supplied SQL language guide. Use a distinct query strategy for replication.")

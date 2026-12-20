@@ -177,12 +177,29 @@ def context(state):
         comparison = {k: comparison[k] for k in ("passed", "values")}
     payload.update(design=design, comparison=comparison, experiment=latest(state, "experiment"),
                    replicate=latest(state, "replicate"))
+    if device:
+        # Author notes describe proposed programs and predate the actual local run.
+        for role in ("experiment", "replicate"):
+            payload[role] = {"code": payload[role]["code"]}
     if key in ("review", "revise"):
         article = latest(state, "revise") or latest(state, "draft")
-        payload.update(draft=article, format_issue=evidence.check_article(article, design))
+        payload.update(draft=article, format_issue=article_issue(state, article))
     if key == "revise":
         payload["review"] = latest(state, "review")
     return payload
+
+
+def article_issue(state, article):
+    issue = evidence.check_article(article, latest(state, "design"))
+    if not issue and state.get("python_experiment") and latest(state, "check")["passed"]:
+        for field in ("abstract", "methods", "results", "discussion", "limitations", "conclusion"):
+            if re.search(r"\b(?:programs?|implementations?|scripts?|code)\s+"
+                         r"(?:(?:as|are|is|was|were|remain|remained)\s+)?(?:unexecuted|not (?:run|executed))\b",
+                         article[field], re.I):
+                return ("The two programs ran locally and their measured metrics agreed. Correct the stale "
+                        "pre-execution description throughout the article, including the abstract and conclusion. "
+                        "Distinguish local verification from external replication.")
+    return issue
 
 
 def design_issue(state, design):
@@ -352,11 +369,12 @@ def advance(state, response=None, *, project=None, verify=False):
         if response["verdict"] == "inconclusive":
             finish(state, "inconclusive", summary)
     elif key == "revise":
-        plan = latest(state, "design")
-        issue = evidence.check_article(response, plan)
+        issue = article_issue(state, response)
         if issue:
             summary, following = "원고 근거 검사 실패. " + issue, "revise"
-            if latest(state, "revise"):
+            # A separate correction may be needed after numeric formatting and execution checks.
+            prior = sum(s["key"] == "revise" for s in state["steps"])
+            if prior >= (2 if state.get("python_experiment") else 1):
                 finish(state, "inconclusive", summary)
         else:
             summary = "교정된 원고의 지표와 인용을 보존한 실험·문헌에 연결했습니다."

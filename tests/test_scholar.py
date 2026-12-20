@@ -1119,6 +1119,7 @@ def test_isolated_python_study_and_offline_replay(offline, monkeypatch, python_r
     # These are opaque fixture strings. No experiment file is executed in this integration test.
     answers["experiment"]["code"] = "primary fixture" if cuda else "broken"
     answers["replicate"]["code"] = "replica fixture"
+    answers["replicate"]["approach"] = "The program is unexecuted."
     original = study.model.ask
 
     def ask(stage, context, folder):
@@ -1134,6 +1135,8 @@ def test_isolated_python_study_and_offline_replay(offline, monkeypatch, python_r
             answers[stage] = {**answers[stage], "code": "corrected fixture"}
         if stage in ("draft", "review", "revise"):
             assert set(context["comparison"]) == {"passed", "values"}
+            assert set(context["experiment"]) == set(context["replicate"]) == {"code"}
+            assert "The program is unexecuted." not in json.dumps(context)
         return original(stage, context, folder)
 
     monkeypatch.setattr(study.model, "ask", ask)
@@ -1183,6 +1186,20 @@ def test_isolated_python_study_and_offline_replay(offline, monkeypatch, python_r
     assert not events
 
 
+def test_verified_python_rejects_stale_execution_claim_after_numeric_correction():
+    data = responses()
+    state = {"status": "running", "schema_version": 3, "python_experiment": "cuda",
+             "next": "revise", "steps": [{"key": "design", "response": data["design"]},
+                                         {"key": "check", "response": {"passed": True, "values": {
+                                             "experiment": {"count": 4}}}}]}
+    study.advance(state, {**data["revise"], "methods": "The code used float32."})
+    assert state["next"] == "revise"
+    study.advance(state, {**data["revise"], "abstract": "Authors describe both programs as unexecuted."})
+    assert state["next"] == "revise" and "ran locally" in state["steps"][-1]["summary"]
+    study.advance(state, {**data["revise"], "limitations": "External replication remains unverified."})
+    assert state["status"] == "completed"
+
+
 def test_python_prompt_uses_only_the_selected_runner(tmp_path, monkeypatch):
     model = study.model
     folder = tmp_path / "study"
@@ -1199,6 +1216,7 @@ def test_python_prompt_uses_only_the_selected_runner(tmp_path, monkeypatch):
         assert "No external data or packages" not in prompt
         if stage == "review":
             assert "same training protocol" in prompt and "independence of the evaluation" in prompt
+            assert "completed local execution" in prompt and "without digits" in prompt
         else:
             assert "Offline Python guide" in prompt and "seed 42" in prompt and "held-out" in prompt
         if stage in ("experiment", "replicate"):
