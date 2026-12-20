@@ -297,6 +297,34 @@ def test_arxiv_checks_version_and_license_and_never_fetches_links(monkeypatch):
     assert len(requests) == 1
 
 
+def test_batched_long_search_also_uses_compact_phrases_with_body_checks(monkeypatch):
+    phrases = ["terrain forest cover classification cartography transfer",
+               "elevation gradient forest cover classification satellite survey",
+               "western montane canopy lodgepole pine spruce stand survey"]
+    short = reading._focus_phrases(phrases)
+    assert short[0] == "forest cover classification" and len(short) == 2
+    assert reading._focus_phrases(["a short query"]) == []
+    assert all(term in " ".join(phrases) for term in short)
+    seen = []
+    candidate = paper(2, "Forest cover classification in a mountain region")
+    hit = {"doi": "10.1234/c2", "pmcid": "PMC101", "license": "cc by", "title": candidate["title"]}
+
+    def keywords(task):
+        provider, text, _ = task
+        if provider == "Europe PMC":
+            seen.append(text)
+            return [hit] if text == short[0] else []
+        return [candidate] if provider == "OpenAlex" and text == short[0] else []
+
+    monkeypatch.setattr(reading, "_search_one", keywords)
+    monkeypatch.setattr(reading, "_openalex", lambda *a: [])
+    body = ARTICLE.replace("Cold cache behavior.", "Forest cover classification.").replace("10.1234/c1", "10.1234/c2")
+    monkeypatch.setattr(public, "get", lambda *a, **kw: body.encode())
+    _, review = reading.search(phrases, ["canopy labels"], paper_limit=30)
+    assert seen == phrases + short and len(review["texts"]) == 1
+    assert any(short[0] in line for line in review["notes"])
+
+
 def test_batch_pmc_pagination_and_real_jats_association(monkeypatch):
     articles = [paper(i, f"Cache replacement trial {i}", refs=[1] if i != 1 else [])
                 for i in range(1, 51)]
