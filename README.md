@@ -1,6 +1,6 @@
 # Think Tank
 
-Think Tank는 연구 질문에서 출발해 경쟁 가설을 세우고, 실험을 설계하고, 관측 결과로 다음 실험을 결정하는 Agent Skills 형식의 스킬입니다. **Claude Code·Claude.ai·Codex에서 같은 지침과 Python 도구를 재사용**합니다. 수치 적분, 두 준위 혼합각 실험, CSV 예측 검증을 로컬에서 자동 실행합니다.
+Think Tank는 연구 질문에서 출발해 경쟁 가설을 세우고, 실험을 설계하고, 관측 결과로 다음 실험을 결정하는 Agent Skills 형식의 스킬입니다. **Claude Code·Claude.ai·Codex에서 같은 지침과 Python 도구를 재사용**합니다. [문헌 검색부터 논문 초안까지](#문헌-검색부터-논문-초안까지) 자동화하거나 수치 적분, 두 준위 혼합각 실험, CSV 예측 검증을 로컬에서 실행할 수 있습니다.
 
 논문이 필요하면 GitHub 저장소와 1차 문헌을 바탕으로 영문 원고를 작성합니다. **IEEE Software, IEEE Security & Privacy, Journal of Open Source Software(JOSS), Empirical Software Engineering(EMSE), JMLR의 MLOSS 트랙, Software: Practice and Experience, Science of Computer Programming(소프트웨어 트랙), Journal of Systems and Software, Information and Software Technology, Automated Software Engineering, Journal of Statistical Software**를 지원합니다. 모두 **게재료 없이 낼 수 있는 경로가 있는 곳**만 다루며, 게재료(APC)가 반드시 드는 IEEE Access와 JORS는 지원하지 않습니다. 에이전트가 연구 질문 선정부터 기존 연구 비교·집필·검토까지 직접 조율하고, 파일 도구가 매체별 원고 출력과 투고 준비를 돕습니다.
 
@@ -21,7 +21,7 @@ python scripts/autoresearch.py run "../적분 연구"
 python scripts/autoresearch.py verify "../적분 연구"
 ```
 
-`run` 한 번으로 두 가설의 예측을 비교하고, 관측에 따라 다음 계산 조건을 선택해 `research-report.md`까지 작성합니다. 위 예제에서는 심프슨법으로 8분할부터 64분할까지 늘린 뒤 평가점이 다른 구적법으로 검산합니다. 결과는 2이고 실험 5회에 함수 평가 209회를 사용합니다. 별도 모델 요청은 [Codex 자율 연구](#codex-자율-연구-선택)를 선택할 때만 보냅니다. [자동 연구](#자동-연구)와 [수동 수렴성 분석](#수렴성-분석과-재검증)을 같은 프로젝트에서 사용할 수 있습니다.
+`run` 한 번으로 두 가설의 예측을 비교하고, 관측에 따라 다음 계산 조건을 선택해 `research-report.md`까지 작성합니다. 위 예제에서는 심프슨법으로 8분할부터 64분할까지 늘린 뒤 평가점이 다른 구적법으로 검산합니다. 결과는 2이고 실험 5회에 함수 평가 209회를 사용합니다. 이 로컬 예제는 모델을 호출하지 않습니다. [Codex 자율 연구](#codex-자율-연구-선택)와 [문헌 조사·초안 작성](#문헌-검색부터-논문-초안까지)은 각각 별도 동의가 필요합니다. [자동 연구](#자동-연구)와 [수동 수렴성 분석](#수렴성-분석과-재검증)을 같은 프로젝트에서 사용할 수 있습니다.
 
 **2. AI와 함께 논문 쓰기** — 아래 [설치](#설치)를 마친 뒤 Claude Code에서 저장소 주소를 주면 됩니다.
 
@@ -46,6 +46,26 @@ python scripts/think_tank.py export article.md         # 공식 템플릿 DOCX(+
 - macOS는 `python` 대신 `python3`을 씁니다. 먼저 `python -m pip install -r requirements.txt`로 문서 패키지를 설치합니다.
 
 원고 작업의 자세한 흐름은 [빠른 시작 문서](references/quickstart.md)에 있습니다.
+
+## 문헌 검색부터 논문 초안까지
+
+`scripts/scholar.py`는 연구 질문 하나로 공개 문헌을 조사하고, 그 질문을 검정할 두 프로그램을 작성해 검산한 뒤 영문 연구 초안을 쓸 수 있습니다. 저장소나 학술지를 고를 필요가 없습니다. 이미 `research.json`이 있는 연구에서는 `init`을 생략하세요. 수동 분석, 수치 연구와 기존 원고는 그대로 유지합니다.
+
+**전송 범위를 먼저 확인하세요.** 두 옵션은 이 실행에 한해 ChatGPT 계정으로 로그인한 Codex CLI와 공개 학술 검색에 동의한다는 뜻입니다. 질문에서 개인 정보와 기밀을 빼세요. Codex에는 질문과 이 연구에서 확보한 공개 문헌, 생성된 설계·코드·결과·초안과 검토 내용만, OpenAlex와 Crossref에는 도출한 검색어만 보냅니다. 기존 원고·CSV·가설 메모는 보내지 않습니다. 계정 사용량이 발생할 수 있으며 API 키나 다른 제공자로 전환하지 않습니다.
+
+```sh
+python scripts/research.py init "../문헌 연구" --question "도시 열섬 완화 관련 검색 표본에서 초록이 있는 문헌 중 나무와 옥상 녹화를 함께 언급한 비율은?"
+python scripts/scholar.py run "../문헌 연구" --allow-codex --allow-search
+python scripts/scholar.py verify "../문헌 연구"
+```
+
+1. 검색어 1~3개로 문헌을 최대 10건 수집합니다. 가설과 경쟁 가설을 정하고 제목·초록에서 찾은 구절을 대조한 뒤, 측정 방법과 판정 기준, 지표 1~6개를 확정합니다. 검색 표본 관찰, 수학 계산, 합성 모형을 구분합니다. 예를 들어 정수 제곱합을 직접 합산과 독립적인 항등식으로 비교하는 질문도 가능합니다.
+2. Codex는 서로 분리된 요청에서 실험과 검산 코드를 작성합니다. 검산 요청에는 첫 코드나 계산값을 넣지 않습니다. 로컬 제한 해석기가 각 `experiment(papers)`를 같은 조건에서 두 번 계산합니다. 정수끼리는 정확히 일치해야 합니다. 그 밖에는 상대 허용차 `1e-9`, 절대 허용차 `1e-10`을 적용합니다. 실패 원인을 보존하고 해당 코드만 한 차례 수정해 대조합니다. 생성 파일은 직접 실행하지 마세요. 해석기는 입출력, 모듈 가져오기, 임의 명령을 허용하지 않습니다.
+3. 검산을 통과하면 초안을 쓰고 근거와 해석을 검토한 뒤 교정합니다. 측정값과 `[S1]` 같은 인용 표시는 로컬 기록에서 채웁니다. 본문과 참고문헌이 연결된 경우에만 `scholar/paper.md`와 `scholar/references.bib`를 만듭니다. 이 초안은 자동 투고되지 않습니다. 전문 확인, 주장 타당성, 저자 승인과 학술지 적합성은 별도 검토가 필요합니다.
+
+`start PROJECT --allow-codex --allow-search`는 대기 상태를 만들고 `step PROJECT --allow-codex --allow-search`는 한 단계만 진행합니다. 중단한 연구는 같은 동의 옵션으로 `run`을 다시 실행합니다. `scholar.json`에 단계, 설계, 출처, 응답과 요청 횟수가 남습니다. 연구당 Codex 요청은 최대 10회, 검색 단계는 오류 후 수동 재개를 포함해 최대 2회입니다. `inconclusive`는 근거·실행·검증의 한계로 판단을 유보한 경우이며, `budget_exhausted`는 요청 한도 소진입니다. 두 경우 모두 논문 초안을 발행하지 않습니다.
+
+`verify`는 저장된 응답과 문헌을 사용해 검산과 원고 조립을 다시 수행합니다. 질문, 도구 코드, 단계 기록, `scholar/experiment.py`, `replicate.py`, `results.json` 및 원고·참고문헌을 해당 진행 상태와 대조합니다. 외부 호출과 파일 쓰기는 없습니다. 성공은 기록의 일관성을 뜻합니다. 같은 설계 오류를 공유한 두 구현의 일치, 편향된 검색 표본, 잘못된 해석까지 걸러내지는 못합니다.
 
 ## 자동 연구
 
@@ -298,6 +318,7 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 | --- | --- |
 | 로컬 연구 CLI | Python 3.11 이상과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
 | 선택형 Codex 자율 연구 | 위 환경과 ChatGPT 계정으로 로그인한 Codex CLI, 사용자 전송 승인. 검산은 오프라인 |
+| 문헌 검색부터 초안 작성까지 | Python 3.11 이상, 로그인한 Codex CLI와 공개 학술 검색 접근, 두 가지 전송 승인. 검산은 오프라인 |
 | 대화형 연구·집필 | Claude 또는 Codex와 해당 연구에 필요한 자료에 대한 접근 |
 | 저장소 URL 자료 보존 | 설치된 Git과 대상 GitHub 저장소 읽기 권한; 프로젝트 코드 실행 없음 |
 | 파일 도구 | PC에 설치된 로컬 Python(`PATH`의 `python`, macOS는 `python3`). 3.15 기준으로 개발·테스트하며 3.11 이상 지원. 문서 처리 의존성은 [requirements.txt](requirements.txt) 참조 |

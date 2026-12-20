@@ -1,4 +1,4 @@
 interface:
   display_name: "Think Tank"
-  short_description: "Run numerical studies, verify results and write papers"
-  default_prompt: "Use $think-tank to test my question with a local numerical study, verify the results and explain the evidence and limitations."
+  short_description: "Design studies, test code and draft evidence-based papers"
+  default_prompt: "Use $think-tank to design a study around my question, test the evidence and draft a research paper with its limitations."
