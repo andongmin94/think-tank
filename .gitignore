@@ -7,6 +7,7 @@ __pycache__/
 
 # Preserved local research, historical records, verification and exports
 /.paper-factory/
+/.experiment/
 /output/
 /tmp/
 /.agents/
