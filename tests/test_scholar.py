@@ -119,6 +119,7 @@ def offline(tmp_path, monkeypatch, capsys):
         assert summary["status"] == state["status"] and len(state["steps"]) == summary["step_count"]
         assert summary.get("verified") == (True if command == "verify" else None)
         assert summary.get("training_budget") == state.get("training_budget")
+        assert summary.get("ddp_config") == state.get("ddp_config")
         return state
 
     return project, answers, calls, cli
@@ -941,7 +942,7 @@ def test_v3_request_and_body_limits(offline, monkeypatch):
     assert calls.count("read") == 2
 
 
-def v3_csv(offline, monkeypatch):
+def v3_csv(offline, monkeypatch, *, target_column=False):
     import _scholar_large as large
 
     project, answers, calls, cli = batched_study(offline, monkeypatch, 30)
@@ -962,7 +963,8 @@ def v3_csv(offline, monkeypatch):
                           download_url="https://zenodo.org/api/records/101/files/fixture.csv/content", variables=[]))
 
     def download(meta, target, *args):
-        body = ("a\n" + "".join(f"{i}\n" for i in range(1, 10002))).encode()
+        body = (("a,label\n" + "".join(f"{i},{i % 2}\n" for i in range(1, 10002))) if target_column else
+                ("a\n" + "".join(f"{i}\n" for i in range(1, 10002)))).encode()
         target.write_bytes(body)
         return len(body), hashlib.sha256(body).hexdigest()
 
@@ -1230,6 +1232,31 @@ def test_b6c9372_manifest_replays_without_a_new_training_budget(offline, monkeyp
         assert "code_sha256" in cli("verify", *options, fail=True)
 
 
+@pytest.mark.parametrize("mode", ["v2", "v3", "cpu", "cuda", "extended"])
+def test_pre_ddp_version_replay(offline, monkeypatch, python_runner, mode):
+    project, answers, calls, cli = offline if mode == "v2" else batched_study(offline, monkeypatch, 2)
+    consent = ALLOW if mode == "v2" else [*ALLOW, "--paper-limit", "2"]
+    options = []
+    if mode in ("cpu", "cuda", "extended"):
+        options = ["--python-experiment", "cpu" if mode == "cpu" else "cuda"]
+    if mode == "extended":
+        options.extend(["--training-hours", "2"])
+    state = cli("start", *consent, *options)
+    assert "ddp_config" not in state and not set(study.DDP_SCRIPTS) & state["code_sha256"].keys()
+    del state["state_sha256"]
+    hashes = state["code_sha256"]
+    hashes.update({
+        "scholar.py": "bf85d242e7e87fee53551f6d9a814819e00b88569d55980d78f1ee79706f0264",
+        "_scholar_evidence.py": "388d4844323d2ca5896f1e8a85ac5f8c249042acc4e9f5a5d428960d7d36b109",
+        "_scholar_model.py": "22e789f79c27545dcc7e9ef343d7726c9235961ba88a6786438e6eccb73cb747",
+    })
+    assert study.digest(hashes) == study.PRE_DDP_MANIFESTS[len(hashes)]
+    study.checkpoint(project, state)
+    assert cli("run", *consent, *options)["status"] == "completed"
+    monkeypatch.setattr(study.model, "ask", blocked)
+    assert cli("verify", *options)["code_sha256"] == hashes
+
+
 def test_training_limits_require_explicit_cuda_and_pin_the_runner(offline, python_runner):
     project, answers, calls, cli = offline
     runner, events = python_runner
@@ -1324,6 +1351,202 @@ def test_multi_gpu_timeout_resume_and_cold_verification(offline, monkeypatch, py
     monkeypatch.setattr(study.model, "ask", blocked)
     assert cli("verify", *options) == finished
     assert attempts == [(False, budget), (False, budget), (True, budget)]
+
+
+DDP_CPU = ["--python-experiment", "ddp", "--ddp-device", "cpu", "--ddp-backend", "gloo",
+           "--ddp-nodes", "1", "--ddp-workers", "2", "--training-hours", "1"]
+DDP_CUDA = ["--python-experiment", "ddp", "--ddp-device", "cuda", "--ddp-backend", "gloo",
+            "--ddp-nodes", "2", "--ddp-workers", "2", "--training-hours", "12", "--gpu-ids", "3,1"]
+PEERS = ["--master-addr", "10.23.45.67", "--master-port", "29457", "--allow-ddp-network"]
+
+
+@pytest.fixture
+def distributed(monkeypatch):
+    """Use the real CLI configuration with an in-memory substitute for participating ranks."""
+    calls = []
+    for name in ("preflight", "guide", "compare"):
+        monkeypatch.setattr(study.pyexp, name, blocked)
+
+    ordinary_budget = study.pyexp.training_budget
+
+    def budget(args, device):
+        assert device != "ddp"
+        return ordinary_budget(args, device)
+
+    monkeypatch.setattr(study.pyexp, "training_budget", budget)
+
+    def compare(plan, records, primary, replica, dataset, project, config, *, endpoint=None, verify=False):
+        calls.append((endpoint, verify))
+        assert records and (plan["kind"] == "dataset") == (dataset is not None)
+        spec = study.ddp.parse(primary["code"], dataset is not None)
+        assert spec["evaluation"] == "direct" and plan["metrics"][0]["key"] == study.ddp.metric(spec)
+        world = config["workers"] * config["nodes"]
+        gpus = ["private-gpu"] * world if config["device"] == "cuda" else []
+        runtime = dict(device="ddp", ddp_config=config, world_size=world, python="3.12", torch="test",
+                       seed=42, gpu=gpus[0] if gpus else "", gpus=gpus)
+        hashes = {key: hashlib.sha256(item["code"].encode()).hexdigest()
+                  for key, item in (("experiment", primary), ("replicate", replica))}
+        if replica["code"] == "invalid":
+            runtime.update(gpus=[], gpu="")
+            return dict(passed=False, code_sha256=hashes, errors={"replicate": "Invalid JSON plan"},
+                        values={}, training={}, runtime=runtime)
+        assert study.ddp.parse(replica["code"], dataset is not None) == {**spec, "evaluation": "aggregate"}
+        weights = project / "scholar/model.safetensors"
+        if not verify:
+            weights.parent.mkdir(exist_ok=True)
+            assert not weights.exists()
+            weights.write_bytes(b"DDP fixture weights only")
+        values = {"accuracy": 0.5}
+        return dict(passed=True, errors={}, code_sha256=hashes, runtime=runtime,
+                    training={key: {"steps": 7, "parameters": 24} for key in hashes},
+                    values={key: values for key in hashes}, model_sha256=study.digest_file(weights))
+
+    monkeypatch.setattr(study.ddp, "compare", compare)
+    monkeypatch.setattr(study.ddp, "preflight", lambda config: None)
+    return calls
+
+
+def test_ddp_parser_omits_invalid_endpoint_input(capsys):
+    with pytest.raises(SystemExit) as error:
+        study.main(["verify", "unused", "--python-experiment", "ddp", "--master-port", "malformed-private-port"])
+    out, err = capsys.readouterr()
+    assert error.value.code != 0 and not out and "--master-port" in json.loads(err)["error"]
+    assert "malformed-private-port" not in err
+
+
+def test_ddp_requires_explicit_configuration_and_permissions(offline, distributed, monkeypatch):
+    project, answers, calls, cli = offline
+    flags = [*ALLOW, "--paper-limit", "2"]
+    monkeypatch.setattr(study.ddp, "preflight", blocked)
+    for options in (["--ddp-device", "cpu"], DDP_CPU[:2], DDP_CPU[:-2], DDP_CPU + PEERS, DDP_CPU + ["--gpu-ids", "0,1"],
+                    DDP_CUDA, DDP_CUDA + PEERS[:-1], DDP_CUDA + ["--allow-ddp-network"]):
+        cli("start", *flags, *options, fail=True)
+    cli("start", *ALLOW, *DDP_CPU, fail=True)
+    assert not calls and not distributed and not (project / study.STATE).exists()
+    folder = project / "scholar"
+    folder.mkdir()
+    (folder / "replicate.json").write_bytes(b"existing")
+    assert "replicate.json" in cli("start", *flags, *DDP_CPU, fail=True)
+    assert (folder / "replicate.json").read_bytes() == b"existing"
+
+
+@pytest.mark.parametrize("multi", [False, True])
+def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, multi):
+    if multi:
+        project, answers, calls, cli = v3_csv(offline, monkeypatch, target_column=True)
+        flags = [*DATA, "--paper-limit", "30"]
+        options = DDP_CUDA + PEERS
+    else:
+        project, answers, calls, cli = batched_study(offline, monkeypatch, 2)
+        answers["design"].update(kind="synthetic", method="Synthetic classification with a held-out set.")
+        flags = [*ALLOW, "--paper-limit", "2"]
+        options = DDP_CPU
+    spec = dict(task="classification", features=["a"] if multi else [], target="label" if multi else "",
+                hidden=[16], activation="relu", optimizer="adamw", learning_rate=0.01,
+                batch_size=32, steps=7, checkpoint_every=2)
+    answers["design"].update(method="Held-out classification", metrics=[dict(key="accuracy", label="Accuracy", unit="fraction")])
+    for stage in ("draft", "revise"):
+        answers[stage]["results"] = "Held-out accuracy was {{accuracy}}."
+    answers["experiment"]["code"] = json.dumps({**spec, "evaluation": "direct"})
+    aggregate = json.dumps({**spec, "evaluation": "aggregate"})
+    answers["replicate"]["code"] = "invalid"
+    original, compare = study.model.ask, study.ddp.compare
+
+    def ask(stage, context, folder):
+        prompt = json.dumps(context)
+        assert all(secret not in prompt for secret in ("10.23.45.67", "29457", "gpu_ids", "master_addr"))
+        if stage not in ("query", "read"):
+            assert context["python_experiment"] == "ddp"
+            assert context["ddp"]["world_size"] == (4 if multi else 2)
+        if stage == "replicate" and "previous_implementation" in context:
+            assert "JSON" in context["error"]
+            answers[stage] = {**answers[stage], "code": aggregate}
+        return original(stage, context, folder)
+
+    monkeypatch.setattr(study.model, "ask", ask)
+    state = cli("start", *flags, *options)
+    assert "training_budget" not in state and state["python_experiment"] == "ddp"
+    assert state["ddp_config"] == dict(device="cuda" if multi else "cpu", backend="gloo",
+                                       nodes=2 if multi else 1, workers=2, hours=12 if multi else 1,
+                                       gpu_ids=[3, 1] if multi else [], gpu_memory_percent=85 if multi else 0)
+    for name in (*study.PYTHON_SCRIPTS, "_scholar_training.py", *study.DDP_SCRIPTS):
+        assert state["code_sha256"][name] == study.digest_file(SCRIPTS / name)
+    if multi:
+        def pause(*args, endpoint, verify):
+            assert not verify and endpoint == ("10.23.45.67", 29457)
+            raise ValueError(f"DDP paused {endpoint[0]}:{endpoint[1]}")
+
+        monkeypatch.setattr(study.ddp, "compare", pause)
+        error = cli("run", *flags, *options, fail=True)
+        assert "paused" in error and "10.23.45.67" not in error and "29457" not in error
+        before = (project / study.STATE).read_bytes()
+        assert json.loads(before)["next"] == "check" and "300" in json.loads(before)["phase"]
+        prior = calls.copy()
+        cli("step", *flags, *DDP_CUDA, fail=True)
+        cli("step", *flags, *DDP_CUDA[:-1], "1,3", *PEERS, fail=True)
+        assert (project / study.STATE).read_bytes() == before and calls == prior
+        monkeypatch.setattr(study.ddp, "compare", compare)
+        assert cli("step", *flags, *options)["next"] == "replicate" and calls == prior
+    result = cli("run", *flags, *options)
+    assert result["status"] == "completed"
+    assert calls.count("replicate") == 2
+    folder = project / "scholar"
+    assert not list(folder.glob("*.py")) and not list(folder.glob("*.sql"))
+    assert (folder / "experiment.json").read_text(encoding="utf-8") == answers["experiment"]["code"]
+    assert (folder / "replicate.json").read_text(encoding="utf-8") == aggregate
+    report = json.loads((folder / "results.json").read_bytes())
+    assert report["ddp_config"] == state["ddp_config"] and "training_budget" not in report
+    assert [a["passed"] for a in report["attempts"]] == [False, True]
+    assert report["attempts"][0]["runtime"]["gpus"] == []
+    assert report["attempts"][-1]["model_sha256"] == study.digest_file(folder / "model.safetensors")
+    paper = (folder / "paper.md").read_text(encoding="utf-8")
+    assert f"{4 if multi else 2} ranks" in paper and "replicate.json" in paper
+    assert "| Direct | Aggregate |" in paper and "Local calculations" not in paper
+    assert "Isolated" not in paper and "SQLite" not in paper and "offline" not in paper
+    assert ("--allow-ddp-network" in paper) == multi
+    for path in (project / study.STATE, *folder.iterdir()):
+        body = path.read_bytes()
+        assert b"10.23.45.67" not in body and b'"master_port"' not in body and b'"master_addr"' not in body
+    monkeypatch.setattr(study.model, "ask", blocked)
+    cli("verify", fail=True)
+    if multi:
+        cli("verify", *DDP_CUDA, *PEERS[:-1], fail=True)
+        assert distributed == [(("10.23.45.67", 29457), False)] * 2
+        options = [*DDP_CUDA, "--master-addr", "10.23.45.68", "--master-port", "29458", "--allow-ddp-network"]
+    assert cli("verify", *options) == result
+    assert distributed[-1] == (("10.23.45.68", 29458) if multi else None, True)
+    distributed.clear()
+    (folder / "replicate.json").write_bytes(b"{}")
+    assert "replicate.json" in cli("verify", *options, fail=True)
+    assert not distributed
+
+
+def test_ddp_model_requests_declarative_plans_only(tmp_path, monkeypatch):
+    model = study.model
+    monkeypatch.setattr(model, "_executable", lambda: tmp_path / "test-cli")
+    answers = responses()
+    payload = {"schema_version": 3, "question": "Compare classifiers", "python_experiment": "ddp",
+               "language": "Fixture JSON schema", "ddp": {"world_size": 4}, "dataset": {"sample_rows": []}}
+
+    def simulate(args, **kwargs):
+        if args[1] == "login":
+            return subprocess.CompletedProcess(args, 0, b"ChatGPT")
+        instructions, data = kwargs["input"].decode().split("\n\nDATA\n")
+        assert json.loads(data) == payload
+        assert "JSON" in instructions and "DDP" in instructions
+        for forbidden in ("def experiment", "experiment(data_path", "SQLite", "AppContainer", "TRAINING."):
+            assert forbidden not in instructions
+        if stage in ("experiment", "replicate"):
+            kind = "direct" if stage == "experiment" else "aggregate"
+            assert f"with {kind} evaluation" in instructions and "no executable code" in instructions
+        if stage in ("draft", "review", "revise"):
+            assert "number of ranks" in instructions and "Do not infer speedup" in instructions
+        Path(args[args.index("--output-last-message") + 1]).write_text(json.dumps(answers[stage]), encoding="utf-8")
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr(subprocess, "run", simulate)
+    for stage in ("design", "experiment", "replicate", "draft", "review", "revise"):
+        assert model.ask(stage, payload, tmp_path / "project") == answers[stage]
 
 
 def test_verified_python_rejects_stale_execution_claim_after_numeric_correction():

@@ -134,6 +134,25 @@ for DataParallel with enough samples per batch for all devices, or explicit mode
 TRAINING.devices with the exact layer placement and tensor transfers. Use the same approach in both
 implementations. Never replace a requested multi-GPU run with single-device execution."""
 
+DDP_DESIGN = """Form a testable hypothesis, competing prediction and decision rule using the supplied
+literature. Design a classification or regression study supported by the built-in PyTorch DDP trainer.
+Choose dataset for the supplied public numeric table or synthetic only when the question permits
+simulation. Otherwise choose unsupported with the reason in limitations and empty metrics and evidence.
+Specify all shared JSON settings in method exactly as the language guide requires, including the inputs,
+feature and target selection, network and training parameters. Register exactly one metric, accuracy
+for classification or mse for regression. For synthetic data use features=[] and target="". For CSV
+use exact feature and target column names. State the split, missing-data rule and limits of the comparison.
+Both plans must reproduce the same training protocol. Assign direct evaluation to experiment and aggregate
+evaluation to replicate. Cite relevant passages with distinct source IDs and precise relevance. A title
+alone only supports subject matter. Never precompute results or infer a population from a sample."""
+
+DDP_WRITING = """The built-in PyTorch DDP trainer ran both JSON plans. The plans share the training
+protocol and use direct and aggregate calculations of evaluation metrics. Compare those evaluations.
+Do not describe this as independently written training software. Account for the number of ranks,
+nodes and workers from the supplied DDP settings. The renderer fills in exact counts and commands.
+Respect the limits of one split and seed. Do not infer speedup, elapsed time, memory consumption,
+checkpoint recovery or external reproduction. Exclude host details and all network addresses."""
+
 WRITING = """An automatic renderer supplies the results table, citation markers, bibliography, and
 reproducibility details. Cite each selected evidence source exactly once using its source_id in
 related_work. Put all literature discussion there. Keep title-only discussions about topical relevance
@@ -233,7 +252,19 @@ the matching ID. Select relevant papers, including primary evidence when support
 no body claim. Use at least one verified body passage. Keep each discussion concise.""")
         if stage == "design":
             instructions[1] = instructions[1].replace("1 to 6 pertinent evidence", "1 to 50 pertinent evidence")
-    if device and stage in ("design", "experiment", "replicate"):
+    if device == "ddp":
+        if stage == "design":
+            instructions[1] = DDP_DESIGN + "\n" + DEEP_DESIGN
+        elif stage in ("experiment", "replicate"):
+            evaluation = "direct" if stage == "experiment" else "aggregate"
+            instructions[1] = (f"Return the DDP {stage} plan with {evaluation} evaluation. Put a single JSON object "
+                               "serialized as text in the code field and a brief description in approach. "
+                               "Follow the supplied language guide exactly. Preserve all registered training "
+                               "settings, data selection and metric keys. Supply no executable code, file paths, "
+                               "host addresses, launch instructions or measured answers.")
+        elif stage in ("draft", "review", "revise"):
+            instructions.append(DDP_WRITING)
+    elif device and stage in ("design", "experiment", "replicate"):
         instructions.append("PAPERS provides only id, title, abstract, year and doi for each retrieved record.")
         if stage == "design":
             instructions[1] = instructions[1].replace("No external data or packages.",

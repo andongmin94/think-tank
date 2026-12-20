@@ -8,9 +8,10 @@
 | 논문 수십 편과 공개 데이터를 이용한 연구 | [문헌 검색부터 초안까지](#문헌-검색부터-논문-초안까지) | 본문 인용 위치, 두 구현의 검산 결과, 영문 초안과 참고문헌 |
 | 직접 쓴 Python 실험 또는 PyTorch 학습 | [Windows CPU·CUDA 실행](#windows에서-python-실험과-gpu-학습-선택하기) | 지표와 해시, CUDA 학습 시 모델 가중치 |
 | 여러 GPU에서 장시간 학습 | [학습 설정과 재개](#장시간-학습과-멀티-gpu) | 구현당 최대 168시간, 데이터 병렬 또는 모델 분할, 체크포인트 재개 |
+| 한 대 또는 여러 서버에서 DDP 학습 | [DDP 분산 학습](#ddp-분산-학습) | CPU·GPU 분류와 회귀, 검증된 JSON 설계, 작업자별 분산 학습과 재검산 |
 | 기존 소프트웨어 연구를 논문으로 정리 | [지원 매체와 출력 범위](#지원-매체와-출력-범위) | 11개 매체별 원고 검사와 투고 준비 자료 |
 
-로컬 수치 연구와 직접 작성한 실험은 모델 계정 없이 실행할 수 있습니다. 문헌 조사와 자동 집필은 로그인된 Codex CLI와 자료 전송 동의가 필요합니다. 생성한 Python 코드를 실행하려면 CPU 또는 CUDA를 명시적으로 선택하세요. 외부 투고는 자동으로 진행하지 않습니다.
+로컬 수치 연구와 직접 작성한 실험은 모델 계정 없이 실행할 수 있습니다. 문헌 조사와 자동 집필은 로그인된 Codex CLI와 자료 전송 동의가 필요합니다. 생성한 Python 코드를 실행하려면 CPU 또는 CUDA를 명시적으로 선택하세요. 여러 서버에서 DDP를 실행할 때는 사설망 통신에 별도로 동의해야 합니다. 외부 투고는 자동으로 진행하지 않습니다.
 
 ## 빠른 시작
 
@@ -95,7 +96,7 @@ python scripts/scholar.py verify "../공개 자료"
 
 `run` 대신 `start`를 쓰면 대기 상태를 만들고 `step`은 한 단계만 진행합니다. 재개는 처음과 같은 동의 옵션으로 `run`을 실행합니다. 기존 v1 연구는 `--allow-codex --allow-search`만 사용합니다. `scholar.json`에는 단계, 출처, 본문과 인용 관계, 사용한 데이터 행, 응답과 요청 횟수가 남습니다. 기본 모드의 Codex 요청은 최대 10회, 문헌·데이터 검색 단계는 합쳐서 최대 2회입니다. `inconclusive`는 근거·실행·검증의 한계로 판단을 유보한 경우이며, `budget_exhausted`는 요청 한도 소진입니다. 두 경우 모두 논문 초안을 발행하지 않습니다.
 
-`verify`는 저장된 응답과 문헌을 사용해 검산과 원고 조립을 다시 수행합니다. 질문, 도구 코드, 단계 기록, `scholar/experiment.py`, `replicate.py`, `results.json` 및 원고·참고문헌을 해당 진행 상태와 대조합니다. 외부 호출과 파일 쓰기는 없습니다. 성공은 기록의 일관성을 뜻합니다. 같은 설계 오류를 공유한 두 구현의 일치, 편향된 검색 표본, 잘못된 해석까지 걸러내지는 못합니다.
+`verify`는 저장된 응답과 문헌을 사용해 검산과 원고 조립을 다시 수행합니다. 질문, 도구 코드, 단계 기록, `scholar/experiment.py`, `replicate.py`, `results.json` 및 원고·참고문헌을 해당 진행 상태와 대조합니다. 기본 모드는 외부 호출이나 산출물 변경 없이 검산합니다. 다중 서버 DDP는 검산할 때도 서버끼리 통신합니다. 성공은 기록의 일관성을 뜻합니다. 같은 설계 오류를 공유한 두 구현의 일치, 편향된 검색 표본, 잘못된 해석까지 걸러내지는 못합니다.
 
 ### 수십 편의 문헌과 대용량 CSV로 연구하기
 
@@ -164,7 +165,7 @@ python scripts/scholar.py run "../장기 연구" --paper-limit 10 --allow-codex 
 python scripts/scholar.py verify "../장기 연구" --python-experiment cuda --training-hours 24 --gpu-memory-percent 85 --gpu-ids 0
 ```
 
-- **병렬 방식** · `model = TRAINING.parallelize(model)`은 PyTorch DataParallel로 배치를 나눕니다. 각 GPU에 모델 복제본이 들어가야 합니다. 배치가 모든 GPU에 분배되도록 장치 수의 배수로 넉넉히 지정하세요. 모델 자체를 나누려면 [모델 분할 예제](examples/cuda_model_parallel.py)처럼 `TRAINING.devices`에 있는 로컬 장치에 계층을 직접 배치하고 중간 텐서를 전달하세요. 한 호스트의 격리 프로세스 하나를 사용하며 DDP와 여러 호스트에 걸친 실행은 지원하지 않습니다.
+- **병렬 방식** · `model = TRAINING.parallelize(model)`은 PyTorch DataParallel로 배치를 나눕니다. 각 GPU에 모델 복제본이 들어가야 합니다. 배치가 모든 GPU에 분배되도록 장치 수의 배수로 넉넉히 지정하세요. 모델 자체를 나누려면 [모델 분할 예제](examples/cuda_model_parallel.py)처럼 `TRAINING.devices`에 있는 로컬 장치에 계층을 직접 배치하고 중간 텐서를 전달하세요. 이 방식은 한 호스트의 격리 프로세스 하나를 씁니다. 여러 프로세스나 서버를 활용하려면 [DDP 분산 학습](#ddp-분산-학습)을 선택하세요.
 - **저장** · `TRAINING.restore(model, optimizer)`로 완료한 갱신 횟수(처음엔 0)를 읽습니다. 학습 중 `TRAINING.save(step, model, optimizer)`를 주기적으로 호출하되 재개 후 최소 한 번은 갱신할 수 있도록 마지막 단계 전까지만 저장합니다. 체크포인트는 모델·옵티마이저·기본 난수 상태를 포함해 최대 48 GiB입니다. 학습률 스케줄러나 GradScaler를 쓰면 두 호출에 `scheduler=`나 `scaler=`를 함께 전달하세요.
 - **재개** · Ctrl+C 또는 시간 초과 뒤 코드와 입력을 그대로 두고 **같은 `run` 명령**을 실행하세요. 논문 연구는 `scholar/.training/`, 단독 실행은 결과 폴더 옆 `.<결과 폴더명>.training/`에 구현별 최신 `progress.safetensors` 한 개를 보관하고 완료 후 정리합니다. 저장 이후의 작업은 다시 계산합니다. 저장하지 않은 프로그램은 처음부터 다시 시작합니다. Paper Factory에서는 실행 중 **학습 일시정지**를 누를 수 있습니다.
 - **검산** · 시작·재개·검산은 시간, 메모리 비율, 장치 ID와 순서가 모두 일치해야 합니다. 논문 연구는 `scholar.json`의 `training_budget`과 `scholar/results.json`의 실행별 `runtime`, `training`을 대조하세요. `verify`는 처음부터 다시 학습해 지표와 최종 가중치 해시를 확인합니다. 멀티 GPU 명령은 사용 예시입니다. 아래 Wine 연구는 단일 GPU로 실행했습니다.
@@ -218,6 +219,59 @@ python scripts/python_experiment.py verify area.py "../적분 결과" --device c
 
 `run`에는 아직 없는 결과 폴더를 지정하세요. 직접 만든 CSV 분석 함수라면 두 명령 모두에 `--csv FILE`을 붙여 읽기 전용 입력 한 개(최대 2 GiB)를 제공합니다. `verify`는 같은 스크립트와 입력을 다시 지정해 해시와 실행 환경을 확인하고, 재실행 결과를 `results.json`과 대조합니다. `--device cuda`로 학습한 경우에는 `model.safetensors`의 해시도 대조합니다. 이 검사는 같은 프로그램의 재현성을 확인합니다.
 
+### DDP 분산 학습
+
+한 대의 CPU에서 두 작업자로 시험하거나 여러 서버의 GPU로 같은 신경망을 학습할 수 있습니다. 내장 PyTorch DistributedDataParallel(DDP) 학습기가 검증된 JSON 설계를 읽고 작업자별로 모델 복제본을 학습합니다. 각 장치에 모델이 들어가야 합니다. 합성 자료와 수치형 CSV를 이용해 분류는 정확도(`accuracy`), 회귀는 평균제곱오차(`mse`)로 평가합니다. 네트워크 권한으로 사용자가 작성하거나 모델이 생성한 Python을 실행하지 않습니다.
+
+모든 서버에서 같은 Think Tank 판본과 호환되는 PyTorch를 준비하고, 프로젝트 가상환경의 Python으로 저장소 루트에서 실행하세요. Windows의 전용 환경은 위 `setup_experiments.py`로 준비할 수 있습니다. Linux에서는 Think Tank 루트의 `.venv/`에 PyTorch, NumPy, safetensors가 필요합니다. Linux CUDA 예제는 NCCL 지원 빌드를 사용합니다.
+
+| 필수 옵션 | 선택 기준 |
+| --- | --- |
+| `--ddp-device`, `--ddp-backend` | CPU는 `cpu`와 `gloo`, Windows GPU는 `cuda`와 `gloo`, Linux GPU는 `cuda`와 `nccl` |
+| `--ddp-nodes N`, `--ddp-workers W` | 서버 1~32대, 서버당 작업자 1~32개, 전체 작업자 수(`world_size`)는 N × W로 2~256개 |
+| `--training-hours H` | 학습 한 번에 1~168시간. 실험·검산과 재학습에 각각 시간이 듭니다. |
+
+CUDA는 서버마다 작업자 하나당 GPU 한 장을 사용합니다. Windows의 Gloo는 CPU를 거쳐 통신하고 Linux의 NCCL은 GPU에서 직접 통신합니다. `--gpu-ids`에는 중복 없는 0~31번 장치를 작업자 수만큼 순서대로 지정합니다. 기본값은 0부터 W−1까지입니다. `--gpu-memory-percent`는 각 GPU의 PyTorch 할당 한도로 1~100%, 기본 85%입니다. CPU에서는 두 GPU 옵션을 생략하세요.
+
+#### 한 대에서 CPU로 시험하기
+
+[합성 분류 예제](examples/ddp_classification.json)를 이용합니다. 이 단독 실험에는 문헌 검색이나 Codex 로그인이 필요 없습니다. 한 대에서는 서버 주소·포트·네트워크 동의 옵션을 받지 않습니다.
+
+```sh
+python scripts/ddp_train.py run examples/ddp_classification.json "../DDP CPU" --ddp-device cpu --ddp-backend gloo --ddp-nodes 1 --ddp-workers 2 --training-hours 1
+python scripts/ddp_train.py verify examples/ddp_classification.json "../DDP CPU" --ddp-device cpu --ddp-backend gloo --ddp-nodes 1 --ddp-workers 2 --training-hours 1
+```
+
+CPU·Gloo로 이 합성 예제를 100단계 학습해 확인했습니다. 한 PC에서 작업자 2개를 띄운 경우와 같은 PC에서 루프백으로 주 서버와 참여 서버에 작업자를 하나씩 둔 경우 모두 정확도는 95.609756%였고 모델 해시가 일치했습니다. 단일 서버의 `verify`도 통과했습니다. 물리 서버 여러 대나 GPU 여러 장에서의 성능은 이 실험으로 확인하지 않았습니다.
+
+#### 여러 서버에서 논문 연구하기
+
+**신뢰하는 격리 사설망에서만 사용하세요.** PyTorch 내부 통신에는 자체 인증과 암호화가 없습니다. 주 서버는 검증한 수치형 표와 학습 설계를 참여 서버에 보냅니다. Think Tank는 다른 서버에 자동으로 접속해 작업을 배포하거나 방화벽을 열지 않습니다.
+
+아래는 Linux 서버 두 대에 GPU가 한 장씩 있는 구성의 사용 예입니다. `10.0.0.10`은 주 서버의 사설 IPv4 주소로 바꾸세요. RFC 1918 사설 주소와 같은 호스트에서 모의 실행할 때 쓰는 `127.0.0.1`만 허용합니다. 포트는 1024~65535입니다. 여러 서버를 쓸 때는 `--master-addr`, `--master-port`, `--allow-ddp-network`를 검산을 포함한 매 실행에 명시합니다. 주소와 포트는 연구 기록과 모델 요청에 넣지 않습니다.
+
+**주 서버**에서 연구 폴더를 만들고 실행합니다. 기존 연구 폴더라면 `init`을 생략하세요. 공개 CSV를 쓸 때는 별도로 `--allow-data`를 추가합니다.
+
+```sh
+python scripts/research.py init "../DDP 연구" --question "합성 분류 표본에서 다층 신경망을 학습하고 유보 표본의 정확도를 직접 계산과 집계 계산으로 대조해 줘."
+python scripts/scholar.py run "../DDP 연구" --paper-limit 5 --allow-codex --allow-search --allow-full-text --python-experiment ddp --ddp-device cuda --ddp-backend nccl --ddp-nodes 2 --ddp-workers 1 --training-hours 2 --master-addr 10.0.0.10 --master-port 29500 --allow-ddp-network
+```
+
+**추가 서버**에서는 주 서버가 학습과 검산 단계(`check`)에 도달할 때 아래 명령으로 참여합니다. 참여 대기 시간은 최대 300초입니다. `start` 후 같은 옵션으로 `step`을 호출해 학습 시작 시점을 맞출 수도 있습니다. 추가 서버마다 `--node-rank`를 1부터 N−1까지 서로 다르게 지정하세요. `join`에는 `--python-experiment`를 붙이지 않습니다.
+
+```sh
+python scripts/ddp_train.py join --node-rank 1 --ddp-device cuda --ddp-backend nccl --ddp-nodes 2 --ddp-workers 1 --training-hours 2 --master-addr 10.0.0.10 --master-port 29500 --allow-ddp-network
+```
+
+**재개와 검산** · 한 번의 `join`은 실험과 검산 한 쌍 또는 단독 학습 한 번을 처리합니다. 재개·재시도·검산마다 추가 서버에서 다시 참여하세요. 아래 주 서버 검산은 저장된 자료를 사용하며 Codex와 문헌 검색을 호출하지 않습니다. 서버 간 통신은 다시 필요합니다.
+
+```sh
+python scripts/scholar.py verify "../DDP 연구" --python-experiment ddp --ddp-device cuda --ddp-backend nccl --ddp-nodes 2 --ddp-workers 1 --training-hours 2 --master-addr 10.0.0.10 --master-port 29500 --allow-ddp-network
+```
+
+- 시작·재개·검산에는 같은 학습 설정을 지정합니다. `scholar.json`의 `ddp_config`에 저장된 구성을 확인하세요. 실행 중 `scholar/.training/identity`가 있으면 같은 폴더에 빈 `pause.request` 파일을 만들어 모든 작업자에 중단을 요청합니다. `run`으로 마지막 체크포인트에서 재개하고, `verify`로 처음부터 다시 학습합니다.
+- 논문 연구는 학습 조건을 맞춘 `scholar/experiment.json`과 `scholar/replicate.json`으로 직접 평가와 집계 평가를 대조합니다. `results.json`에는 작업자 수·지표·학습 기록이 남습니다. CPU와 CUDA 모두 `model.safetensors`의 해시를 검증합니다. 같은 학습기의 두 평가가 일치하더라도 다른 데이터에서의 성능이나 분산 가속 효과는 따로 측정해야 합니다.
+
 ### 실습 예시 · 페이지 교체 정책
 
 > 참조열 `1 2 3 4 1 2 5 1 2 3 4 5`의 시작점을 한 칸씩 옮긴 12가지 순환 이동을 비교해 줘. 매번 빈 캐시에서 한 바퀴씩 읽고, FIFO와 LRU 각각에 대해 프레임을 3개에서 4개로 늘리면 페이지 폴트가 증가하는 시작점 수와 최대 차이(4개일 때 − 3개일 때)를 구해 줘. 관련 연구와 이 실험으로 알 수 있는 범위도 설명해 줘.
@@ -232,7 +286,7 @@ v1에서는 초록 4건을 인용했지만 원논문을 놓쳤습니다. v2에�
 
 [UCI 원본](https://archive.ics.uci.edu/dataset/53/iris) 150행으로 계산한 평균 차이(나머지 두 종 − setosa)는 꽃잎 3.442 cm, 꽃받침 1.256 cm였습니다. 자동 실행에서 본문 발췌로 작성한 초안과 별도로 JATS 두 편의 전체 본문 209,908자를 검토했습니다. 원본 CSV 750개 셀도 대조했습니다. [Fisher 논문](https://doi.org/10.1111/j.1469-1809.1936.tb02137.x)의 인쇄 참고문헌처럼 식별자가 없는 자료는 조사 메모에 출처와 함께 남기며, 본문을 확인한 근거로 쓰지 않습니다.
 
-### 이전 기록의 오프라인 검산
+### 이전 기록의 검산
 
 Think Tank 루트에서 `python scripts/scholar.py verify PROJECT`에 원래 연구 폴더를 지정하면 재검산할 수 있습니다. Python 실험은 처음 선택한 `--python-experiment`와 학습 옵션이 필요합니다. 예전 `b6c9372`의 Wine 연구는 17개 스크립트 해시 조합을 확인하며 `--python-experiment cuda`만 추가합니다. v1 호환은 `6d0d153`의 정확한 도구 해시 조합과 재계산 결과가 일치할 때만 적용합니다. 이전 v2 발췌 방식은 `d77d6bc`의 14개 도구 해시가 모두 일치하고 `review_sources`에 `body_mode`가 없는 `completed` 기록만 검산할 수 있습니다. 이때는 당시 모델에 제공한 범위로 인용을 대조합니다. 이 호환 경로로 실행하거나 재개할 수 없습니다.
 
@@ -487,7 +541,8 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 | --- | --- |
 | 로컬 수치 연구 CLI | Python 3.11 이상과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
 | 선택형 Codex 자율 연구 | 위 환경과 ChatGPT 계정으로 로그인한 Codex CLI, 사용자 전송 승인. 검산은 오프라인 |
-| 문헌 검색부터 초안 작성까지 | Python 3.11 이상, 로그인한 Codex CLI, 공개 검색·본문 조사 승인과 선택형 데이터 승인. 검산은 오프라인 |
+| 문헌 검색부터 초안 작성까지 | Python 3.11 이상, 로그인한 Codex CLI, 공개 검색·본문 조사 승인과 선택형 데이터 승인. 검산에는 Codex·문헌 요청이 없습니다. |
+| DDP 분산 학습 | 프로젝트 전용 PyTorch 환경, 지원하는 Gloo 또는 NCCL 백엔드, 다중 서버 구성에는 격리된 사설망 |
 | 직접 작성하거나 생성한 Python 실험 | Windows x64, `uv`, 프로젝트 전용 Python과 패키지. CUDA 학습은 호환되는 NVIDIA GPU와 드라이버 필요 |
 | 대화형 연구·집필 | Claude 또는 Codex와 해당 연구에 필요한 자료에 대한 접근 |
 | 저장소 URL 자료 보존 | 설치된 Git과 대상 GitHub 저장소 읽기 권한; 프로젝트 코드 실행 없음 |

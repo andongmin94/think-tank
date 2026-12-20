@@ -263,7 +263,21 @@ def render(question, records, plan, comparison, article, queries, review=None, d
         raise ValueError("근거 또는 수치 검산이 완료되지 않았습니다.")
     values = comparison["values"]
     verify = "python scripts/scholar.py verify PROJECT"
-    if python_experiment:
+    if python_experiment == "ddp":
+        info = comparison["runtime"]
+        config = info["ddp_config"]
+        nodes, workers = config["nodes"], config["workers"]
+        data_note = ("The built-in trainer prepared a numeric table from the retained CSV. "
+                     "Only a preview was supplied to the model.")
+        runs = "The direct evaluation and the aggregate evaluation used the same training design. "
+        verify += (f" --python-experiment ddp --ddp-device {config['device']} --ddp-backend {config['backend']}"
+                   f" --ddp-nodes {nodes} --ddp-workers {workers} --training-hours {config['hours']}")
+        if config["device"] == "cuda":
+            ids = ",".join(map(str, config["gpu_ids"]))
+            verify += f" --gpu-ids {ids} --gpu-memory-percent {config['gpu_memory_percent']}"
+        if nodes > 1:
+            verify += " --master-addr MASTER_IP --master-port PORT --allow-ddp-network"
+    elif python_experiment:
         engine = "Isolated local Python programs"
         data_note = ("The programs received the full retained CSV (scholar/dataset.csv). "
                      "Only a preview was supplied to the model.")
@@ -318,8 +332,11 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                       f"The retained table contains {sum(dataset['missing_values'].values())} missing cells. "
                       + plain(plan["missing_data"]), "",
                       data_note, ""])
-    lines.extend(["## Results", "", "### Local calculations", "",
-                  "| Metric | Unit | Primary | Independent check |", "| --- | --- | ---: | ---: |"])
+    if python_experiment == "ddp":
+        heading, columns = "Distributed evaluation", "| Metric | Unit | Direct | Aggregate |"
+    else:
+        heading, columns = "Local calculations", "| Metric | Unit | Primary | Independent check |"
+    lines.extend(["## Results", "", f"### {heading}", "", columns, "| --- | --- | ---: | ---: |"])
     for metric in plan["metrics"]:
         key = metric["key"]
         lines.append(f"| {plain(metric['label'])} | {plain(metric['unit'])} | "
@@ -327,7 +344,12 @@ def render(question, records, plan, comparison, article, queries, review=None, d
     if python_experiment:
         info = comparison["runtime"]
         lines.extend(["", f"Python {plain(info['python'])}, PyTorch {plain(info['torch'])}, seed {info['seed']}."])
-        if python_experiment == "cuda":
+        if python_experiment == "ddp":
+            lines.extend(["", f"PyTorch DistributedDataParallel used {info['world_size']} ranks "
+                          f"(nodes × workers per node = {nodes} × {workers}) on {config['device'].upper()} "
+                          f"with {config['backend'].upper()}. The time limit was {config['hours']} h per run.",
+                          "Rank count alone cannot establish parallel speedup.", ""])
+        if python_experiment in ("cuda", "ddp"):
             if budget := info.get("training_budget"):
                 devices = ",".join(str(index) for index in budget["gpu_ids"])
                 hours, percent = budget["hours"], budget["gpu_memory_percent"]
@@ -349,15 +371,27 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                   "## Discussion", "", prose(article["discussion"]), "", "## Limitations", "",
                   prose(article["limitations"]), "", "Agreement can miss a shared design error. "
                   "The retrieved sample does not establish comprehensive coverage.", "",
-                  "## Conclusion", "", prose(article["conclusion"]), "", "## Reproducibility and assistance", "",
-                  "Codex proposed the design, generated the two implementations in separate contexts, "
-                  "and drafted and reviewed this text. The second implementation was written without the first "
-                  f"program or its outputs. {engine} produced the measurements. The review was automated. "
-                  "Scientific and author approval remain pending.", "",
-                  "The accompanying scholar.json retains the design, evidence locations and review. "
-                  f"Use {verify} from the matching Think Tank checkout "
-                  "to replay both programs and check results.json, the draft and bibliography offline.", "",
-                  "## References", ""])
+                  "## Conclusion", "", prose(article["conclusion"]), "", "## Reproducibility and assistance", ""])
+    if python_experiment == "ddp":
+        lines.extend(["Codex proposed the design and two JSON plans in separate contexts and drafted and reviewed "
+                      "this text. The built-in PyTorch trainer ran scholar/experiment.json and scholar/replicate.json. "
+                      "They share a training implementation. Scientific and author approval remain pending.", "",
+                      f"Use `{verify}` with the matching Think Tank version to retrain from scratch and compare "
+                      "the metrics, weight hash, draft and bibliography. Verification uses the saved study records "
+                      "without model or literature requests.", ""])
+        if nodes > 1:
+            lines.extend(["Replace MASTER_IP and PORT at execution time on a trusted isolated private network. "
+                          "Start a fresh ddp_train.py join on each additional node for this comparison. "
+                          "Peer communication has no built-in authentication or encryption.", ""])
+    else:
+        lines.extend(["Codex proposed the design, generated the two implementations in separate contexts, "
+                      "and drafted and reviewed this text. The second implementation was written without the first "
+                      f"program or its outputs. {engine} produced the measurements. The review was automated. "
+                      "Scientific and author approval remain pending.", "",
+                      "The accompanying scholar.json retains the design, evidence locations and review. "
+                      f"Use {verify} from the matching Think Tank checkout "
+                      "to replay both programs and check results.json, the draft and bibliography offline.", ""])
+    lines.extend(["## References", ""])
     entries = sources.bibtex(records, limit=50 if (review or {}).get("body_mode") == "batched" else 10).strip().split("\n\n")
     selected = []
     for row, entry in zip(records, entries, strict=True):

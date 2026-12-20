@@ -12,6 +12,7 @@ from _publication_files import digest_file, ensure_unlinked
 from autoresearch import digest, lock_project, write_atomic
 import research
 import _scholar_data as data
+import _scholar_ddp as ddp
 import _scholar_evidence as evidence
 import _scholar_reading as reading
 import _scholar_model as model
@@ -46,6 +47,14 @@ NON_PYTHON_MANIFESTS = {
 # The 17-file Python manifest in b6c9372 predates configurable training.
 PYTHON_MANIFEST = "70f0111a7aa0fc7a1f222459909f6453cef40d9728e62b3de62c680bcf56c9b1"
 PYTHON_SCRIPTS = ("_scholar_python.py", "_scholar_sandbox.py")
+DDP_SCRIPTS = ("_scholar_ddp.py", "ddp_train.py")
+# Exact manifests in 39d4426 for v2, v3, standard Python and extended CUDA.
+PRE_DDP_MANIFESTS = {
+    14: "fcb9be7d2de07394bc9418eb0b282c3f62c15f256e9102dc9d3aa712b0c18ebf",
+    15: "f2955d0c9442d39855baaf376ca9429d8d6174a27833b895ac1d9a957e719388",
+    17: "7f54beed4d9f145d6207ce307f965591e1f4cef8bf15a6e43192cce164b96bef",
+    18: "9242f4bf075e974513ef7215c398c88b82cd3ddb1a0c96bdf90eca2fc74681fa",
+}
 FULL_TEXT_NOTICE = ("새 연구의 --allow-full-text는 Europe PMC·PMC와 arXiv의 공개 본문을 조사하고 "
                     "설계·검토 시 Codex에 본문 전체(최대 2편, 절 텍스트 합계 280,000자)를 전송합니다. "
                     "초안 작성·교정에는 채택한 인용과 주변 문맥만 보냅니다.")
@@ -59,13 +68,15 @@ PHASE = {"read": "논문 본문 검토", "dataset": "공개 데이터 탐색과 
 
 
 def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=None, python_experiment=None,
-            training_budget=None):
+            training_budget=None, ddp_config=None):
     if len(question) > 2000:
         raise ValueError("연구 질문을 2,000자 이내로 줄여 주세요.")
     if type(version) is not int or version not in (1, 2, 3) or type(allow_data) is not bool:
         raise ValueError("지원하지 않는 연구 버전 또는 데이터 설정입니다.")
-    if python_experiment is not None and (version != 3 or python_experiment not in ("cpu", "cuda")):
-        raise ValueError("격리 Python 실행은 --paper-limit N과 --python-experiment cpu 또는 cuda를 함께 선택하세요.")
+    if python_experiment is not None and (version != 3 or python_experiment not in ("cpu", "cuda", "ddp")):
+        raise ValueError("실험 모드는 --paper-limit N과 --python-experiment cpu, cuda 또는 ddp를 함께 선택하세요.")
+    if (python_experiment == "ddp") != (ddp_config is not None):
+        raise ValueError("DDP 연구에는 명시적인 분산 학습 설정이 필요합니다.")
     if training_budget is not None and python_experiment != "cuda":
         raise ValueError("확장 학습은 --python-experiment cuda에서만 사용할 수 있습니다.")
     state = {"schema_version": version, "question": question, "status": "running", "phase": PHASE["query"],
@@ -90,7 +101,10 @@ def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=N
             if python_experiment:
                 state["python_experiment"] = python_experiment
                 scripts = PYTHON_SCRIPTS
-                if training_budget is not None:
+                if ddp_config is not None:
+                    state["ddp_config"] = ddp_config
+                    scripts += ("_scholar_training.py", *DDP_SCRIPTS)
+                elif training_budget is not None:
                     state["training_budget"] = training_budget
                     scripts += ("_scholar_training.py",)
                 for name in scripts:
@@ -151,7 +165,11 @@ def context(state):
     device = state.get("python_experiment")
     if device:
         payload["python_experiment"] = device
-        if budget := state.get("training_budget"):
+        if device == "ddp":
+            config = state["ddp_config"]
+            payload["ddp"] = {k: config[k] for k in ("device", "backend", "nodes", "workers", "hours")}
+            payload["ddp"]["world_size"] = config["nodes"] * config["workers"]
+        elif budget := state.get("training_budget"):
             # Share limits and logical device count, never physical IDs or machine details.
             payload["training_limits"] = {"hours_per_implementation": budget["hours"],
                                           "gpu_memory_percent": budget["gpu_memory_percent"],
@@ -167,7 +185,9 @@ def context(state):
     design = latest(state, "design")
     if key in ("design", "experiment", "replicate"):
         guide = runtime.GUIDE
-        if device:
+        if device == "ddp":
+            guide = ddp.guide(state["ddp_config"])
+        elif device:
             guide = pyexp.guide(device, budget=state.get("training_budget"))
         elif batched and "dataset" in payload:
             import _scholar_large as large
@@ -183,7 +203,10 @@ def context(state):
             if previous := latest(state, key):
                 check = latest(state, "check")
                 error = check["errors"][key]
-                if device:
+                if device == "ddp":
+                    error = ("Correct the JSON plan against the supplied schema. Match the exact registered "
+                             "training settings and metrics and use the assigned evaluation method.")
+                elif device:
                     # Runner diagnostics can contain machine details or non-preview data.
                     error = ("Check metric agreement and exact reproducibility against the registered design."
                              if len(check["values"]) == 2 else
@@ -214,6 +237,8 @@ def article_issue(state, article):
             if re.search(r"\b(?:programs?|implementations?|scripts?|code)\s+"
                          r"(?:(?:as|are|is|was|were|remain|remained)\s+)?(?:unexecuted|not (?:run|executed))\b",
                          article[field], re.I):
+                if state["python_experiment"] == "ddp":
+                    return "The built-in DDP trainer ran both JSON plans and verified the evaluation metrics."
                 return ("The two programs ran locally and their measured metrics agreed. Correct the stale "
                         "pre-execution description throughout the article, including the abstract and conclusion. "
                         "Distinguish local verification from external replication.")
@@ -224,6 +249,11 @@ def design_issue(state, design):
     issue = evidence.check_design(design, state["sources"], state.get("review_sources"), state.get("dataset"))
     if issue or state["schema_version"] != 3:
         return issue
+    if state.get("python_experiment") == "ddp":
+        if design["kind"] not in ("dataset", "synthetic"):
+            return "DDP mode requires a supported numeric dataset or synthetic classification or regression design."
+        if len(design["metrics"]) != 1 or design["metrics"][0]["key"] not in ("accuracy", "mse"):
+            return "Register exactly one DDP metric, accuracy for classification or mse for regression."
     quotes = {n["source_id"]: n["quote"] for n in read_notes(state) if n["quote"]}
     selected = [e for e in design["evidence"] if e["field"] == "full_text"]
     if not selected or any(quotes.get(e["source_id"]) != e["quote"].strip() for e in selected):
@@ -258,6 +288,13 @@ def checked_notes(state, response):
 
 
 def phase(state, key):
+    if state.get("python_experiment") == "ddp":
+        if key in ("experiment", "replicate"):
+            return "DDP 실험 JSON 작성" if key == "experiment" else "DDP 검산 JSON 작성"
+        if key == "check":
+            config = state["ddp_config"]
+            wait = ", 추가 서버 참여 대기 최대 300초" if config["nodes"] > 1 else ""
+            return f"DDP 학습과 검산 (노드 {config['nodes']}대 × 작업자 {config['workers']}개{wait})"
     if key == "check" and state.get("python_experiment"):
         if budget := state.get("training_budget"):
             return f"CUDA 학습과 검산 (GPU {len(budget['gpu_ids'])}개, 구현당 최대 {budget['hours']}시간)"
@@ -265,8 +302,8 @@ def phase(state, key):
     return PHASE[key]
 
 
-def advance(state, response=None, *, project=None, verify=False):
-    """One deterministic transition. No external requests, even during replay."""
+def advance(state, response=None, *, project=None, verify=False, endpoint=None):
+    """Replay uses recorded responses. Only an explicit DDP endpoint enables peer communication."""
     key = state["next"]
     batched = state["schema_version"] == 3
     deep = state["schema_version"] >= 2
@@ -360,7 +397,18 @@ def advance(state, response=None, *, project=None, verify=False):
         following = "replicate" if key == "experiment" and need_replica else "check"
     elif key == "check":
         inputs = (latest(state, "design"), state["sources"], latest(state, "experiment"), latest(state, "replicate"))
-        if device := state.get("python_experiment"):
+        device = state.get("python_experiment")
+        if device == "ddp":
+            config = state["ddp_config"]
+            result = ddp.compare(*inputs, state["dataset"], project, config, endpoint=endpoint, verify=verify)
+            ranks = config["nodes"] * config["workers"]
+            if result["passed"]:
+                info = result["runtime"]
+                if (info["device"] != "ddp" or info["ddp_config"] != config or info["world_size"] != ranks
+                        or len(info["gpus"]) != (ranks if config["device"] == "cuda" else 0)):
+                    raise ValueError("실행한 DDP 작업자와 승인한 구성이 다릅니다.")
+            measured = f"DDP 작업자 {ranks}개의 직접 평가와 집계 평가를 대조했습니다. "
+        elif device:
             budget = state.get("training_budget")
             result = pyexp.compare(*inputs, state["dataset"], project, device, verify=verify, budget=budget)
             if budget and (result["runtime"].get("training_budget") != budget
@@ -435,15 +483,18 @@ def outputs(state):
     device = state.get("python_experiment")
     if device:
         result["python_experiment"] = device
-        if "training_budget" in state:
-            result["training_budget"] = state["training_budget"]
+        for key in ("training_budget", "ddp_config"):
+            if key in state:
+                result[key] = state[key]
     if state.get("dataset") is not None:
         result.update(dataset_sha256=state["dataset"]["sha256"], download_sha256=state["dataset"]["download_sha256"],
                       row_count=state["dataset"]["row_count"],
                       missing_data=plan["missing_data"])
     files["results.json"] = research.serialize(result)
     if result["verified"]:
-        extension = ".sql" if not device and state["schema_version"] == 3 and state["dataset"] is not None else ".py"
+        extension = ".json" if device == "ddp" else ".py"
+        if not device and state["schema_version"] == 3 and state["dataset"] is not None:
+            extension = ".sql"
         for key in ("experiment", "replicate"):
             files[key + extension] = latest(state, key)["code"]
     if state["status"] == "completed":
@@ -455,11 +506,13 @@ def outputs(state):
     return {name: text.encode("utf-8") for name, text in files.items()}
 
 
-def check_files(project, expected, *, publish=(), batched=False):
+def check_files(project, expected, *, publish=(), batched=False, distributed=False):
     folder = project / "scholar"
     if folder.exists() and not folder.is_dir():
         raise ValueError("scholar 경로에 폴더가 아닌 파일이 있습니다.")
     extra = ("experiment.sql", "replicate.sql") if batched else ()
+    if distributed:
+        extra += ("experiment.json", "replicate.json")
     for name in ARTIFACTS + extra:
         path = folder / name
         ensure_unlinked(path)
@@ -495,13 +548,14 @@ def save(project, state, *, new=False):
     if pending:
         state["pending"] = pending
     checkpoint(project, state, new=new)
-    check_files(project, files, publish=pending, batched=state["schema_version"] == 3)
+    check_files(project, files, publish=pending, batched=state["schema_version"] == 3,
+                distributed=state.get("python_experiment") == "ddp")
     if pending:
         del state["pending"]
         checkpoint(project, state)
 
 
-def replay(state, base, project):
+def replay(state, base, project, *, endpoint=None):
     """Reconstruct the decisions from recorded answers and recompute all comparison attempts."""
     for saved in state["steps"]:
         key = base["next"]
@@ -519,7 +573,7 @@ def replay(state, base, project):
             response = response.get("rejected") or {"notes": [
                 {"source_id": n["source_id"], "summary": n["summary"], "quote": n.get("rejected_quote", n["quote"])}
                 for n in response["notes"]]}
-        advance(base, response, project=project, verify=True)
+        advance(base, response, project=project, verify=True, endpoint=endpoint)
         if base["steps"][-1] != saved:
             raise ValueError(f"{saved['index']}단계 재계산 결과가 일치하지 않습니다.")
     for key in ("codex_requests", "search_requests", "started_at", "python", "platform", "artifacts"):
@@ -539,30 +593,38 @@ def prepare_python(project, state, *, new=False):
     expected = (latest(state, "check") or {}).get("model_sha256")
     if expected and (not path.is_file() or digest_file(path) != expected):
         raise ValueError("scholar/model.safetensors가 없거나 해시가 일치하지 않습니다.")
-    pyexp.preflight(state["python_experiment"], budget=state.get("training_budget"))
+    if state["python_experiment"] == "ddp":
+        ddp.preflight(state["ddp_config"])
+    else:
+        pyexp.preflight(state["python_experiment"], budget=state.get("training_budget"))
 
 
-def load(project, question, args):
+def load(project, question, args, *, endpoint=None):
     verify = args.command == "verify"
     state = json.loads((project / STATE).read_text(encoding="utf-8"))
     if not isinstance(state, dict) or state.pop("state_sha256", None) != state_digest(state):
         raise ValueError("scholar.json이 손상되었거나 변경되었습니다.")
     device = args.python_experiment
     if ("python_experiment" in state) != bool(device) or state.get("python_experiment") != device:
-        raise ValueError("저장된 연구와 같은 --python-experiment cpu 또는 cuda를 명시하세요. 일반 연구에는 생략하세요.")
+        raise ValueError("저장된 연구와 같은 --python-experiment cpu, cuda 또는 ddp를 명시하세요. 일반 연구에는 생략하세요.")
+    if ("ddp_config" in state) != (args.ddp_config is not None) or digest(state.get("ddp_config")) != digest(args.ddp_config):
+        raise ValueError("시작할 때와 같은 DDP 장치·백엔드·노드·작업자·학습 시간·GPU 설정을 명시하세요.")
     budget = args.training_budget
     if ("training_budget" in state) != (budget is not None) or digest(state.get("training_budget")) != digest(budget):
         raise ValueError("시작할 때와 같은 --training-hours, --gpu-memory-percent, --gpu-ids 순서와 값을 사용하세요.")
     base = initial(question, version=state["schema_version"], allow_data=state.get("allow_data", False),
                    legacy=state["code_sha256"], paper_limit=state.get("paper_limit"), python_experiment=device,
-                   training_budget=budget)
+                   training_budget=budget, ddp_config=args.ddp_config)
     batched = state["schema_version"] == 3
     if not verify and args.paper_limit is not None and (not batched or args.paper_limit != state["paper_limit"]):
         raise ValueError("기존 연구의 전문 한도는 바꿀 수 없습니다.")
     compatible = False
     manifest = digest(state["code_sha256"])
-    if ((not device and manifest in NON_PYTHON_MANIFESTS.get(state["schema_version"], ()))
-            or (device and budget is None and manifest == PYTHON_MANIFEST)):
+    if device != "ddp" and manifest == PRE_DDP_MANIFESTS.get(len(base["code_sha256"])):
+        for name in ("scholar.py", "_scholar_model.py", "_scholar_evidence.py"):
+            base["code_sha256"][name] = state["code_sha256"][name]
+    elif ((not device and manifest in NON_PYTHON_MANIFESTS.get(state["schema_version"], ()))
+          or (device in ("cpu", "cuda") and budget is None and manifest == PYTHON_MANIFEST)):
         changed = PYTHON_SCRIPTS if device else ("_scholar_reading.py",)
         for name in ("scholar.py", "_scholar_model.py", "_scholar_evidence.py", *changed):
             base["code_sha256"][name] = state["code_sha256"][name]
@@ -613,17 +675,17 @@ def load(project, question, args):
     if {k: hashlib.sha256(v).hexdigest() for k, v in files.items()} != state["artifacts"]:
         raise ValueError("산출물 해시가 기록과 일치하지 않습니다.")
     pending = state.pop("pending", [])
-    check_files(project, files, publish=pending, batched=batched)
+    check_files(project, files, publish=pending, batched=batched, distributed=device == "ddp")
     if device:
         prepare_python(project, state)
         if verify:
-            replay(state, base, project)
+            replay(state, base, project, endpoint=endpoint)
     if pending:
         checkpoint(project, state)
     return state, bool(pending)
 
 
-def one_step(project, state):
+def one_step(project, state, *, endpoint=None):
     if state["status"] != "running":
         raise ValueError("이미 종료된 연구입니다. verify로 기록을 확인하세요.")
     if exhausted(state):
@@ -661,13 +723,13 @@ def one_step(project, state):
                         state["dataset"] = table
                 except ValueError as exc:
                     response = {"error": str(exc)[:500] or "자료를 확보하지 못했습니다."}
-        advance(state, response, project=project)
+        advance(state, response, project=project, endpoint=endpoint)
         if exhausted(state):
             stop_for_budget(state)
     save(project, state)
 
 
-def execute(project, args):
+def execute(project, args, *, endpoint=None):
     verify = args.command == "verify"
     if not verify and not (args.allow_codex and args.allow_search):
         raise ValueError("질문·공개 근거·생성 자료의 Codex 전송과 OpenAlex·Crossref 검색에 동의할 때만 "
@@ -676,32 +738,32 @@ def execute(project, args):
                          "질문에서 민감한 정보는 빼세요.")
     question = research.read_project(project / "research.json")["question"]
     exists = (project / STATE).exists()
+    recovered = False
     if args.command == "start" or (args.command == "run" and not exists):
         if exists:
             raise ValueError("기존 scholar.json을 덮어쓰지 않습니다. run으로 재개하거나 verify로 검산하세요.")
         batched = args.paper_limit is not None
         if not args.allow_full_text:
             raise ValueError(BATCH_NOTICE if batched else FULL_TEXT_NOTICE)
-        check_files(project, {}, batched=batched)
+        check_files(project, {}, batched=batched, distributed=args.python_experiment == "ddp")
         if batched:
             dataset_path = project / "scholar" / "dataset.csv"
             ensure_unlinked(dataset_path)
             if dataset_path.exists():
                 raise ValueError("기존 scholar/dataset.csv를 덮어쓰지 않습니다.")
         base = initial(question, version=3 if batched else 2, allow_data=args.allow_data, paper_limit=args.paper_limit,
-                       python_experiment=args.python_experiment, training_budget=args.training_budget)
+                       python_experiment=args.python_experiment, training_budget=args.training_budget,
+                       ddp_config=args.ddp_config)
         if args.python_experiment:
             prepare_python(project, base, new=True)
         state = {**base, "started_at": datetime.now(timezone.utc).isoformat(),
                  "python": sys.version.split()[0], "platform": sys.platform}
         save(project, state, new=True)
     else:
-        state, recovered = load(project, question, args)
-        if recovered and state["status"] != "running":
-            return {"status": state["status"], "step_count": len(state["steps"]), "file": str(project / STATE)}
-    if args.command in ("run", "step"):
+        state, recovered = load(project, question, args, endpoint=endpoint)
+    if args.command in ("run", "step") and not (recovered and state["status"] != "running"):
         while True:
-            one_step(project, state)
+            one_step(project, state, endpoint=endpoint)
             if args.command == "step" or state["status"] != "running":
                 break
     result = {"status": state["status"], "step_count": len(state["steps"]), "file": str(project / STATE)}
@@ -711,8 +773,9 @@ def execute(project, args):
                       codex_requests=state["codex_requests"], max_requests=state["max_requests"])
     if args.python_experiment:
         result["python_experiment"] = args.python_experiment
-        if args.training_budget:
-            result["training_budget"] = args.training_budget
+        for key in ("training_budget", "ddp_config"):
+            if key in state:
+                result[key] = state[key]
     if verify:
         result["verified"] = True
     return result
@@ -720,6 +783,8 @@ def execute(project, args):
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
+        if "--master-port" in message or "--master-addr" in message:
+            message = "DDP 접속 옵션을 확인하세요. --master-addr는 사설 IPv4, --master-port는 1024~65535 정수입니다."
         self.exit(2, json.dumps({"error": message}) + "\n")
 
 
@@ -729,10 +794,12 @@ def main(argv=None):
     for name in ("start", "step", "run", "verify"):
         cmd = commands.add_parser(name, allow_abbrev=False)
         cmd.add_argument("project", type=Path)
-        cmd.add_argument("--python-experiment", choices=("cpu", "cuda"),
-                         help="Authorize isolated generated Python on Windows for this v3 study. "
-                              "Repeat this choice on resume and offline verify, which reruns the programs.")
+        cmd.add_argument("--python-experiment", choices=("cpu", "cuda", "ddp"),
+                         help="Select isolated Windows Python (cpu/cuda) or built-in PyTorch DDP (JSON plans). "
+                              "Repeat the full configuration on resume and verification. Multi-node DDP requires "
+                              "fresh consent to communicate on a trusted private network, including on verify.")
         pyexp.add_training_args(cmd)
+        ddp.add_args(cmd)
         if name != "verify":
             cmd.add_argument("--allow-codex", action="store_true", help="Share this question and study outputs with Codex")
             cmd.add_argument("--allow-search", action="store_true", help="Send search terms to OpenAlex and Crossref")
@@ -746,14 +813,20 @@ def main(argv=None):
     args = parser.parse_args(argv)
     project = args.project.absolute()
     try:
-        args.training_budget = pyexp.training_budget(args, args.python_experiment)
+        device = args.python_experiment
+        args.ddp_config, endpoint = ddp.configure(args, device)
+        args.training_budget = None if device == "ddp" else pyexp.training_budget(args, device)
         for filename in ("research.json", STATE, "scholar"):
             ensure_unlinked(project / filename)
         with (project / "research.json").open("rb") as guard:
             lock_project(guard)
-            result = execute(project, args)
+            result = execute(project, args, endpoint=endpoint)
     except (OSError, ValueError, KeyError, IndexError, TypeError, ArithmeticError, RecursionError) as exc:
-        sys.stderr.write(json.dumps({"error": str(exc)}) + "\n")
+        message = str(exc)
+        for value in (args.master_addr, args.master_port):
+            if value is not None and str(value):
+                message = message.replace(str(value), "[비공개]")
+        sys.stderr.write(json.dumps({"error": message}) + "\n")
         return 2
     print(json.dumps(result))
     return 0
