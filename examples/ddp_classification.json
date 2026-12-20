@@ -1,0 +1,16 @@
+{
+  "task": "classification",
+  "features": [],
+  "target": "",
+  "hidden": [
+    64,
+    32
+  ],
+  "activation": "relu",
+  "optimizer": "adamw",
+  "learning_rate": 0.01,
+  "batch_size": 32,
+  "steps": 100,
+  "checkpoint_every": 25,
+  "evaluation": "direct"
+}

@@ -223,7 +223,7 @@ python scripts/python_experiment.py verify area.py "../적분 결과" --device c
 
 한 대의 CPU에서 두 작업자로 시험하거나 여러 서버의 GPU로 같은 신경망을 학습할 수 있습니다. 내장 PyTorch DistributedDataParallel(DDP) 학습기가 검증된 JSON 설계를 읽고 작업자별로 모델 복제본을 학습합니다. 각 장치에 모델이 들어가야 합니다. 합성 자료와 수치형 CSV를 이용해 분류는 정확도(`accuracy`), 회귀는 평균제곱오차(`mse`)로 평가합니다. 네트워크 권한으로 사용자가 작성하거나 모델이 생성한 Python을 실행하지 않습니다.
 
-모든 서버에서 같은 Think Tank 판본과 호환되는 PyTorch를 준비하고, 프로젝트 가상환경의 Python으로 저장소 루트에서 실행하세요. Windows의 전용 환경은 위 `setup_experiments.py`로 준비할 수 있습니다. Linux에서는 Think Tank 루트의 `.venv/`에 PyTorch, NumPy, safetensors가 필요합니다. Linux CUDA 예제는 NCCL 지원 빌드를 사용합니다.
+모든 서버에 같은 Think Tank 판본과 동일한 Python·PyTorch·NumPy 버전을 준비합니다. 각 저장소 루트에서 명령을 실행하세요. Windows에서는 위 `setup_experiments.py`로 준비한 전용 환경을 사용합니다. Linux에서는 프로젝트 `.venv/`에 PyTorch, NumPy, safetensors가 필요합니다. 아래 GPU 예제는 NCCL을 지원하는 Linux용 PyTorch 빌드를 사용합니다.
 
 | 필수 옵션 | 선택 기준 |
 | --- | --- |
@@ -242,11 +242,38 @@ python scripts/ddp_train.py run examples/ddp_classification.json "../DDP CPU" --
 python scripts/ddp_train.py verify examples/ddp_classification.json "../DDP CPU" --ddp-device cpu --ddp-backend gloo --ddp-nodes 1 --ddp-workers 2 --training-hours 1
 ```
 
-CPU·Gloo로 이 합성 예제를 100단계 학습해 확인했습니다. 한 PC에서 작업자 2개를 띄운 경우와 같은 PC에서 루프백으로 주 서버와 참여 서버에 작업자를 하나씩 둔 경우 모두 정확도는 95.609756%였고 모델 해시가 일치했습니다. 단일 서버의 `verify`도 통과했습니다. 물리 서버 여러 대나 GPU 여러 장에서의 성능은 이 실험으로 확인하지 않았습니다.
+**확인한 결과** · 한 PC에서 CPU·Gloo 합성 분류를 100단계 학습했습니다. 같은 수의 작업자를 단일 서버와 두 루프백 서버에 배치해 비교했습니다.
+
+| 전체 작업자 수 | 단일 서버 | 루프백 주 서버 + 참여 서버 | 평가 정확도 | 두 배치의 모델 SHA-256 |
+| --- | --- | --- | --- | --- |
+| 2 | 2개 | 1개 + 1개 | 95.61% | 일치 |
+| 4 | 4개 | 2개 + 2개 | 95.24% | 일치 |
+
+회귀 CSV에서는 두 서버 역할을 중간에 멈추고 새 포트로 재참여해 700단계를 마쳤습니다. 처음부터 재학습해 같은 결과와 모델 해시를 확인했습니다. 전용 PyTorch 환경과 `pytest`가 있으면 `THINK_TANK_TEST_DDP=1`을 설정하고 `python -m pytest -q tests/test_ddp.py`로 로컬 학습, 루프백 중단·재개, 가중치 변조 검사를 실행할 수 있습니다.
+
+Windows CUDA·Gloo도 루프백 작업자 2개로 100단계 학습과 재검산을 통과했습니다. RTX 3090 Ti 한 장을 공유한 시험입니다. 물리 서버 여러 대, GPU 여러 장, Linux CUDA·NCCL에서의 동작과 속도는 별도 검증이 필요합니다.
+
+<details>
+<summary>내 CSV에 맞게 학습 설계 바꾸기</summary>
+
+예제 JSON에서 `features`를 수치형 입력 열 이름 배열로, `target`을 별도 목표 열 이름으로 바꾸고 `run`과 `verify`에 각각 `--csv "경로/데이터.csv"`를 추가합니다. 주 서버에만 파일이 필요합니다. 단독 학습 결과 폴더에는 `results.json`과 `model.safetensors`가 남습니다. 검산에는 원래 설계와 CSV가 필요합니다.
+
+| 설계 항목 | 허용값과 의미 |
+| --- | --- |
+| `task`, `evaluation` | `classification`은 정확도, `regression`은 평균제곱오차를 계산합니다. 논문 연구에서는 직접 계산(`direct`)과 집계 계산(`aggregate`)을 각각 재학습해 대조합니다. |
+| `hidden`, `activation` | 은닉층 1~32개의 너비를 배열로 지정합니다. 각 너비는 1~65,536이고 활성화 함수는 `relu`, `gelu`, `tanh`입니다. |
+| `optimizer`, `learning_rate` | `adamw` 또는 `sgd`와 0보다 크고 1 이하인 학습률을 사용합니다. |
+| `batch_size`, `steps`, `checkpoint_every` | 작업자당 배치 크기는 1~65,536이며 가장 작은 훈련 분할의 행 수로 제한됩니다. 총 1~10,000,000단계로 설정하고 저장 간격은 1부터 총 단계 수까지 지정합니다. |
+
+UTF-8 CSV의 첫 행에는 열 이름이 있어야 합니다. 선택 열에 빈 값이나 결측 기호가 있는 행을 제외한 뒤 0번째부터 다섯 행마다 한 행씩 평가에 사용합니다. 훈련 행으로만 입력 평균과 표준편차를 구합니다. 작업자마다 겹치지 않는 행을 받아 섞어서 학습합니다. 시간순 데이터나 같은 대상의 반복 측정에는 이 분할이 적합한지 먼저 확인하세요.
+
+주 서버에서 CSV(최대 2 GiB)를 읽어 선택한 열의 수치 표(최대 8 GiB)와 분할을 메모리에 구성합니다. 모델 가중치는 최대 32 GiB, 체크포인트는 최적화 상태를 포함해 최대 48 GiB입니다. 데이터와 모델 크기에 맞는 메모리·디스크 여유가 필요합니다.
+
+</details>
 
 #### 여러 서버에서 논문 연구하기
 
-**신뢰하는 격리 사설망에서만 사용하세요.** PyTorch 내부 통신에는 자체 인증과 암호화가 없습니다. 주 서버는 검증한 수치형 표와 학습 설계를 참여 서버에 보냅니다. Think Tank는 다른 서버에 자동으로 접속해 작업을 배포하거나 방화벽을 열지 않습니다.
+**신뢰하는 격리 사설망에서만 사용하세요.** [PyTorch 분산 통신](https://github.com/pytorch/pytorch/blob/main/SECURITY.md#distributed-computing)에는 자체 인증과 암호화가 없습니다. 주 서버는 설계, 작업자별 수치 데이터, 재개할 때 필요한 체크포인트를 전송합니다. 지정한 포트는 작업자들이 처음 만날 때 사용하며 이후 각 서버 간 직접 통신도 가능해야 합니다. Think Tank는 원격 배포나 방화벽 변경을 하지 않습니다.
 
 아래는 Linux 서버 두 대에 GPU가 한 장씩 있는 구성의 사용 예입니다. `10.0.0.10`은 주 서버의 사설 IPv4 주소로 바꾸세요. RFC 1918 사설 주소와 같은 호스트에서 모의 실행할 때 쓰는 `127.0.0.1`만 허용합니다. 포트는 1024~65535입니다. 여러 서버를 쓸 때는 `--master-addr`, `--master-port`, `--allow-ddp-network`를 검산을 포함한 매 실행에 명시합니다. 주소와 포트는 연구 기록과 모델 요청에 넣지 않습니다.
 

@@ -42,7 +42,7 @@ jobs:
         run: python .github/scripts/annotate_junit.py pytest-report.xml
       - name: Package the portable skill
         if: matrix.os == 'windows-latest' && matrix.python == '3.15'
-        run: git archive --format=zip --prefix=think-tank/ --output=think-tank.zip HEAD SKILL.md LICENSE requirements.txt scripts references assets
+        run: git archive --format=zip --prefix=think-tank/ --output=think-tank.zip HEAD SKILL.md LICENSE requirements.txt scripts references assets examples/ddp_classification.json
       - name: Upload the installable skill archive
         if: matrix.os == 'windows-latest' && matrix.python == '3.15'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -50,3 +50,26 @@ jobs:
           name: think-tank-skill
           path: think-tank.zip
           if-no-files-found: error
+
+  ddp:
+    name: DDP (Linux CPU, two local ranks and TCP rejoin)
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          # Test PR heads once, rather than both branch pushes and PR merge refs.
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.12'
+      - name: Prepare a project-local CPU runtime
+        run: |
+          python -m venv .venv
+          .venv/bin/python -m pip install "pytest>=8,<10" "numpy==2.5.5" "safetensors==0.8.0"
+          .venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.14.1+cpu"
+      - name: Exercise DDP training, interruption, TCP rejoin and cold replay
+        env:
+          THINK_TANK_TEST_DDP: "1"
+        run: .venv/bin/python -m pytest -q tests/test_ddp.py
