@@ -90,7 +90,7 @@ def offline(tmp_path, monkeypatch, capsys):
 
     def read(queries, origins):
         assert origins == answers["query"]["origins"]
-        review = {"texts": [], "links": [], "candidates": [], "notes": [], "examined": 3}
+        review = {"body_mode": "complete", "texts": [], "links": [], "candidates": [], "notes": [], "examined": 3}
         return search(queries), {**review, "sha256": study.digest(review)}
 
     monkeypatch.setattr(study.model, "ask", ask)
@@ -231,7 +231,8 @@ def test_permission_and_attempts_survive_interruption(offline):
     for command in ("start", "run"):
         for flags in ([], ALLOW[:1], ALLOW[1:]):
             assert "--allow-search" in cli(command, *flags, fail=True)
-    assert "--allow-full-text" in cli("start", *V1_ALLOW, fail=True)
+    consent = cli("start", *V1_ALLOW, fail=True)
+    assert "--allow-full-text" in consent and "280,000" in consent
     assert not calls and not (project / "scholar.json").exists()
     cli("start")
     cli("step", fail=True)
@@ -593,7 +594,7 @@ def test_data_mismatch_stops_before_execution(offline, monkeypatch):
     cli("verify")
 
 
-def full_text_fixture(monkeypatch, *, long=False):
+def full_text_fixture(monkeypatch, *, long=False, legacy=False):
     rows = records()
     for i, row in enumerate(rows[:2], 1):
         del row["sha256"]
@@ -618,6 +619,8 @@ def full_text_fixture(monkeypatch, *, long=False):
     review = {"texts": [text], "examined": 3, "notes": ["Example search."],
               "candidates": [{"source_id": "S1", "reason": "Earlier referenced work."}],
               "links": [{"citing": "S2", "cited": "S1", "via": "PMC JATS"}]}
+    if not legacy:
+        review["body_mode"] = "complete"
     review["sha256"] = study.digest(review)
     study.reading.validate(rows, review)
     monkeypatch.setattr(study.reading, "search", lambda queries, origins: (rows, review))
@@ -647,15 +650,82 @@ def test_body_quote_trace_and_offline_verification(offline, monkeypatch):
 
 
 def test_unseen_text_and_wrong_citation_cannot_support_a_claim(offline, monkeypatch):
-    project, answers, calls, cli = offline
-    rows, review = full_text_fixture(monkeypatch, long=True)
+    _, answers, _, _ = offline
+    rows, review = full_text_fixture(monkeypatch, long=True, legacy=True)
     assert "Hidden final passage" not in json.dumps(study.reading.context(review))
     answers["design"]["evidence"][0].update(field="full_text", quote="Hidden final passage.")
-    state = cli("run")
-    assert state["status"] == "inconclusive" and "experiment" not in calls
-    cli("verify")
+    assert study.evidence.check_design(answers["design"], rows, review)
     review["links"][0]["cited"] = "S3"
     del review["sha256"]
     review["sha256"] = study.digest(review)
     with pytest.raises(ValueError):
         study.reading.validate(rows, review)
+
+
+def test_complete_body_in_design_and_review_and_only_passages_in_writing(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    _, review = full_text_fixture(monkeypatch, long=True)
+    evidence = answers["design"]["evidence"]
+    evidence[0].update(field="full_text", quote="Hidden final passage.")
+    original = study.model.ask
+    received = {}
+
+    def capture(stage, context, folder):
+        if "review_sources" in context:
+            received[stage] = context["review_sources"]["texts"][0]["sections"]
+        return original(stage, context, folder)
+
+    monkeypatch.setattr(study.model, "ask", capture)
+    assert cli("run")["status"] == "completed"
+    entire = review["texts"][0]["sections"]
+    assert sum(len(section["text"]) for section in entire) > 70_000
+    assert received["design"] == received["review"] == entire
+    assert received["draft"] == received["revise"]
+    assert len(received["draft"]) == 1
+    selection = received["draft"][0]["text"]
+    assert selection.endswith("Hidden final passage.") and "Example text" in selection
+    assert "We examined temporal coverage" not in selection
+    assert set(received) == {"design", "draft", "review", "revise"}
+    cli("verify")
+
+
+def test_previous_excerpt_manifest_is_completed_verify_only(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    rows, review = full_text_fixture(monkeypatch, long=True, legacy=True)
+    answers["design"]["evidence"][0]["field"] = "full_text"
+    question = json.loads((project / "research.json").read_bytes())["question"]
+    state = study.initial(question)
+    state.update(started_at="2026-01-01T00:00:00+00:00", python="3.11", platform="win32",
+                 codex_requests=7, search_requests=1)
+    state["code_sha256"].update({
+        "scholar.py": "353e36ed846b851c321c40fb70390e0bb084f3522a32641259cc972d40a8edaa",
+        "_scholar_model.py": "543d5a9b29adb8920ca4978d06e587a5e456c436e878b072a16e4cbdd57cc6eb",
+        "_scholar_reading.py": "9c6fceaac1bd23d7f9b6d53dbec6d89393dc609edfba8234f518953e25185146",
+    })
+    assert study.digest(state["code_sha256"]) == study.EXCERPT_MANIFEST
+    monkeypatch.setattr(study.model, "ask", blocked)
+    monkeypatch.setattr(study.reading, "search", blocked)
+    monkeypatch.setattr(study.reading.public, "get", blocked)
+    for stage in ("query", "search", "design", "experiment", "replicate", "check", "draft", "review", "revise"):
+        if stage == "search":
+            state.update(sources=rows, review_sources=review)
+        study.advance(state, answers.get(stage))
+    study.save(project, state, new=True)
+    paper = project / "scholar/paper.md"
+    assert "Section excerpts only" in paper.read_text(encoding="utf-8")
+    before = {p: p.read_bytes() for p in [project / study.STATE, *(project / "scholar").iterdir()]}
+    assert cli("verify")["status"] == "completed" and not calls
+    for action in ("run", "step"):
+        assert "code_sha256" in cli(action, *ALLOW, fail=True)
+    assert all(p.read_bytes() == value for p, value in before.items())
+
+    for change in ({"status": "running"}, {"status": "inconclusive"},
+                   {"review_sources": {**review, "body_mode": "complete"}},
+                   {"code_sha256": {**state["code_sha256"], "scholar.py": "f" * 64}}):
+        study.checkpoint(project, {**state, **change})
+        assert "code_sha256" in cli("verify", fail=True)
+    study.checkpoint(project, {**state, "conclusion": "Fabricated result"})
+    assert "재검산" in cli("verify", fail=True)
+    study.checkpoint(project, state)
+    paper.write_bytes(before[paper] + b"changed")
+    assert "paper.md" in cli("verify", fail=True)

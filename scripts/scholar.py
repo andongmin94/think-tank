@@ -26,6 +26,11 @@ SCRIPTS = ("scholar.py", "_scholar_evidence.py", "_scholar_model.py", "_scholar_
 DEEP_SCRIPTS = ("_scholar_public.py", "_scholar_reading.py", "_scholar_data.py")
 # Canonical SHA-256 of the complete 11-file manifest in Git 6d0d153.
 V1_MANIFEST = "dddcf65275e07d02bc60c7011f51588ab39a79b21696f4a1c0e49dda0c71362b"
+# Only completed studies from Git d77d6bc used the legacy excerpt policy.
+EXCERPT_MANIFEST = "b8bbef9665f1e7c16e3161e5d250be5bb2381081167fb857aab0633e23cf578f"
+FULL_TEXT_NOTICE = ("새 연구의 --allow-full-text는 Europe PMC·PMC와 arXiv의 공개 본문을 조사하고 "
+                    "설계·검토 시 Codex에 본문 전체(최대 2편, 절 텍스트 합계 280,000자)를 전송합니다. "
+                    "초안 작성·교정에는 채택한 인용과 주변 문맥만 보냅니다.")
 PHASE = {"dataset": "공개 데이터 탐색과 검증", "query": "공개 문헌 검색어 설계", "search": "공개 학술 문헌 검색", "design": "근거 대조와 실험 설계",
          "experiment": "실험 코드 작성", "replicate": "독립 검산 코드 작성", "check": "제한 실행과 지표 검증",
          "draft": "근거 기반 원고 작성", "review": "근거와 초안 검토", "revise": "원고 교정과 인용 확인",
@@ -65,7 +70,11 @@ def context(state):
     if state["schema_version"] == 2:
         payload["schema_version"] = 2
         if key in ("design", "draft", "review", "revise"):
-            payload["review_sources"] = reading.context(state["review_sources"])
+            review = state["review_sources"]
+            if key in ("draft", "revise") and review.get("body_mode") == "complete":
+                payload["review_sources"] = reading.context(review, evidence=latest(state, "design")["evidence"])
+            else:
+                payload["review_sources"] = reading.context(review)
         if state["dataset"] is not None:
             payload["dataset"] = data.context(state["dataset"])
     if key == "query":
@@ -311,13 +320,19 @@ def load(project, question, args):
         raise ValueError("scholar.json이 손상되었거나 변경되었습니다.")
     base = initial(question, version=state["schema_version"], allow_data=state.get("allow_data", False),
                    legacy=state["code_sha256"])
+    if (verify and state["schema_version"] == 2 and state["status"] == "completed"
+            and isinstance(state["review_sources"], dict) and "body_mode" not in state["review_sources"]
+            and digest(state["code_sha256"]) == EXCERPT_MANIFEST):
+        # Keep all shared dependencies pinned and replay the original reading scope below.
+        for name in ("scholar.py", "_scholar_model.py", "_scholar_reading.py"):
+            base["code_sha256"][name] = state["code_sha256"][name]
     for key in ("schema_version", "question", "code_sha256", "max_requests"):
         if state[key] != base[key]:
             raise ValueError(f"연구 질문, 도구 버전 또는 예산이 변경되었습니다. {key}")
     if not verify:
         if state["schema_version"] == 2:
             if not args.allow_full_text or args.allow_data != state["allow_data"]:
-                raise ValueError("시작할 때와 같은 --allow-full-text 및 데이터 전송 동의 옵션을 사용하세요.")
+                raise ValueError("시작할 때와 같은 동의 옵션을 사용하세요. " + FULL_TEXT_NOTICE)
         elif args.allow_full_text or args.allow_data:
             raise ValueError("v1 연구는 기존 --allow-codex --allow-search 옵션만 사용하세요.")
     calls = sum(s["key"] in model.SCHEMAS for s in state["steps"])
@@ -389,16 +404,16 @@ def execute(project, args):
     verify = args.command == "verify"
     if not verify and not (args.allow_codex and args.allow_search):
         raise ValueError("질문·공개 근거·생성 자료의 Codex 전송과 OpenAlex·Crossref 검색에 동의할 때만 "
-                         "--allow-codex --allow-search를 사용하세요. 새 연구는 Europe PMC·PMC와 arXiv 본문 조사에 "
-                         "--allow-full-text가 필요합니다. UCI·Zenodo 검색과 Codex에 자료 설명·표본 전송은 "
-                         "--allow-data로 선택하세요. 질문에서 민감한 정보는 빼세요.")
+                         "--allow-codex --allow-search를 사용하세요. " + FULL_TEXT_NOTICE +
+                         " UCI·Zenodo 검색과 Codex에 자료 설명·표본 전송은 --allow-data로 선택하세요. "
+                         "질문에서 민감한 정보는 빼세요.")
     question = research.read_project(project / "research.json")["question"]
     exists = (project / STATE).exists()
     if args.command == "start" or (args.command == "run" and not exists):
         if exists:
             raise ValueError("기존 scholar.json을 덮어쓰지 않습니다. run으로 재개하거나 verify로 검산하세요.")
         if not args.allow_full_text:
-            raise ValueError("새 연구에는 전문과 인용 추적을 위한 --allow-full-text 동의가 필요합니다.")
+            raise ValueError(FULL_TEXT_NOTICE)
         check_files(project, {})
         state = {**initial(question, allow_data=args.allow_data), "started_at": datetime.now(timezone.utc).isoformat(),
                  "python": sys.version.split()[0], "platform": sys.platform}
@@ -432,7 +447,9 @@ def main(argv=None):
         if name != "verify":
             cmd.add_argument("--allow-codex", action="store_true", help="Share this question and study outputs with Codex")
             cmd.add_argument("--allow-search", action="store_true", help="Send search terms to OpenAlex and Crossref")
-            cmd.add_argument("--allow-full-text", action="store_true", help="Trace citations and read licensed Europe PMC/PMC and arXiv full text")
+            cmd.add_argument("--allow-full-text", action="store_true",
+                             help="Share complete licensed PMC/arXiv bodies with Codex for design and review "
+                                  "(up to two papers, 280,000 characters total). Drafts and revisions use cited passages.")
             cmd.add_argument("--allow-data", action="store_true", help="Search UCI and Zenodo and share a small preview with Codex")
     args = parser.parse_args(argv)
     project = args.project.absolute()
