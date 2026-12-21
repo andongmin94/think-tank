@@ -4,7 +4,7 @@ This walks a person through the file tools once, from a fresh install to an edit
 
 ## 1. Prepare the local Python
 
-Use the project's [Python 3.15 environment](runtime.md#locate-and-use-the-installed-skill) and install its document dependencies there. Substitute the verified environment’s executable for `python` in the examples.
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) if needed. From the trusted Think Tank directory run `& .\scripts\bootstrap.ps1` on Windows PowerShell or `sh scripts/bootstrap.sh` on Linux or macOS. This prepares [Python 3.15.3 and document dependencies](runtime.md#locate-and-use-the-installed-skill). Substitute the returned `python` path for `python` below. In PowerShell use `&` before a quoted executable path.
 
 ```sh
 python -c "import sys; print(sys.version, sys.executable)"

@@ -6,11 +6,16 @@ One `SKILL.md` and one set of scripts serve Claude Code, Claude.ai and other Age
 
 Resolve `scripts/`, `references/`, `assets/` and `requirements.txt` relative to the directory containing the loaded `SKILL.md`, not the user's repository or an assumed Codex/Claude path. Use that actual absolute path in the commands documented in [tools.md](tools.md). Put research inputs and generated outputs outside the installed skill.
 
-Check only what the task needs. The CLI tools require Python 3.11 or later. Check the active executable and version first with `python -c "import sys; print(sys.version, sys.executable)"`. Prefer Python 3.15.3 in the trusted project environment. If it is unavailable, check other 3.15.x interpreters before using an older Python. In the examples, substitute that executable for `python`. Use a different version only when needed for compatibility, an explicit choice or reproducing an experiment.
+Check only what the task needs. The basic CLI supports Python 3.11 and later. Use the project's verified 3.15.3 environment first. When installation is authorized, run the bootstrap command from the trusted skill. The script locates the installation from its own path. No preinstalled Python, pip or shell activation is required.
 
-Keep installed packages in a project virtual environment. Preserve any existing `.venv` for another version and use `.venv-3.15` beside it. For authorized installation with uv, work in the project root. Set `UV_PYTHON_DOWNLOADS=manual` and `UV_PYTHON_INSTALL_DIR` to the absolute path of the project's `.uv-python`. To provision the preferred patch, use `uv python install --install-dir <absolute-install-dir> --no-bin --no-registry 3.15.3`. Resolve the result of `uv python find --managed-python --system --no-project 3.15.3` and confirm it stays inside that directory before creating a new environment with `uv venv --python <verified-executable> .venv-3.15`. Install the required dependencies with `uv pip install --python <venv-python> --link-mode copy -r requirements.txt`. Never alter global packages, PATH or the registry.
+- On Windows x64 run `& .\scripts\bootstrap.ps1` in PowerShell 5.1 or later.
+- On Linux and macOS run `sh scripts/bootstrap.sh`.
 
-On Windows x64 use `scripts/setup_experiments.py` for isolated experiments. It verifies the dedicated Python and prepares its AppContainer read permissions. Use `--check` for an installation-free probe. The default order is 3.15.3, other 3.15.x patches, then 3.12.16. Specify `--python-version 3.15.3` for a strict pin. The bundled catalog in uv 0.14.0 provides Python 3.15.3 without a custom download URL. Check `uv --version` if the patch is missing. Use `uv pip check --python <venv-python>` with the environment reported by `--check`. For Linux DDP use matching project environments on every host. Prefer `.venv-3.15` when `.venv` uses an older interpreter. Do not execute a Python environment from an untrusted input repository.
+Use uv with a bundled Python 3.15.3 entry (tested with uv 0.14.0). The scripts disable automatic Python downloads and explicitly install 3.15.3 inside the project's `.uv-python` without changing PATH or the registry. They validate the managed interpreter, create or reuse `.venv`, `.venv-3.15` or `.venv-3.15.3`, install `requirements.txt` and check imports and package compatibility. A prepared environment can be reused offline. On failure, report the diagnostic and keep the selected version.
+
+Read the absolute `python` executable from the one JSON object on stdout. Diagnostics go to stderr. Hosts that already verified the managed base interpreter can invoke it with `-E -s -B -X utf8 <skill>/scripts/bootstrap.py` and the same options. Keep the base runtime and the returned virtual environment inside this installation. Never use an interpreter from an untrusted input repository.
+
+Add `--device cpu` or `--device cuda` for PyTorch. On Windows this also configures and checks the AppContainer runtime. On Linux these packages support native DDP. macOS uses CPU. Add `--llm` for local fine-tuning dependencies and an offline import check (CPU by default). No model is fetched. Use matching versions across DDP hosts. To inspect an existing Windows runtime without installing, use the selected executable with `scripts/setup_experiments.py --device cpu --check` or choose CUDA. Keep the original interpreter for earlier studies.
 
 | Task | Prerequisite / boundary |
 | --- | --- |
@@ -50,12 +55,12 @@ If Git or a publisher is inaccessible, report the exact blocked step and actual 
 
 ## Upload archive
 
-The repository's existing CI makes an installable archive after its tests pass. It archives committed `SKILL.md`, `LICENSE`, `requirements.txt`, `scripts/`, `references/` and `assets/` with the `think-tank/` prefix. It excludes `.git`, tests, CI configuration, historical work logs, the human-facing README and Codex UI metadata. It does not package manuscripts or account data. The same archive can be unpacked for Claude Code.
+The repository's existing CI makes an installable archive after its tests pass. It includes the installation scripts, both requirements files and DDP examples under `think-tank/`. Runtimes, environments and downloaded packages stay local. It excludes `.git`, tests, CI configuration, historical work logs, the human-facing README and Codex UI metadata. It does not package manuscripts or account data. The same archive can be unpacked for Claude Code.
 
 From a checked-out revision, the equivalent command is:
 
 ```sh
-git archive --format=zip --prefix=think-tank/ --output=../think-tank.zip HEAD SKILL.md LICENSE requirements.txt scripts references assets
+git archive --format=zip --prefix=think-tank/ --output=../think-tank.zip HEAD SKILL.md LICENSE requirements.txt requirements-llm.txt scripts references assets examples/ddp_classification.json examples/ddp_module.json examples/ddp_cnn.py examples/ddp_lm.json examples/ddp_sft.jsonl
 ```
 
 GitHub wraps a downloaded Actions artifact in another ZIP: extract that wrapper and upload the contained `think-tank.zip`, not the outer artifact ZIP. Check the artifact's source commit before installing. Publisher assets keep the provenance in `assets/templates/provenance.json`; the repository MIT license does not relicense third-party templates. No new publisher templates or fonts are fetched during packaging.
