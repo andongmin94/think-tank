@@ -249,7 +249,7 @@ python scripts/python_experiment.py run area.py "../적분 결과" --device cpu
 python scripts/python_experiment.py verify area.py "../적분 결과" --device cpu
 ```
 
-Windows에서 Git 추적 파일만 있는 폴더에 기본 Python 3.15.3으로 설치 도구를 실행했습니다. `uv 0.14.0`의 내장 목록에서 프로젝트용 Python 3.15.3을 받고 새 `.venv`에 PyTorch 2.16.0+cpu를 설치했습니다. `uv pip check`로 21개 패키지의 호환성을 확인했고, 위 예제의 격리 실행과 재검산에서 모두 `area ≈ 0.33333325`를 얻었습니다.
+위 예제는 격리된 CPU 실행과 재검산에서 모두 `area ≈ 0.33333325`를 반환합니다.
 
 `run`에는 아직 없는 결과 폴더를 지정하세요. 직접 만든 CSV 분석 함수라면 두 명령 모두에 `--csv FILE`을 붙여 읽기 전용 입력 한 개(최대 2 GiB)를 제공합니다. `verify`는 같은 스크립트와 입력을 다시 지정해 해시와 실행 환경을 확인하고, 재실행 결과를 `results.json`과 대조합니다. `--device cuda`로 학습한 경우에는 `model.safetensors`의 해시도 대조합니다. 이 검사는 같은 프로그램의 재현성을 확인합니다.
 
@@ -382,7 +382,7 @@ model = PeftModel.from_pretrained(base, "../PEFT 어댑터", local_files_only=Tr
 
 두 경우 모두 내보낸 텐서가 학습 결과와 일치했습니다. 학습 조건이 다르고 예제가 작아 두 방식의 성능 우열을 판단하기에는 부족합니다. 별도 LoRA 실행은 15단계에서 멈춰 새 포트로 재참여한 뒤 20단계까지 이어서 학습했고, 처음부터 20단계를 실행한 결과와 가중치 해시가 같았습니다. Windows CUDA·Gloo에서도 RTX 3090 Ti 한 장을 두 작업자가 공유해 CNN과 두 파인튜닝 방식의 학습 및 재검산을 확인했습니다.
 
-**Python 3.15.3 연동 검사**에서는 Windows에서 uv 0.14.0으로 새로 만든 `.venv`에 로컬 LLM 패키지를 추가했습니다. 소형 모델을 LoRA로 4단계씩 학습했고 [Paper Factory](https://github.com/andongmin94/paper-factory)에서 같은 연구를 다시 열어 재학습했습니다. 각 실행의 손실값과 모델 해시가 재현됐고 연구별 원본 파일 8개의 해시도 유지됐습니다. 문헌과 원고에는 테스트 응답을 사용했습니다.
+**Python 3.15.3 연동 검사**에서는 Windows에서 [Paper Factory](https://github.com/andongmin94/paper-factory)가 `uv`로 준비한 CPU 환경에서 시작했습니다. 같은 가상환경에 `bootstrap.ps1 --device cuda --llm`을 실행해 GPU 학습도 확인했습니다. 각 환경에서 소형 모델을 LoRA로 4단계 학습하고 Paper Factory의 Rust 검산 경로로 재학습했습니다. 두 연구 모두 각자의 손실값과 모델 해시가 재현됐고 원본 파일 8개가 유지됐습니다. 문헌과 원고에는 테스트 응답을 사용했습니다.
 
 | 설치한 PyTorch | 학습 환경 | 검증 손실 |
 | --- | --- | ---: |
@@ -731,7 +731,7 @@ uv pip install --python $py --link-mode copy "pytest>=8,<10"
 & $py -m pytest -q
 ```
 
-CI는 Windows와 macOS에서 Python 3.15.3과 3.11로 실제 Pandoc 식별과 문서 변환을 필수로 검사합니다. Linux에서는 Python 3.15.3과 PyTorch 2.16.0의 CPU 빌드로 DDP 재참여, 사용자 모델과 LLM 학습을 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
+Windows와 macOS의 CI는 `PATH`에 `uv`만 남겨 Python 3.15.3을 설치하고, 오프라인에서 같은 명령으로 가상환경을 재사용하는지 확인합니다. Python 3.15.3과 3.11에서 Pandoc 식별과 문서 변환을 검사합니다. Linux는 `sh scripts/bootstrap.sh --device cpu --llm`으로 환경을 준비한 뒤 DDP 재참여, 사용자 모델과 LLM 학습을 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
 
 - [빠른 시작: 원고 하나 검사·출력하기](references/quickstart.md) — [IEEE Software 원고 뼈대](assets/examples/ieee-software-skeleton.md)에서 시작
 - [스킬 지침](SKILL.md)
