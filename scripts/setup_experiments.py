@@ -73,12 +73,22 @@ def _candidates(requested):
         yield sandbox.COMPATIBLE
 
 
+def uv_executable():
+    name = "uv.exe" if os.name == "nt" else "uv"
+    local = sandbox.ROOT / ".uv-bin" / name
+    installed = shutil.which(name)
+    if installed and Path(installed).is_absolute() and Path(installed) != local:
+        return installed
+    ensure_unlinked(local)
+    if local.is_file() and os.access(local, os.X_OK):
+        return str(local)
+    raise ValueError("uv를 찾지 못했습니다. scripts/bootstrap.ps1 또는 sh scripts/bootstrap.sh를 실행하세요.")
+
+
 def install(device, python_version=None):
     sandbox.require_windows()
     root = sandbox.ROOT
-    uv = shutil.which("uv")
-    if not uv:
-        raise ValueError("공식 uv 프로그램을 먼저 설치하세요.")
+    uv = uv_executable()
     env = {**os.environ, "UV_PYTHON_DOWNLOADS": "manual", "UV_PYTHON_INSTALL_DIR": str(root / ".uv-python"),
            "UV_LINK_MODE": "copy", "UV_NO_CACHE": "1", "UV_NO_CONFIG": "1"}
 

@@ -1,11 +1,13 @@
 """Project-local bootstrap contracts, without downloading tools, packages or models."""
 
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 from types import SimpleNamespace
 
 import pytest
@@ -13,6 +15,111 @@ import pytest
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 import bootstrap
+
+
+def test_uv_lookup_prefers_path_then_trusted_local_executable(tmp_path, monkeypatch):
+    monkeypatch.setattr(bootstrap.sandbox, "ROOT", tmp_path)
+    uv = tmp_path / ".uv-bin" / ("uv.exe" if os.name == "nt" else "uv")
+    uv.parent.mkdir()
+    uv.touch(mode=0o700)
+    public = str(tmp_path / "public" / uv.name)
+    monkeypatch.setattr(bootstrap.setup.shutil, "which", lambda name: public)
+    assert bootstrap.setup.uv_executable() == public
+    monkeypatch.setattr(bootstrap.setup.shutil, "which", lambda name: None)
+    assert bootstrap.setup.uv_executable() == str(uv)
+    uv.unlink()
+    with pytest.raises(ValueError, match="bootstrap"):
+        bootstrap.setup.uv_executable()
+    if os.name != "nt":
+        uv.symlink_to("/bin/sh")
+        with pytest.raises(ValueError, match="symlinks"):
+            bootstrap.setup.uv_executable()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows PowerShell")
+@pytest.mark.parametrize("failure", ["offline", "interrupted", "hash", "junction"])
+def test_powershell_never_publishes_invalid_uv(tmp_path, failure):
+    (tmp_path / "scripts").mkdir()
+    shutil.copyfile(SCRIPTS / "bootstrap.ps1", tmp_path / "scripts/bootstrap.ps1")
+    (tmp_path / "other").mkdir()
+    command = r"""
+    $ErrorActionPreference = 'Stop'
+    $env:PATH = ''
+    if ($env:FAILURE -eq 'junction') {
+        $null = New-Item -ItemType Junction -Path .uv-bin -Target (Resolve-Path other).Path
+    }
+    function Invoke-WebRequest($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec) {
+        if ($env:FAILURE -in 'offline','junction') { throw 'unexpected request' }
+        [IO.File]::WriteAllText($OutFile, 'invalid')
+        if ($env:FAILURE -eq 'interrupted') { throw 'mock interrupted' }
+    }
+    & .\scripts\bootstrap.ps1
+    """
+    shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
+    result = subprocess.run([shell, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", command],
+                            cwd=tmp_path, capture_output=True, timeout=30,
+                            env={**os.environ, "FAILURE": failure, "UV_OFFLINE": str(int(failure == "offline"))})
+    error = {"offline": b"UV_OFFLINE", "interrupted": b"mock interrupted", "hash": b"SHA256", "junction": b"linked"}
+    assert result.returncode and not result.stdout and error[failure] in result.stderr
+    assert not list((tmp_path / ".uv-bin").glob("*")) and not (tmp_path / ".uv-python").exists()
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="POSIX sh not installed")
+@pytest.mark.parametrize(("system", "arch", "target"), [
+    ("Linux", "x86_64", "x86_64-unknown-linux-gnu"), ("Darwin", "arm64", "aarch64-apple-darwin")])
+def test_sh_downloads_only_verified_uv_and_reuses_it_offline(tmp_path, system, arch, target):
+    def script(path, text):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n" + text + "\n", encoding="utf8", newline="\n")
+        path.chmod(0o755)
+
+    (tmp_path / "scripts").mkdir()
+    shutil.copyfile(SCRIPTS / "bootstrap.sh", tmp_path / "scripts/bootstrap.sh")
+    script(tmp_path / ".uv-python/cpython-3.15.3-test/bin/python3.15", "echo ready")
+    script(tmp_path / "fake-uv", 'echo "$UV_PYTHON_INSTALL_DIR/cpython-3.15.3-test/bin/python3.15"')
+    if system == "Linux" and Path("/lib/ld-musl-x86_64.so.1").exists():
+        target = target.replace("-gnu", "-musl")
+    archive = tmp_path / "release"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(tmp_path / "fake-uv", f"uv-{target}/uv")
+        tar.add(tmp_path / "fake-uv", f"uv-{target}/uvx")
+    tools = tmp_path / "tools"
+    for name in ("tar", "mkdir", "mktemp", "ln", "rm", "chmod", "rmdir"):
+        script(tools / name, f'PATH=/usr/bin:/bin; exec {name} "$@"')
+    digest = sha256(archive.read_bytes()).hexdigest()
+    script(tools / ("sha256sum" if system == "Linux" else "shasum"), """
+    PATH=/usr/bin:/bin
+    if command -v sha256sum >/dev/null; then exec sha256sum; else exec shasum -a 256; fi""")
+    script(tools / "uname", f'if [ "$1" = -m ]; then echo {arch}; else echo {system}; fi')
+    script(tools / "curl", f"""
+    for arg do
+        if [ "$arg" = -o ]; then save=1
+        elif [ "$save" = 1 ]; then file="$arg"; save=0; fi
+    done
+    case "$arg" in
+        https://github.com/astral-sh/uv/releases/latest/download/uv-{target}.tar.gz.sha256)
+            echo "$DIGEST  uv-{target}.tar.gz" ;;
+        https://github.com/astral-sh/uv/releases/latest/download/uv-{target}.tar.gz)
+            /bin/cat release > "$file" ;;
+        *) exit 2 ;;
+    esac""")
+    cmd = [shutil.which("sh"), "scripts/bootstrap.sh"]
+    env = {**os.environ, "PATH": str(tools), "UV_OFFLINE": "0", "DIGEST": "0" * 64}
+    failed = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True)
+    assert failed.returncode and b"SHA256" in failed.stderr and not list((tmp_path / ".uv-bin").iterdir())
+    env["DIGEST"] = digest
+    assert subprocess.check_output(cmd, cwd=tmp_path, env=env).strip() == b"ready"
+    uv = tmp_path / ".uv-bin/uv"
+    assert list(uv.parent.iterdir()) == [uv] and uv.read_bytes() == (tmp_path / "fake-uv").read_bytes()
+    env.update(UV_OFFLINE="1", PATH=str(tmp_path / "scripts"))
+    assert subprocess.check_output(cmd, cwd=tmp_path, env=env).strip() == b"ready"
+    uv.unlink()
+    rejected = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True)
+    assert rejected.returncode and b"UV_OFFLINE" in rejected.stderr
+    if os.name != "nt":
+        uv.symlink_to(tmp_path / "fake-uv")
+        rejected = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True)
+        assert rejected.returncode and b"linked" in rejected.stderr
 
 
 @pytest.fixture
@@ -29,7 +136,7 @@ def project(tmp_path, monkeypatch):
     monkeypatch.setattr(bootstrap, "os", SimpleNamespace(
         name=os.name, chdir=lambda path: path == tmp_path,
         environ={"VIRTUAL_ENV": "/other", "UV_PIP_TARGET": "/other", "UV_VENV_CLEAR": "1", "UV_OFFLINE": "1"}))
-    monkeypatch.setattr(bootstrap.shutil, "which", lambda name: "uv")
+    monkeypatch.setattr(bootstrap.setup, "uv_executable", lambda: "uv")
     return python
 
 

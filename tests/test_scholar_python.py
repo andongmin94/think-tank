@@ -138,7 +138,7 @@ def test_install_uses_verified_managed_patch_and_matching_wheel(windows, tmp_pat
     python = root / f"cpython-{patch}-windows-x86_64-none/python.exe"
     calls = []
     monkeypatch.setattr(sandbox, "allow_runtime_read", calls.append)
-    monkeypatch.setattr(setup.shutil, "which", lambda name: "uv")
+    monkeypatch.setattr(setup, "uv_executable", lambda: "uv")
 
     def uv(cmd, cwd, env, **kwargs):
         assert cwd == tmp_path and env["UV_PYTHON_INSTALL_DIR"] == str(root)
@@ -175,7 +175,7 @@ def test_setup_reuses_local_patch_without_refreshing_download_metadata(windows, 
     for spec in setup.LIBRARIES:
         (packages / (spec.replace("-", "_").replace("==", "-") + ".dist-info")).mkdir()
     monkeypatch.setattr(sandbox, "allow_runtime_read", lambda python: None)
-    monkeypatch.setattr(setup.shutil, "which", lambda name: "uv")
+    monkeypatch.setattr(setup, "uv_executable", lambda: "uv")
     monkeypatch.setattr(runner, "_run", lambda folder, runtime: runtime)
     calls = []
 
@@ -228,7 +228,7 @@ def test_setup_does_not_accept_python_outside_project(windows, tmp_path):
 
 def test_install_fallback_needs_a_compatibility_failure_and_no_explicit_version(windows, monkeypatch, capsys):
     attempts = []
-    monkeypatch.setattr(setup.shutil, "which", lambda name: "uv")
+    monkeypatch.setattr(setup, "uv_executable", lambda: "uv")
 
     def install(device, version, run_uv):
         attempts.append(version)

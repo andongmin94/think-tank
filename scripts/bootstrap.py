@@ -4,7 +4,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
@@ -69,9 +68,7 @@ def install_unix_training(folder, device, install):
 def prepare(device=None, llm=False):
     os.chdir(sandbox.ROOT)
     python = managed_python()
-    uv = shutil.which("uv")
-    if not uv:
-        raise ValueError("uv가 필요합니다. https://docs.astral.sh/uv/getting-started/installation/")
+    uv = setup.uv_executable()
     if sys.platform == "darwin" and device == "cuda":
         raise ValueError("macOS에서는 --device cpu를 사용하세요.")
     if llm and not device:

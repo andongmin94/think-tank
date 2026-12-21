@@ -16,7 +16,7 @@
 
 ## 빠른 시작
 
-**Python, py, pip가 없는 PC에서도 [uv](https://docs.astral.sh/uv/getting-started/installation/)만 있으면 시작할 수 있습니다.** 새로 받은 Think Tank 폴더에서 아래 명령 한 번으로 Python 3.15.3, 전용 가상환경, [기본 패키지](requirements.txt)를 설치하고 검사합니다. 처음 설치할 때는 인터넷이 필요합니다. [uv 0.14.0](https://github.com/astral-sh/uv/releases/tag/0.14.0)의 기본 다운로드 목록으로 검증했습니다.
+**uv, Python, py, pip가 모두 없어도 아래 명령 한 번으로 시작할 수 있습니다.** 처음 설치할 때는 인터넷이 필요합니다. 신뢰하는 Think Tank 폴더에서 실행하면 uv를 준비하고 Python 3.15.3, 전용 가상환경, [기본 패키지](requirements.txt)를 설치한 뒤 호환성을 검사합니다.
 
 저장소를 처음 받는다면 `git clone --branch main https://github.com/andongmin94/think-tank.git`을 실행하고 `think-tank` 폴더로 이동하세요. 기존 설치본은 `main`에서 `git pull --ff-only`로 업데이트할 수 있습니다.
 
@@ -34,8 +34,10 @@ sh scripts/bootstrap.sh
 
 설치 결과의 `python` 값은 가상환경 실행 파일의 절대경로입니다. PowerShell에서는 위 명령이 이 경로를 `$py`에 담습니다. 이후 예시의 `python`은 Windows에서 `& $py`, Linux·macOS에서 출력된 경로(새 설치는 `./.venv/bin/python`)로 바꿔 쓰세요. 별도 활성화나 PATH 변경은 필요 없습니다.
 
+- `PATH`에 있는 uv를 우선 사용하고, 없으면 이 폴더의 `.uv-bin/uv.exe` 또는 `.uv-bin/uv`를 사용합니다. 둘 다 없을 때만 [공식 최신 안정판](https://github.com/astral-sh/uv/releases/latest)을 내려받아 공개된 SHA-256과 대조한 뒤 uv 실행 파일만 설치합니다. 공용 프로그램, 셸 프로필, 레지스트리는 변경하지 않습니다.
+- Windows x64에서는 기본 PowerShell 기능을 사용합니다. Linux·macOS의 x86_64와 arm64에서 uv를 처음 받을 때는 `curl`, `tar`, `gzip`과 `sha256sum` 또는 `shasum`이 필요합니다.
 - 설치 위치는 스크립트가 들어 있는 Think Tank 폴더입니다. Python은 `.uv-python/`에, 패키지는 `.venv/`에 둡니다. 기존 환경이 다른 Python에 연결돼 있으면 보존하고 `.venv-3.15` 또는 `.venv-3.15.3`을 선택합니다.
-- 같은 명령을 다시 실행하면 준비된 환경은 오프라인에서도 재사용합니다. 설치 오류가 나면 원인을 표시하고 중단합니다. 기존 연구를 검산할 때는 기록된 패치의 실행 파일도 보존하세요.
+- 준비된 환경을 오프라인에서 재사용하려면 PowerShell에서는 `$env:UV_OFFLINE = '1'`을 설정한 뒤 같은 명령을 실행하고 Linux·macOS에서는 `UV_OFFLINE=1 sh scripts/bootstrap.sh`를 실행하세요. 다운로드가 필요하거나 해시 검증이 실패하면 원인을 표시하고 멈춥니다. 기존 연구를 검산할 때는 기록된 패치의 실행 파일도 보존하세요.
 - 기본 설치에 학습 패키지는 포함되지 않습니다. [Windows 실험](#windows에서-python-실험과-gpu-학습-선택하기)이나 [분산 학습](#ddp-분산-학습)에는 `--device cpu` 또는 `--device cuda`, [언어 모델 학습](#로컬-llm-파인튜닝)에는 `--llm`을 추가하세요.
 
 **1. 연구 질문부터 시작하기** · [스킬로 설치](#설치)했다면 Claude Code·Claude.ai·Codex에서 무엇을 결정하려는지 알려 주세요.
@@ -150,7 +152,7 @@ $py = (& .\scripts\bootstrap.ps1 --device cpu | ConvertFrom-Json).python
 - `setup_experiments.py`에서 `--python-version 3.15.3`처럼 패치까지 지정하면 해당 버전만 허용합니다. 이전 실험을 위해 `--python-version 3.15.2`도 지정할 수 있습니다. `--python-version 3.15`는 3.15 계열 안에서만 선택하고 `--python-version 3.12`는 기존 전용 환경을 선택합니다.
 - `--python-version`은 `setup_experiments.py`, `python_experiment.py`, `ddp_train.py`의 학습·참여·검산, `scholar.py`의 Python 실험에서 지원합니다. 새 논문 연구는 선택한 버전을 `scholar.json`의 `experiment_python`에 기록합니다. 재개·검산 시 기록된 버전을 사용하고, 다른 버전을 명시하면 중단합니다. **실행 중 코드 오류나 학습 실패가 발생하면 다른 버전으로 다시 실행하지 않습니다.**
 
-구형 `uv`에서 3.15.3을 찾지 못하면 `uv --version`을 확인하고 0.14.0 이상으로 다시 시도하세요.
+기존 uv가 Python 3.15.3을 찾지 못하면 선택된 uv 버전을 확인하세요. [uv 0.14.0](https://github.com/astral-sh/uv/releases/tag/0.14.0)에서 기본 다운로드 목록으로 설치를 확인했습니다. 설치 도구는 기존 uv를 자동 교체하지 않습니다.
 
 환경이 준비되면 다음과 같이 논문 연구를 시작할 수 있습니다.
 
@@ -707,7 +709,7 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 
 [빠른 시작](#빠른-시작)의 기본 명령으로 문서 패키지를 준비합니다. 이미 Python 3.11 이상이 있으면 표준 라이브러리만 쓰는 수치 연구는 별도 설치 없이 실행할 수 있습니다. Claude.ai의 네트워크·설치 권한은 계정 설정에 따라 다릅니다. [호스트별 설치·실행 범위](references/runtime.md)를 확인하세요.
 
-Windows PowerShell 5.1에서 `PATH`에 uv 0.14.0만 둔 채 기본 패키지 7개를 설치했습니다. 네트워크 사용을 끈 uv로 재실행해 같은 가상환경을 확인하고 위 적분 예제를 5단계 실행한 뒤 검산했습니다. 다른 Python용 `.venv`를 둔 한글·공백 경로에서도 기존 파일을 보존하고 `.venv-3.15`를 사용했습니다.
+Windows PowerShell 5.1에서 `PATH`를 비우고 한글·공백 경로에 uv 0.14.0, Python 3.15.3과 기본 패키지 7개를 설치했습니다. PowerShell 5.1과 7에서 `UV_OFFLINE=1`로 다시 실행해 같은 uv와 가상환경이 유지됐고, 위 적분 연구도 5단계 실행 후 검산을 통과했습니다. 기존에 다른 Python용 `.venv`가 있는 경우에는 원래 파일을 보존하고 `.venv-3.15`를 선택하는 것도 확인했습니다.
 
 Paper Factory의 Rust 통합 테스트에서도 Windows x64의 한글·공백 경로에 새로 받은 Think Tank를 사용했습니다. Python, py, pip가 없는 `PATH`에서 WinGet의 uv 0.14.0으로 CPython 3.15.3을 설치한 뒤 `scripts/bootstrap.py --device cpu --llm`으로 새 `.venv`에 PyTorch 2.16.0+cpu, Transformers 5.27.1, PEFT 0.22.0을 준비했습니다. `uv pip check`가 59개 패키지를 확인했고 `doctor`에서 Pandoc 3.9를 확인했습니다. UI 조작과 외부 AI 호출은 없었습니다.
 
@@ -727,11 +729,13 @@ Paper Factory의 Rust 통합 테스트에서도 Windows x64의 한글·공백 �
 $env:UV_PYTHON_DOWNLOADS = "manual"
 $env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location).Path ".uv-python"
 $py = (& .\scripts\bootstrap.ps1 | ConvertFrom-Json).python
-uv pip install --python $py --link-mode copy "pytest>=8,<10"
+$uv = (Get-Command uv.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $uv) { $uv = ".\.uv-bin\uv.exe" }
+& $uv pip install --python $py --link-mode copy "pytest>=8,<10"
 & $py -m pytest -q
 ```
 
-Windows와 macOS의 CI는 `PATH`에 `uv`만 남겨 Python 3.15.3을 설치하고, 오프라인에서 같은 명령으로 가상환경을 재사용하는지 확인합니다. Python 3.15.3과 3.11에서 Pandoc 식별과 문서 변환을 검사합니다. Linux는 `sh scripts/bootstrap.sh --device cpu --llm`으로 환경을 준비한 뒤 DDP 재참여, 사용자 모델과 LLM 학습을 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
+Windows와 macOS의 CI는 설치 진입점으로 Python 3.15.3을 준비하고, 오프라인에서 같은 명령으로 가상환경을 재사용하는지 확인합니다. Python 3.15.3과 3.11에서 Pandoc 식별과 문서 변환을 검사합니다. Linux는 `sh scripts/bootstrap.sh --device cpu --llm`으로 환경을 준비한 뒤 DDP 재참여, 사용자 모델과 LLM 학습을 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
 
 - [빠른 시작: 원고 하나 검사·출력하기](references/quickstart.md) — [IEEE Software 원고 뼈대](assets/examples/ieee-software-skeleton.md)에서 시작
 - [스킬 지침](SKILL.md)
