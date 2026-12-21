@@ -12,6 +12,7 @@ import re
 import subprocess
 import tempfile
 
+from _agent_cli import check_login, prepare_agent
 import _quadrature as quad
 
 
@@ -47,16 +48,8 @@ If the question requires missing data, external facts, unsupported methods or to
 and state what is missing. Do not convert an empirical question to an unrelated example."""
 
 
-def _executable() -> Path:
-    # Only a PATH-installed executable, never an executable named in the study.
-    name = "codex.exe" if os.name == "nt" else "codex"
-    for entry in os.get_exec_path():
-        folder = Path(entry)
-        if folder.is_absolute() and folder.resolve() != Path.cwd().resolve():
-            path = folder / name
-            if path.is_file() and os.access(path, os.X_OK):
-                return path
-    raise ValueError("PATH에서 Codex CLI를 찾지 못했습니다. 로그인한 Codex CLI를 확인하세요.")
+def _executable(project=None) -> Path:
+    return Path(prepare_agent("codex", project=project)["path"])
 
 
 def _ask(task: str, context: dict, schema: dict) -> dict:
@@ -71,11 +64,7 @@ def _ask(task: str, context: dict, schema: dict) -> dict:
         schema_path.write_text(json.dumps(schema), encoding="utf-8")
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         try:
-            login = subprocess.run([executable, "login", "status"], cwd=work, env=env, timeout=15,
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                   creationflags=flags)
-            if login.returncode or b"chatgpt" not in login.stdout.lower():
-                raise ValueError("Codex의 ChatGPT 로그인이 필요합니다. API 키 결제는 사용하지 않습니다.")
+            check_login(executable, cwd=work, env=env, creationflags=flags)
             cmd = [executable, "exec", "--sandbox", "read-only", "--ephemeral", "--skip-git-repo-check",
                    "--ignore-user-config", "--no-subagents", "--color", "never",
                    "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0",

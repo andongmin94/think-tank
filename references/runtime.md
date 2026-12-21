@@ -1,6 +1,6 @@
 # Host runtime and Claude installation
 
-One `SKILL.md` and one set of scripts serve Claude Code, Claude.ai and other Agent Skills hosts. The host agent reads and writes the article; the scripts do not call an LLM API or require a provider API key. Do not duplicate the workflow in `CLAUDE.md` or add a model controller.
+One `SKILL.md` and one set of scripts serve Claude Code, Claude.ai and other Agent Skills hosts. The host agent reads and writes the article. Only explicitly authorized Codex studies invoke a model through the signed-in CLI. The scripts require no provider API key. Do not duplicate the workflow in `CLAUDE.md` or add a model controller.
 
 ## Locate and use the installed skill
 
@@ -38,6 +38,14 @@ python /absolute/skill/path/scripts/environment_check.py --output-dir /absolute/
 ```
 
 Exit 1 here means native Word export prerequisites are incomplete. It does not mean prose writing, evidence checks or source bundling are unusable. Do not make this diagnostic a mandatory gate for every task.
+
+## Optional native CLIs
+
+Append `--agent codex`, `--agent claude` or `--agent both` to the bootstrap command. The default setup and `--llm` leave both CLIs alone. Setup reuses working native executables on PATH, in official installation locations, in app bundles or under `.agent-bin/<name>/bin/`. Missing tools come from the vendor's latest release. Setup verifies SHA-256 and the executable's version before publishing the package. No Node.js, npm, shell restart or automatic sign-in is required.
+
+The JSON result adds `agents.<name>.path` and `agents.<name>.version` for each requested tool. Use the returned absolute path. For manual sign-in, the user runs [Codex login](https://developers.openai.com/codex/auth/) with `login` or [Claude Code](https://code.claude.com/docs/en/cli-reference) with `auth login`. Installing the CLI and enabling the skill are separate actions.
+
+With `--allow-codex`, a model step checks for Codex CLI, prepares it if missing and requires a ChatGPT login. A setup or sign-in failure leaves the request budget available. An interrupted model request still counts. `UV_OFFLINE=1` blocks new downloads. To replay without model calls, use `verify`.
 
 ## Claude Code
 

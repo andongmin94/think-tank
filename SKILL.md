@@ -13,6 +13,8 @@ Works in Claude Code, Claude.ai or any Agent Skills host. Local numerical studie
 
 Use the trusted project's Python 3.15.3 environment first. Check the actual version and path with the selected executable and `-c "import sys; print(sys.version, sys.executable)"`. When setup is authorized, run `& .\scripts\bootstrap.ps1` on Windows or `sh scripts/bootstrap.sh` on Linux and macOS. The launcher looks for Git and uv on PATH, then in `.git-bin` and `.uv-bin` under this installation. It downloads and verifies the latest stable release of each missing tool. Set `UV_OFFLINE=1` to prohibit setup downloads. Repository and history capture can use the private Git directly. Never install tools from a research input. Read the absolute `python` path from its JSON output and use it for the CLI examples. Preserve older environments. Use another project-local version only when required for compatibility, an explicit user choice or replay. See [runtime.md](references/runtime.md) for package and device options.
 
+Add `--agent codex`, `--agent claude` or `--agent both` only when the user wants those CLIs. Use the returned `agents.<name>.path` directly. Setup never signs in or calls a model. An authorized `--allow-codex` study also prepares a missing Codex CLI before its first request. If sign-in is needed, show the user the login command with the resolved path and wait for them to sign in. Never switch providers or use an API key. Keep local studies and verification independent of either CLI.
+
 ## Choose the requested path
 
 - **Autonomous literature search, experiment coding and paper drafting.** Follow [the full study workflow](#from-literature-to-a-research-draft). No repository or venue is required.

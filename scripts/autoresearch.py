@@ -1,6 +1,7 @@
 """Plan, advance, resume or verify a bounded local numerical study."""
 
 import argparse
+from contextlib import contextmanager
 import csv
 from datetime import datetime, timezone
 import hashlib
@@ -21,6 +22,22 @@ STATE = "autonomy.json"
 REPORT = "research-report.md"
 MODES = ("auto", "mixing", "integral", "csv", "codex")
 END_STATES = ("completed", "inconclusive", "budget_exhausted")
+
+
+# Exact prior file versions in 7963787. Only CLI discovery changed for replay.
+PRE_AGENT_FILES = {
+    "autoresearch.py": "3dc14e4eb2cef0371947210c97d1a49d8fedfdd745c8f1b8cf98ffd212192bf7",
+    "_codex_study.py": "1f74ccb45e7903581ab4481592fdb6f01e213e6cdcb3c51d60f1ee05f3b0cd87",
+}
+
+
+def pin_agent_files(hashes, previous):
+    if isinstance(previous, dict) and previous.get("autoresearch.py") == PRE_AGENT_FILES["autoresearch.py"]:
+        hashes.update({name: value for name, value in PRE_AGENT_FILES.items() if name in hashes})
+        return True
+    if "_codex_study.py" in hashes:
+        hashes["_agent_cli.py"] = digest_file(Path(__file__).with_name("_agent_cli.py"))
+    return False
 
 
 def digest(value: dict) -> str:
@@ -46,6 +63,20 @@ def choose_mode(mode: str, question: str, source: Path | None) -> str:
     raise ValueError("이 질문에 맞는 자동 계산을 정할 수 없습니다. 두 준위 혼합각 연구라면 --mode mixing, "
                      "적분이라면 'integrate sin(x) from 0 to pi'처럼 수식과 구간을 적은 질문, "
                      "관측 자료가 있다면 --input과 CSV의 절대 경로를 사용하세요.")
+
+
+@contextmanager
+def reserve_codex(project, state, persist):
+    """An interrupted request counts. Only a known failure before exec is refundable."""
+    from _agent_cli import AgentUnavailable
+    state["codex_requests"] += 1
+    persist(project, state)
+    try:
+        yield
+    except AgentUnavailable:
+        state["codex_requests"] -= 1
+        persist(project, state)
+        raise
 
 
 def require_codex(allowed: bool) -> None:
@@ -94,9 +125,11 @@ def design(project: Path, mode: str, source: Path | None, limit: int, atol: floa
         raise ValueError("알 수 없는 실험입니다.")
     # Manual observations may be appended independently of this study.
     inputs = {k: manual.get(k) for k in ("question", "hypothesis", "alternative", "plan", "stop_when")}
+    hashes = {name: digest_file(Path(__file__).with_name(name)) for name in files}
+    pin_agent_files(hashes, existing.get("code_sha256") if existing else None)
     return {"schema_version": 1, "mode": mode, "question": question, "design_sha256": digest(inputs),
             "input": metadata, "max_steps": limit, "atol": atol,
-            "code_sha256": {name: digest_file(Path(__file__).with_name(name)) for name in files}, **plan}
+            "code_sha256": hashes, **plan}
 
 
 def advance(state: dict, *, allow_codex: bool = False, recorded: dict | None = None) -> None:
@@ -297,10 +330,8 @@ def execute(project: Path, args: argparse.Namespace) -> dict:
                 if review_budget_used(state):
                     stop_reviews(state)
                 else:
-                    # Reserve the call before sending so interruptions cannot reset the cap.
-                    state["codex_requests"] += 1
-                    save(project, state)
-                    advance(state, allow_codex=args.allow_codex)
+                    with reserve_codex(project, state, save):
+                        advance(state, allow_codex=args.allow_codex)
                     if review_budget_used(state):
                         stop_reviews(state)
             else:
@@ -336,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
         cmd.add_argument("project", type=Path)
         if name != "verify":
             cmd.add_argument("--allow-codex", action="store_true",
-                             help="Allow this command to share the question and experiment summaries with Codex")
+                             help="Prepare Codex CLI if missing and allow sharing the question and experiment summaries with Codex")
         if name in ("start", "run"):
             cmd.add_argument("--mode", choices=MODES)
             cmd.add_argument("--input", type=Path, help="Absolute path to an existing UTF-8 size,value CSV")

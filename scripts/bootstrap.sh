@@ -6,7 +6,7 @@ dir=${0%/*}
 CDPATH= cd -P "$dir/.."
 for arg do
     case "$arg" in
-        -h|--help) echo 'Usage: sh scripts/bootstrap.sh [--device cpu|cuda] [--llm]'; exit 0 ;;
+        -h|--help) echo 'Usage: sh scripts/bootstrap.sh [--device cpu|cuda] [--llm] [--agent codex|claude|both]'; exit 0 ;;
         --check) echo 'Use scripts/setup_experiments.py --device cpu|cuda --check for a local probe.' >&2; exit 1 ;;
     esac
 done

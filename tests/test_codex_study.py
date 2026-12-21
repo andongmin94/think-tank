@@ -107,6 +107,36 @@ def test_no_unsupported_fallback_or_repeated_experiment(monkeypatch):
         cs.step(params, [], 1e-5, recorded={})
 
 
+def test_7963787_resume_keeps_budget_on_missing_cli_and_replays_offline(tmp_path, monkeypatch):
+    import _agent_cli as agents
+
+    folder = tmp_path / "study"
+    assert research.main(["init", str(folder), "--question", "numerical test"]) == 0
+    with monkeypatch.context() as patches:
+        patches.setattr(cs, "_ask", lambda *args: initial(action()))
+        assert autoresearch.main(["start", str(folder), "--mode", "codex", "--allow-codex"]) == 0
+    file = folder / "autonomy.json"
+    state = json.loads(file.read_bytes())
+    state.pop("state_sha256")
+    hashes = state["code_sha256"]
+    assert hashes.pop("_agent_cli.py") == autoresearch.digest_file(Path(agents.__file__))
+    hashes.update(autoresearch.PRE_AGENT_FILES)
+    autoresearch.save(folder, state)
+    before = file.read_bytes()
+    monkeypatch.setattr(agents, "_candidates", lambda name: [])
+    monkeypatch.setattr(agents, "CACHE", tmp_path / "absent")
+    monkeypatch.setenv("UV_OFFLINE", "1")
+    assert autoresearch.main(["step", str(folder), "--allow-codex"]) == 2
+    assert file.read_bytes() == before
+    monkeypatch.setattr(agents, "_candidates", lambda name: pytest.fail("offline CLI probe"))
+    assert autoresearch.main(["verify", str(folder)]) == 0
+    monkeypatch.setattr(cs, "_ask", lambda *args: review(decision="inconclusive"))
+    assert autoresearch.main(["run", str(folder), "--allow-codex"]) == 0
+    result = json.loads(file.read_bytes())
+    assert result["codex_requests"] == 2 and result["code_sha256"] == hashes
+    assert autoresearch.main(["verify", str(folder)]) == 0
+
+
 def test_cli_cannot_fall_back_to_an_api_key(monkeypatch):
     monkeypatch.setattr(cs, "_executable", lambda: Path("codex"))
     monkeypatch.setenv("OPENAI_API_KEY", "secret")

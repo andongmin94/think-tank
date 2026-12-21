@@ -16,7 +16,7 @@
 
 ## 빠른 시작
 
-**Git, uv, Python, py, pip가 모두 없어도 시작할 수 있습니다.** 인터넷에 연결한 뒤 아래 방법으로 Think Tank를 받고 설치 명령 한 번을 실행하세요.
+**Git, uv, Python, py, pip가 모두 없어도 시작할 수 있습니다.** 인터넷에 연결한 뒤 아래 방법으로 Think Tank를 받고 설치 명령 한 번을 실행하세요. [Codex CLI와 Claude Code](#codex-cli와-claude-code-선택-설치)도 같은 명령으로 준비할 수 있습니다.
 
 - **Git이 없다면** [GitHub의 main 브랜치](https://github.com/andongmin94/think-tank/tree/main)에서 **Code → Download ZIP**을 선택하세요. [ZIP 직접 받기](https://github.com/andongmin94/think-tank/archive/refs/heads/main.zip)도 가능합니다. 새 폴더에 압축을 풀고 `SKILL.md`와 `scripts`가 있는 `think-tank-main` 폴더에서 터미널을 여세요. 업데이트할 때도 새 ZIP을 별도 폴더에 풉니다.
 - **Git을 쓰고 있다면** `git clone --branch main https://github.com/andongmin94/think-tank.git`으로 받은 다음 `think-tank` 폴더로 이동하세요. 이 방식으로 받은 설치본은 `main`에서 `git pull --ff-only`로 업데이트할 수 있습니다.
@@ -82,6 +82,40 @@ python scripts/think_tank.py export article.md         # 공식 템플릿 DOCX(+
 - macOS와 Linux에서는 프로젝트 가상환경의 `bin/python` 또는 버전을 확인한 `python3.15`를 사용합니다. 문서 출력용 패키지는 [실행 환경](#실행-환경)을 참고해 프로젝트 가상환경에 설치하세요.
 
 원고 작업의 자세한 흐름은 [빠른 시작 문서](references/quickstart.md)에 있습니다.
+
+## Codex CLI와 Claude Code 선택 설치
+
+기본 설치에서는 두 CLI를 받지 않습니다. 처음부터 필요하면 위 설치 명령에 `--agent codex`, `--agent claude` 또는 `--agent both`를 붙이세요. 기존 환경에도 같은 명령을 쓸 수 있습니다. `--llm`은 로컬 학습 패키지용입니다.
+
+**Windows PowerShell**
+
+```powershell
+$tools = & .\scripts\bootstrap.ps1 --agent both | ConvertFrom-Json
+$py = $tools.python
+& $tools.agents.codex.path --version
+& $tools.agents.claude.path --version
+```
+
+**Linux · macOS**
+
+```sh
+sh scripts/bootstrap.sh --agent both
+```
+
+결과 JSON의 `agents.codex`와 `agents.claude`에는 선택한 도구의 절대 경로 `path`와 버전 `version`이 담깁니다. PATH, 공식 설치 위치, 앱 번들, 전용 폴더 순으로 실행 가능한 도구를 찾습니다. 없으면 공급자의 최신 정식 배포 파일을 받아 SHA-256과 `--version`을 확인한 뒤 `.agent-bin/<이름>/bin/`에 둡니다. Node.js, npm, 셸 재시작이 필요 없습니다. `UV_OFFLINE=1`이면 설치된 도구만 사용합니다.
+
+설치 명령은 로그인하거나 모델을 호출하지 않습니다. 처음 사용할 때 필요한 도구만 직접 로그인하세요.
+
+| 도구 | PowerShell | Linux·macOS 전용 폴더에 새로 설치한 경우 |
+| --- | --- | --- |
+| [Codex CLI](https://developers.openai.com/codex/auth/) | `& $tools.agents.codex.path login` | `./.agent-bin/codex/bin/codex login` |
+| [Claude Code](https://code.claude.com/docs/en/cli-reference) | `& $tools.agents.claude.path auth login` | `./.agent-bin/claude/bin/claude auth login` |
+
+기존 설치를 재사용했다면 반환된 `path`를 실행하세요. [스킬을 설치](#설치)한 뒤 Codex에서 `$think-tank`, Claude Code에서 `/think-tank`로 호출합니다.
+
+`--allow-codex`로 승인한 논문 연구와 [Codex 자율 연구](#codex-자율-연구-선택)는 모델 요청 직전에 Codex CLI가 없으면 자동으로 준비합니다. 설치 실패나 미로그인은 요청 횟수에서 제외합니다. 안내된 경로로 ChatGPT 계정에 로그인한 뒤 같은 연구 명령을 다시 실행하세요. 전송 도중 중단된 요청은 횟수에 포함합니다. 로컬 수치 연구와 `verify`는 두 도구를 설치하거나 호출하지 않습니다.
+
+Windows의 한글·공백 경로에서 Git, uv, Python, Node.js와 두 CLI가 PATH에 없는 상태로 `--agent both`를 검증했습니다. Python 3.15.3, Codex CLI 0.179.0, Claude Code 2.1.353을 설치하고 PowerShell 5.1에서 네트워크를 차단한 채 재사용했습니다. 미로그인 상태에서 모델 요청은 0회였습니다. 이 버전은 검증 당시의 설치 결과입니다.
 
 ## 문헌 검색부터 논문 초안까지
 
@@ -493,7 +527,7 @@ python scripts/autoresearch.py verify "../관측 연구"
 
 ### Codex 자율 연구 선택
 
-이 모드는 사용자가 명시적으로 선택할 때만 켭니다. `auto`에서 자동으로 전환하지 않습니다. ChatGPT 계정으로 로그인한 Codex CLI에 연구 질문과 이 실행의 설계·계산 요약을 전송하며 계정 사용량이 발생할 수 있습니다. 질문에 비공개 정보를 넣지 마세요. 원고, 기존 수동 가설 메모, CSV, 개인 파일은 모델에 제공하지 않습니다. 연결이 실패해도 유료 API나 다른 제공자로 전환하지 않습니다.
+사용자가 명시적으로 선택하면 [Codex CLI를 준비](#codex-cli와-claude-code-선택-설치)합니다. `auto`에서 자동으로 전환하지 않습니다. ChatGPT 계정으로 로그인한 Codex CLI에 연구 질문과 이 실행의 설계·계산 요약을 전송하며 계정 사용량이 발생할 수 있습니다. 질문에 비공개 정보를 넣지 마세요. 원고, 기존 수동 가설 메모, CSV, 개인 파일은 모델에 제공하지 않습니다. 연결이 실패해도 유료 API나 다른 제공자로 전환하지 않습니다.
 
 ```sh
 python scripts/research.py init "../임계점 연구" --question "0≤x≤1에서 x³+x가 1에 도달하는 지점을 수치적으로 추정하고 다른 방식으로 검증해 줘."
@@ -620,7 +654,7 @@ Windows PowerShell에서는 `$HOME` 대신 `$env:USERPROFILE`을 사용할 수 �
 
 코드 실행·파일 생성을 활성화한 뒤 **Customize > Skills**의 **Skill 추가(+) > Skill 업로드(Upload a skill)**에서 `think-tank.zip`을 업로드하고 켭니다. [Skill tools CI](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)의 해당 커밋 실행에서 `think-tank-skill` artifact를 받으면 안에 설치용 ZIP이 있습니다. GitHub의 바깥 artifact ZIP을 한 번 풀고 **안쪽 `think-tank.zip`**을 업로드합니다.
 
-ZIP에는 `think-tank/SKILL.md`, 두 설치 진입점과 공통 스크립트, 의존성 목록, 참고 자료, 에셋과 DDP 예제가 포함됩니다. Git, uv, Python 실행 파일과 가상환경은 제외합니다. 별도 Claude 전용 프롬프트나 API 키는 필요하지 않습니다. **업로드 형식 지원과 실제 Claude 실행 검증은 별개**이며, Word가 없는 환경에서는 원고 소스·서지·그림·checklist를 전달합니다. IEEE 2개 매체는 Pandoc과 문서 의존성이 있으면 `export --docx-only`로 편집용 DOCX도 만들 수 있습니다. EMSE·JMLR MLOSS는 아래 매체별 안내를 따릅니다. Microsoft Word로 렌더링하지 않았다면 native Word/PDF 검증은 미완료입니다.
+ZIP에는 `think-tank/SKILL.md`, 두 설치 진입점과 공통 스크립트, 의존성 목록, 참고 자료, 에셋과 DDP 예제가 포함됩니다. Git, uv, Python, Codex CLI, Claude Code 실행 파일과 가상환경은 제외합니다. 별도 Claude 전용 프롬프트나 API 키는 필요하지 않습니다. **업로드 형식 지원과 실제 Claude 실행 검증은 별개**이며, Word가 없는 환경에서는 원고 소스·서지·그림·checklist를 전달합니다. IEEE 2개 매체는 Pandoc과 문서 의존성이 있으면 `export --docx-only`로 편집용 DOCX도 만들 수 있습니다. EMSE·JMLR MLOSS는 아래 매체별 안내를 따릅니다. Microsoft Word로 렌더링하지 않았다면 native Word/PDF 검증은 미완료입니다.
 
 ### Codex
 

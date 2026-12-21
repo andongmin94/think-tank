@@ -25,8 +25,20 @@ V2_DEPENDENCIES = {
 }
 
 
+def pin_pre_agent(hashes):
+    # Exact hashes before local CLI setup (7963787), independent of current source files.
+    hashes.pop("_agent_cli.py", None)
+    hashes.update({
+        "autoresearch.py": "3dc14e4eb2cef0371947210c97d1a49d8fedfdd745c8f1b8cf98ffd212192bf7",
+        "_codex_study.py": "1f74ccb45e7903581ab4481592fdb6f01e213e6cdcb3c51d60f1ee05f3b0cd87",
+        "scholar.py": "1eb1eddbeb04ce0046d3be553d964a641ee908eda8172fac2266768f4dac7a3b",
+        "_scholar_model.py": "d54c808c831d1ec5e5f6adc0619c2eed58e115ee7cad3bf5c3bd0623c8f45094",
+    })
+
+
 def pin_pre_patch(state):
     hashes = state["code_sha256"]
+    pin_pre_agent(hashes)
     for name, value in {
         "scholar.py": "b19bca62544ccd73fd9d8e535b3ff8ffc554bd9f77e18598700bcf5b5e428c6d",
         "_scholar_python.py": "a0ec2dc7bc53972a646848e7b1a9656eb09a13a4c8dc8bdb42cfa115c6b714a8",
@@ -40,6 +52,7 @@ def pin_pre_patch(state):
 
 def pin_pre_315(state):
     hashes = state["code_sha256"]
+    pin_pre_agent(hashes)
     state.pop("experiment_python", None)
     hashes["scholar.py"] = "3da7b485f32af03a75ac259f4656c06be0e929249f483ecdecc0780b2d9325d7"
     if "python_experiment" in state:
@@ -179,7 +192,7 @@ def test_complete_track_on_existing_project_and_offline_replay(offline, monkeypa
     before = {p: p.read_bytes() for p in project.iterdir()}
     start = cli("start")
     assert start["schema_version"] == 2 and start["review_sources"] == {} and start["dataset"] is None
-    assert set(start["code_sha256"]) == set(study.SCRIPTS + study.DEEP_SCRIPTS)
+    assert set(start["code_sha256"]) == {*study.SCRIPTS, *study.DEEP_SCRIPTS, "_agent_cli.py"}
     assert start["steps"] == start["sources"] == [] and calls == [] and start["status"] == "running"
     cli("start", *ALLOW, fail=True)
     for count in range(1, 9):
@@ -377,7 +390,7 @@ def test_isolated_codex_transport_and_login(tmp_path, monkeypatch):
     folder = tmp_path / "study"
     folder.mkdir()
     exe = tmp_path / "test-cli"
-    monkeypatch.setattr(model, "_executable", lambda: exe)
+    monkeypatch.setattr(model, "_executable", lambda project: exe)
     monkeypatch.setenv("OPENAI_API_KEY", "private")
     monkeypatch.setenv("CODEX_API_KEY", "private")
     monkeypatch.setenv("OPENAI_BASE_URL", "private")
@@ -408,7 +421,7 @@ def test_isolated_codex_transport_and_login(tmp_path, monkeypatch):
     mode = b"Logged in using ChatGPT"
     assert model.ask("query", question, folder) == expected
     assert len(requests) == 1
-    monkeypatch.setattr(model, "_executable", lambda: folder / "codex")
+    monkeypatch.setattr(model, "_executable", lambda project: folder / "codex")
     with pytest.raises(ValueError, match="연구 폴더"):
         model.ask("query", question, folder)
 
@@ -447,7 +460,7 @@ def experiment(papers):
 
 
 def test_app_flags_and_cli_errors(tmp_path):
-    # Start saves only a local checkpoint. An empty PATH rules out any model executable.
+    # Start and verify must work without PATH tools or authorization for a model request.
     project = tmp_path / "새 연구"
     python = [sys.executable, "-E", "-s", "-S", "-B", "-X", "utf8"]
     commands = [
@@ -473,6 +486,7 @@ def test_app_flags_and_cli_errors(tmp_path):
 
 def v1_project(project, answers):
     manifest = {name: study.digest_file(SCRIPTS / name) for name in study.SCRIPTS}
+    pin_pre_agent(manifest)
     manifest.update({
         "scholar.py": "a25b454b7aa47e797991da1f93c76169460be1f9a8e34cb40c49e560452c9fb3",
         "_scholar_model.py": "73793abf9655ebfefe6b9c09efc286c8126f545ad30a182f8b10c9376ca19ee2",
@@ -486,6 +500,23 @@ def v1_project(project, answers):
     state = study.initial(question, version=1, legacy=manifest)
     state.update(started_at="2026-01-01T00:00:00+00:00", python="3.11", platform="win32")
     study.save(project, state, new=True)
+
+
+def test_pre_agent_study_replays_only_unchanged_hashes(offline, monkeypatch):
+    project, _, calls, cli = offline
+    state = cli("start")
+    state.pop("state_sha256")
+    hashes = state["code_sha256"]
+    assert hashes["_agent_cli.py"] == study.digest_file(SCRIPTS / "_agent_cli.py")
+    pin_pre_agent(hashes)
+    study.checkpoint(project, state)
+    assert cli("verify")["code_sha256"] == hashes and not calls
+    assert cli("run")["status"] == "completed"
+    monkeypatch.setattr(study.model, "ask", blocked)
+    assert cli("verify")["code_sha256"] == hashes
+    hashes["_codex_study.py"] = "b" * 64
+    study.checkpoint(project, state)
+    assert "code_sha256" in cli("verify", fail=True)
 
 
 def test_legacy_resume_replay_and_exact_revision(offline, monkeypatch):
@@ -756,6 +787,7 @@ def test_prior_complete_body_v2_resume_and_replay(offline, reader):
     project, answers, calls, cli = offline
     state = cli("start")
     del state["state_sha256"]
+    pin_pre_agent(state["code_sha256"])
     state["code_sha256"].update({
         **V2_DEPENDENCIES,
         "scholar.py": "244dd98742da9ab06ecc1f9976627603037a912136c63da57792ef15bb104fd8",
@@ -777,6 +809,7 @@ def test_previous_excerpt_manifest_is_completed_verify_only(offline, monkeypatch
     state = study.initial(question)
     state.update(started_at="2026-01-01T00:00:00+00:00", python="3.11", platform="win32",
                  codex_requests=7, search_requests=1)
+    pin_pre_agent(state["code_sha256"])
     state["code_sha256"].update({
         "scholar.py": "353e36ed846b851c321c40fb70390e0bb084f3522a32641259cc972d40a8edaa",
         "_scholar_model.py": "543d5a9b29adb8920ca4978d06e587a5e456c436e878b072a16e4cbdd57cc6eb",
@@ -1055,6 +1088,7 @@ def test_v3_sql_uses_complete_csv_and_rechecks_original(offline, monkeypatch):
 
 def pre_python_checkpoint(project, state, *, older=False):
     del state["state_sha256"]
+    pin_pre_agent(state["code_sha256"])
     state["code_sha256"].update({
         "scholar.py": "6312c958e9f473d7a360f9eb38285eee3b5d93a49c13ac594815d89c5a7b2a99",
         "_scholar_model.py": "e7eb88666520a872b62c8c64d8ade5b6bb89eef033f326ac68b10ef18df0c6d8",
@@ -1280,6 +1314,7 @@ def test_b6c9372_manifest_replays_without_a_new_training_budget(offline, monkeyp
     state = cli("start", *flags)
     del state["state_sha256"]
     hashes = state["code_sha256"]
+    pin_pre_agent(hashes)
     hashes.update({
         "scholar.py": "e89119ad19a15c56be18af4157781f929cf1b6d93040f3f82be1b52d1b3470c9",
         "_scholar_model.py": "813555d9f24b69488de9e6a698fd3702f87154fa4e3878ac4aa2d1951c43cf0f",
@@ -1663,7 +1698,8 @@ def test_local_ddp_inputs_never_leave_invocation(offline, monkeypatch, distribut
     workload = state["ddp_config"]["workload"]
     assert workload["data_sha256"] == (None if mode == "module" else study.digest_file(corpus))
     assert not state["allow_data"] and state["dataset"] is None
-    assert len(state["code_sha256"]) == 22 and all(n in state["code_sha256"] for n in study.DDP_WORKLOADS)
+    assert len(state["code_sha256"]) == 23
+    assert all(n in state["code_sha256"] for n in (*study.DDP_WORKLOADS, "_agent_cli.py"))
     original = study.model.ask
 
     def ask(stage, context, folder):
@@ -1760,7 +1796,7 @@ def test_local_design_requires_the_matching_runner_and_loss_metric():
 @pytest.mark.parametrize("task", [None, "module", "causal_lm"])
 def test_ddp_model_requests_declarative_plans_only(tmp_path, monkeypatch, task):
     model = study.model
-    monkeypatch.setattr(model, "_executable", lambda: tmp_path / "test-cli")
+    monkeypatch.setattr(model, "_executable", lambda project: tmp_path / "test-cli")
     answers = responses()
     payload = {"schema_version": 3, "question": "Compare classifiers", "python_experiment": "ddp",
                "language": "Fixture JSON schema", "ddp": {"world_size": 4}}
@@ -1818,7 +1854,7 @@ def test_verified_python_rejects_stale_execution_claim_after_numeric_correction(
 def test_python_prompt_uses_only_the_selected_runner(tmp_path, monkeypatch, gpu_count):
     model = study.model
     folder = tmp_path / "study"
-    monkeypatch.setattr(model, "_executable", lambda: tmp_path / "test-cli")
+    monkeypatch.setattr(model, "_executable", lambda project: tmp_path / "test-cli")
     answers = responses()
     context = {"schema_version": 3, "question": "Train a classifier", "dataset": {"sample_rows": []},
                "language": "Offline Python guide", "python_experiment": "cuda"}

@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = [IO.Directory]::GetParent($PSScriptRoot).FullName
 if ($args -contains '--help' -or $args -contains '-h') {
-    'Usage: scripts/bootstrap.ps1 [--device cpu|cuda] [--llm]'
+    'Usage: scripts/bootstrap.ps1 [--device cpu|cuda] [--llm] [--agent codex|claude|both]'
     return
 }
 if ($args -contains '--check') { throw 'Use scripts/setup_experiments.py --device cpu|cuda --check for a local probe.' }

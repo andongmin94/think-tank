@@ -129,12 +129,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--device", choices=("cpu", "cuda"), help="Install and check the optional PyTorch runtime")
     parser.add_argument("--llm", action="store_true", help="Include local fine-tuning packages (CPU by default)")
+    parser.add_argument("--agent", choices=("codex", "claude", "both"),
+                        help="Prepare selected native CLI tools without logging in or calling a model")
     args = parser.parse_args(argv)
     try:
-        exe = prepare(args.device, args.llm)
+        result = {"python": str(prepare(args.device, args.llm))}
+        if args.agent:
+            from _agent_cli import prepare_agent
+            names = ("codex", "claude") if args.agent == "both" else (args.agent,)
+            result["agents"] = {name: prepare_agent(name) for name in names}
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"Think Tank 환경 준비 실패. {error}\n")
-    print(json.dumps({"python": str(exe)}))
+    print(json.dumps(result))
 
 
 if __name__ == "__main__":

@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from _agent_cli import check_login
 from _codex_study import _executable, _object
 
 
@@ -255,7 +256,7 @@ def validate(stage: str, response: dict, *, deep=False, batched=False, local=Fal
 
 def ask(stage: str, context: dict, project: Path) -> dict:
     """One ephemeral call. Only explicit context is serialized into stdin."""
-    executable = _executable().resolve()
+    executable = _executable(project).resolve()
     if executable.is_relative_to(project.resolve()):
         raise ValueError("연구 폴더 안의 실행 파일은 사용할 수 없습니다.")
     batched = context.get("schema_version") == 3
@@ -345,10 +346,7 @@ no body claim. Use at least one verified body passage. Keep each discussion conc
         schema_path.write_text(json.dumps(schema), encoding="utf-8")
         options = dict(cwd=work, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         try:
-            login = subprocess.run([executable, "login", "status"], stdin=subprocess.DEVNULL,
-                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15, **options)
-            if login.returncode or b"chatgpt" not in login.stdout.lower():
-                raise ValueError("ChatGPT 계정으로 로그인한 Codex CLI가 필요합니다. API 키는 사용하지 않습니다.")
+            check_login(executable, **options)
             cmd = [executable, "exec", "--ephemeral", "--sandbox", "read-only", "--skip-git-repo-check",
                    "--ignore-user-config", "--no-subagents", "--color", "never",
                    "-c", 'web_search="disabled"', "-c", "project_doc_max_bytes=0",

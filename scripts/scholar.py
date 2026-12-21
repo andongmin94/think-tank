@@ -9,7 +9,7 @@ import re
 import sys
 
 from _publication_files import digest_file, ensure_unlinked
-from autoresearch import digest, lock_project, write_atomic
+from autoresearch import digest, lock_project, pin_agent_files, reserve_codex, write_atomic
 import research
 import _scholar_data as data
 import _scholar_ddp as ddp
@@ -113,14 +113,22 @@ def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=N
     if version == 1:
         if digest(legacy) != V1_MANIFEST:
             raise ValueError("v1 연구 코드 해시가 기준 버전 6d0d153과 다릅니다.")
-        for name in SCRIPTS[5:]:  # Shared non-scholar dependencies remain pinned.
-            if digest_file(Path(__file__).with_name(name)) != legacy[name]:
+        shared = {name: digest_file(Path(__file__).with_name(name)) for name in SCRIPTS[5:]}
+        pin_agent_files(shared, legacy)
+        for name, value in shared.items():
+            if value != legacy[name]:
                 raise ValueError(f"v1 연구의 공용 도구가 변경되었습니다. {name}")
         state["code_sha256"] = legacy
     else:
         state.update(allow_data=allow_data, review_sources={}, dataset=None,
                      code_sha256={name: digest_file(Path(__file__).with_name(name))
                                   for name in SCRIPTS + DEEP_SCRIPTS})
+        if pin_agent_files(state["code_sha256"], legacy):
+            # Restore the exact companion hashes from 7963787 before checking older full manifests.
+            state["code_sha256"].update({
+                "scholar.py": "1eb1eddbeb04ce0046d3be553d964a641ee908eda8172fac2266768f4dac7a3b",
+                "_scholar_model.py": "d54c808c831d1ec5e5f6adc0619c2eed58e115ee7cad3bf5c3bd0623c8f45094",
+            })
         if version == 3:
             if type(paper_limit) is not int or not 1 <= paper_limit <= 50:
                 raise ValueError(BATCH_NOTICE)
@@ -760,9 +768,8 @@ def one_step(project, state, *, endpoint=None, local_inputs=None):
         key = state["next"]
         response = None
         if key in model.SCHEMAS:
-            state["codex_requests"] += 1
-            save(project, state)  # Reserve the attempt before sending, including interrupted requests.
-            response = model.ask(key, context(state), project)
+            with reserve_codex(project, state, save):
+                response = model.ask(key, context(state), project)
         elif key in ("search", "dataset"):
             query = latest(state, "query")
             if key == "dataset" and not (state.get("allow_data") and query["dataset_queries"]):
@@ -876,7 +883,7 @@ def main(argv=None):
         pyexp.add_training_args(cmd)
         ddp.add_args(cmd)
         if name != "verify":
-            cmd.add_argument("--allow-codex", action="store_true", help="Share this question and study outputs with Codex")
+            cmd.add_argument("--allow-codex", action="store_true", help="Prepare Codex CLI if missing and share this question and study outputs with Codex")
             cmd.add_argument("--allow-search", action="store_true", help="Send search terms to OpenAlex and Crossref")
             cmd.add_argument("--allow-full-text", action="store_true",
                              help="Share licensed PMC/arXiv bodies with Codex. Default up to two papers, "
