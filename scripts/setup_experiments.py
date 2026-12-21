@@ -15,9 +15,11 @@ import _scholar_sandbox as sandbox
 
 # Official CPython x64 wheels. The ABI and integrity pin must refer to the same build.
 TORCH = {
-    "3.15": {"cpu": "e799161f94d97485857ec82424e40a83d7648ab02c03e3d6e71c7838a4d7b89e",
-             "cu130": "a2c434318e3c84b52a7ed72c868b0d4930f9ddffb9b1eb97b32137f2a61ab075"},
-    "3.12": {"cpu": "c52adc3bd526ff7fc5bdcc58fc4a76e6214d09951b646ffe5256ebd7ba60cef1",
+    "3.15": {"version": "2.16.0", "cuda": "cu132",
+             "cpu": "877efe513f9b262c04ce58be578d597ddbb90f8777d2ba7489cee4653040ca6f",
+             "cu132": "865228764c65ea6e5c76665177222c049b070b4c12336f17fcb73cb3332f44ce"},
+    "3.12": {"version": "2.14.1", "cuda": "cu130",
+             "cpu": "c52adc3bd526ff7fc5bdcc58fc4a76e6214d09951b646ffe5256ebd7ba60cef1",
              "cu130": "0a09031e93632d14ef49553acd6211ece3ae9cdc0969a369b8c24e3cc4d15be9"},
 }
 LIBRARIES = ("numpy==2.5.5", "scipy==1.18.1", "scikit-learn==1.10.0", "pandas==3.1.2", "safetensors==0.8.0")
@@ -44,13 +46,13 @@ def _install(device, version, run_uv):
     venv = sandbox.environment(resolved)
     packages = venv / "Lib" / "site-packages"
     # The CUDA wheel also runs CPU experiments. Never downgrade it on a CPU setup.
-    tag = "cu130" if device == "cuda" or (packages / "torch-2.14.1+cu130.dist-info").is_dir() else "cpu"
     family = sandbox.series(actual)
+    build = TORCH[family]
+    tag = build["cuda"] if device == "cuda" or any(packages.glob("torch-*+cu*.dist-info")) else "cpu"
     abi = "cp" + family.replace(".", "")
-    digest = TORCH[family][tag]
     wheel = (f"https://download-r2.pytorch.org/whl/{tag}/"
-             f"torch-2.14.1%2B{tag}-{abi}-{abi}-win_amd64.whl#sha256={digest}")
-    required = ["torch-2.14.1+" + tag]
+             f"torch-{build['version']}%2B{tag}-{abi}-{abi}-win_amd64.whl#sha256={build[tag]}")
+    required = [f"torch-{build['version']}+{tag}"]
     required.extend(spec.replace("-", "_").replace("==", "-") for spec in LIBRARIES)
     if not all((packages / (name + ".dist-info")).is_dir() for name in required):
         run_uv("pip", "install", "--python", str(venv / "Scripts" / "python.exe"), "--only-binary", ":all:",
@@ -103,6 +105,8 @@ def main(argv=None):
         version = args.python_version if args.check else install(args.device, args.python_version)
         info = experiments.probe(args.device, budget, python_version=version)
         venv = sandbox.environment(sandbox.interpreter(info["python"]))
+        if args.python_version is None and info["python"] == sandbox.COMPATIBLE:
+            info["fallback"] = "Python 3.15 환경이 없거나 호환되지 않습니다. --check --python-version 3.15로 원인을 확인하세요."
         print(json.dumps({**info, "venv": venv.name}))
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Python 실험 환경 준비 실패. {exc}\n")

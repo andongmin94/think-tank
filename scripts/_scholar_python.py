@@ -107,6 +107,10 @@ def _packages(version, device, ddp, llm):
     if len(wheels) != 1 or missing:
         raise sandbox.Unavailable(f"Python {version} 패키지를 확인하세요. {', '.join(missing) or 'PyTorch'}")
     torch = wheels[0].name.removeprefix("torch-").removesuffix(".dist-info")
+    # Windows CPython 3.15 can crash on shutdown after backward() with this build.
+    if sandbox.series(version) == "3.15" and torch.partition("+")[0] == "2.14.1":
+        raise sandbox.Unavailable("Windows Python 3.15에서 PyTorch 2.14.1은 종료 오류가 있어 제외합니다. "
+                                  "setup_experiments.py로 2.16.0을 설치하세요.")
     if device == "cuda" and "+cu" not in torch:
         raise sandbox.Unavailable(f"Python {version}에 CUDA용 PyTorch가 없습니다.")
     return torch

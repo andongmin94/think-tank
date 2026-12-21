@@ -66,7 +66,7 @@ def windows(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox, "ROOT", tmp_path)
     monkeypatch.setattr(sandbox, "require_windows", lambda: None)
 
-    def prepare(version, name, *, omit=()):
+    def prepare(version, name, *, omit=(), wheel=None):
         python = tmp_path / ".uv-python" / f"cpython-{version}-windows-x86_64-none" / "python.exe"
         python.parent.mkdir(parents=True, exist_ok=True)
         python.touch()
@@ -75,7 +75,8 @@ def windows(tmp_path, monkeypatch):
         (env / "Scripts/python.exe").touch()
         (env / "pyvenv.cfg").write_text(f"home = {python.parent}\ninclude-system-site-packages = false\n", encoding="utf8")
         packages = env / "Lib/site-packages"
-        for package in ("torch-2.14.1+cpu.dist-info", "torch", "numpy", "safetensors", "pandas", "scipy", "sklearn"):
+        wheel = wheel or ("2.16.0+cpu" if version.startswith("3.15.") else "2.14.1+cpu")
+        for package in (f"torch-{wheel}.dist-info", "torch", "numpy", "safetensors", "pandas", "scipy", "sklearn"):
             if package not in omit:
                 (packages / package).mkdir(parents=True)
         return python
@@ -115,10 +116,11 @@ def test_check_never_installs_or_grants_permissions(windows, monkeypatch, capsys
     monkeypatch.setattr(sandbox, "allow_runtime_read", forbidden)
     monkeypatch.setattr(runner, "_run", lambda folder, runtime: runtime)
     setup.main(["--check", "--device", "cpu"])
-    assert json.loads(capsys.readouterr().out) == {**CPU, "venv": ".venv"}
+    selected = json.loads(capsys.readouterr().out)
+    assert "--python-version 3.15" in selected.pop("fallback") and selected == {**CPU, "venv": ".venv"}
     windows("3.15.2", ".venv-3.15")
     setup.main(["--check", "--device", "cpu"])
-    assert json.loads(capsys.readouterr().out) == {**CPU, "python": "3.15.2", "venv": ".venv-3.15"}
+    assert json.loads(capsys.readouterr().out) == {**CPU, "python": "3.15.2", "torch": "2.16.0+cpu", "venv": ".venv-3.15"}
     setup.main(["--check", "--device", "cpu", "--python-version", "3.12"])
     assert json.loads(capsys.readouterr().out) == {**CPU, "venv": ".venv"}
 
@@ -149,9 +151,29 @@ def test_install_uses_verified_managed_patch_and_matching_wheel(windows, tmp_pat
         ["uv", "venv", "--python", str(python.resolve()), ".venv-3.15"],
     ]
     assert calls[3][4] == str(tmp_path / ".venv-3.15/Scripts/python.exe")
-    assert "cp315-cp315-win_amd64.whl#sha256=" + setup.TORCH["3.15"]["cu130"] in " ".join(calls[3])
+    assert "torch-2.16.0%2Bcu132-cp315-cp315-win_amd64.whl#sha256=" + setup.TORCH["3.15"]["cu132"] in " ".join(calls[3])
     assert calls[4] == python.resolve()
     assert runner.preflight("cpu", python_version="3.12") == CPU
+
+
+@pytest.mark.parametrize("tag", ["cpu", "cu130"])
+def test_windows_315_excludes_unsafe_torch_and_retains_cuda_on_upgrade(windows, monkeypatch, tag):
+    python = windows("3.15.2", ".venv-3.15", wheel="2.14.1+" + tag)
+    assert runner.preflight("cpu") == CPU
+    for device in ("cpu", "cuda"):
+        with pytest.raises(sandbox.Unavailable, match="2.14.1.*2.16.0"):
+            runner.preflight(device, python_version="3.15", ddp=True)
+    calls = []
+    monkeypatch.setattr(sandbox, "allow_runtime_read", lambda python: None)
+
+    def uv(*args, **kwargs):
+        calls.append(args)
+        return setup.subprocess.CompletedProcess(args, 0, stdout=str(python))
+
+    setup._install("cpu", "3.15", uv)
+    expected = "cu132" if tag == "cu130" else "cpu"
+    wheel = f"torch-2.16.0%2B{expected}-cp315-cp315-win_amd64.whl#sha256=" + setup.TORCH["3.15"][expected]
+    assert wheel in " ".join(calls[-1])
 
 
 def test_setup_does_not_accept_python_outside_project(windows, tmp_path):
