@@ -103,15 +103,16 @@ def test_sh_downloads_only_verified_uv_and_reuses_it_offline(tmp_path, system, a
             /bin/cat release > "$file" ;;
         *) exit 2 ;;
     esac""")
-    cmd = [shutil.which("sh"), "scripts/bootstrap.sh"]
-    env = {**os.environ, "PATH": str(tools), "UV_OFFLINE": "0", "DIGEST": "0" * 64}
+    # Git for Windows prepends its own tools when sh.exe starts. Set PATH inside the shell.
+    cmd = [shutil.which("sh"), "-c", 'PATH="$PWD/$TEST_BIN" exec /bin/sh scripts/bootstrap.sh']
+    env = {**os.environ, "TEST_BIN": "tools", "UV_OFFLINE": "0", "DIGEST": "0" * 64}
     failed = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True)
     assert failed.returncode and b"SHA256" in failed.stderr and not list((tmp_path / ".uv-bin").iterdir())
     env["DIGEST"] = digest
     assert subprocess.check_output(cmd, cwd=tmp_path, env=env).strip() == b"ready"
     uv = tmp_path / ".uv-bin/uv"
     assert list(uv.parent.iterdir()) == [uv] and uv.read_bytes() == (tmp_path / "fake-uv").read_bytes()
-    env.update(UV_OFFLINE="1", PATH=str(tmp_path / "scripts"))
+    env.update(UV_OFFLINE="1", TEST_BIN="scripts")
     assert subprocess.check_output(cmd, cwd=tmp_path, env=env).strip() == b"ready"
     uv.unlink()
     rejected = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True)
