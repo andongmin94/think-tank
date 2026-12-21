@@ -129,7 +129,10 @@ def test_linux_cpu_preserves_cuda_and_pins_shared_dependencies(tmp_path, monkeyp
         (tmp_path / "lib/python3.15/site-packages/torch-2.16.0+cu132.dist-info").mkdir(parents=True)
     requests = []
     bootstrap.install_unix_training(tmp_path, "cpu", lambda *args: requests.extend(args))
-    assert ("torch==2.16.0+cpu" in requests) == (not installed)
+    if installed:
+        assert "--torch-backend" not in requests
+    else:
+        assert requests[:3] == ["--torch-backend", "cpu", "torch==2.16.0+cpu"]
     assert {"numpy==2.5.5", "safetensors==0.8.0"} <= set(requests)
 
 
@@ -151,6 +154,16 @@ def test_sh_launcher_checks_path_and_passes_flags(tmp_path):
     env = {**os.environ, "PATH": str(tmp_path)}
     output = subprocess.check_output(cmd, cwd=tmp_path, env=env, encoding="utf8")
     assert output.splitlines()[-3:] == ["--device", "cpu", "--llm"]
+    if os.name != "nt":
+        # The uv result may be an alias in the same directory, but the real binary must stay local.
+        alias = python.with_name("python3")
+        alias.symlink_to(python.name)
+        uv.write_text(uv.read_text(encoding="utf8").replace("/bin/python3.15", "/bin/python3"), encoding="utf8")
+        assert subprocess.check_output(cmd, cwd=tmp_path, env=env, encoding="utf8") == output
+        python.unlink()
+        python.symlink_to("/bin/sh")
+        rejected = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True)
+        assert rejected.returncode and b'Expected project-local Python' in rejected.stderr
     uv.write_text('#!/bin/sh\necho /bin/sh\n', encoding="utf8", newline="\n")
     rejected = subprocess.run(cmd, cwd=tmp_path, env=env, capture_output=True)
     assert rejected.returncode and not rejected.stdout and b'Expected project-local Python' in rejected.stderr

@@ -61,7 +61,8 @@ def install_unix_training(folder, device, install):
                           or (packages / "torch/lib/libtorch_cuda.so").is_file())
         if device == "cuda" or not cuda_installed:
             tag = build["cuda"] if device == "cuda" else "cpu"
-            install("--index", f"https://download.pytorch.org/whl/{tag}", f"torch=={version}+{tag}")
+            # Only PyTorch packages belong on its wheel index. Resolve general dependencies from PyPI.
+            install("--torch-backend", tag, f"torch=={version}+{tag}")
     install(*(pin for pin in setup.LIBRARIES if pin.startswith(("numpy==", "safetensors=="))))
 
 

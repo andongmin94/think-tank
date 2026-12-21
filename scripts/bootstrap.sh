@@ -11,9 +11,15 @@ if [ ! -d "$UV_PYTHON_INSTALL_DIR" ] || ! python=$(uv python find --managed-pyth
     uv python install --install-dir "$UV_PYTHON_INSTALL_DIR" --no-bin --no-registry 3.15.3 >&2
     python=$(uv python find --managed-python --system --no-project 3.15.3)
 fi
-python=$(/usr/bin/realpath "$python")
-case "$python" in
-    "$UV_PYTHON_INSTALL_DIR"/cpython-3.15.3-*/bin/python3.15) ;;
-    *) echo 'Expected project-local Python 3.15.3.' >&2; exit 1 ;;
+# Resolve the directory with shell builtins. uv can return a link such as bin/python3.
+bindir=$(CDPATH= cd -P "${python%/*}" && pwd -P)
+base=${bindir%/bin}
+target=$bindir/python3.15
+case "$target" in
+    "$UV_PYTHON_INSTALL_DIR"/cpython-3.15.3-*/bin/python3.15)
+        if [ "${base%/*}" = "$UV_PYTHON_INSTALL_DIR" ] && [ ! -L "$target" ] && [ "$python" -ef "$target" ]; then
+            exec "$target" -E -s -B -X utf8 "$PWD/scripts/bootstrap.py" "$@"
+        fi ;;
 esac
-exec "$python" -E -s -B -X utf8 "$PWD/scripts/bootstrap.py" "$@"
+echo 'Expected project-local Python 3.15.3.' >&2
+exit 1
