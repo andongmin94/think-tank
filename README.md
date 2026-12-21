@@ -125,16 +125,17 @@ Windows에서 [UCI Covertype](https://archive.ics.uci.edu/dataset/31/covertype)�
 
 Windows x64의 v3 연구에서 `--python-experiment cpu` 또는 `--python-experiment cuda`로 **생성된 Python 코드의 로컬 실행**을 허용할 수 있습니다. 실험은 네트워크 권한을 주지 않은 AppContainer와 Job Object 안에서 실행합니다.
 
-**uv 0.14.0의 기본 목록으로 Python 3.15.3을 설치할 수 있습니다.** 별도 다운로드 목록 URL은 필요 없습니다. 저장소 루트에서 아래 명령을 실행하세요. CUDA로 학습할 때는 두 명령의 `--device cpu`를 모두 `--device cuda`로 바꾸세요.
+[uv 0.14.0](https://github.com/astral-sh/uv/releases/tag/0.14.0)의 기본 목록으로 **Python 3.15.3**을 설치할 수 있습니다. 별도 다운로드 목록 URL은 필요 없습니다. 설치 도구를 시작할 Python 3.11 이상과 [uv](https://docs.astral.sh/uv/getting-started/installation/)를 준비한 뒤 저장소 루트에서 실행하세요. CUDA로 학습할 때는 두 명령의 `--device cpu`를 모두 `--device cuda`로 바꾸세요.
 
 ```powershell
 uv --version
 python scripts/setup_experiments.py --device cpu
-python scripts/setup_experiments.py --device cpu --check
-uv pip check --python .venv\Scripts\python.exe
+$runtime = python scripts/setup_experiments.py --device cpu --check | ConvertFrom-Json
+$runtime
+uv pip check --python (Join-Path $runtime.venv 'Scripts\python.exe')
 ```
 
-- `--check`는 설치나 권한 변경 없이 `python`, `venv`, `torch`와 장치를 확인합니다. 새 설치는 `.venv`를 사용합니다. 다른 버전의 환경이 이미 있으면 보존하고 `.venv-3.15` 또는 `.venv-3.15.3`을 선택합니다. 마지막 명령에는 출력의 `venv` 경로를 사용하세요.
+- `--check`는 설치나 권한 변경 없이 `python`, `venv`, `torch`와 장치를 확인합니다. 새 설치는 `.venv`를 사용합니다. 다른 버전의 환경이 이미 있으면 보존하고 `.venv-3.15` 또는 `.venv-3.15.3`을 선택합니다. 마지막 명령은 실제로 선택된 가상환경의 패키지를 검사합니다.
 - 설치 도구는 `uv`의 자동 다운로드를 끄고 프로젝트의 `.uv-python/`에서 먼저 3.15.3을 찾습니다. 없을 때만 이 폴더에 Python을 설치하고 실제 경로를 확인합니다. 공용 Python, 사용자 PATH와 레지스트리는 변경하지 않습니다.
 - Windows 3.15용은 PyTorch 2.16.0(CPU 또는 CUDA 13.2)을 설치합니다. 2.14.1은 역전파 뒤 프로세스가 비정상 종료될 수 있어 이 조합을 제외합니다. 해당 버전이 있으면 위 설치 명령을 다시 실행하세요. CPU 설치를 요청해도 기존 CUDA 빌드를 유지합니다.
 - 기본 선택 순서는 **3.15.3 → 다른 3.15.x → 3.12.16**입니다. 호환되는 환경을 찾지 못할 때만 다음 버전을 확인합니다. 3.12.16에서는 기존 PyTorch 2.14.1을 사용합니다. 이전 Windows 검사에서 `.venv-3.15`의 3.15.2와 기존 `.venv`의 3.12.16이 함께 있는 상태에서 선택을 확인했습니다.
@@ -372,7 +373,14 @@ model = PeftModel.from_pretrained(base, "../PEFT 어댑터", local_files_only=Tr
 
 두 경우 모두 내보낸 텐서가 학습 결과와 일치했습니다. 학습 조건이 다르고 예제가 작아 두 방식의 성능 우열을 판단하기에는 부족합니다. 별도 LoRA 실행은 15단계에서 멈춰 새 포트로 재참여한 뒤 20단계까지 이어서 학습했고, 처음부터 20단계를 실행한 결과와 가중치 해시가 같았습니다. Windows CUDA·Gloo에서도 RTX 3090 Ti 한 장을 두 작업자가 공유해 CNN과 두 파인튜닝 방식의 학습 및 재검산을 확인했습니다.
 
-**Python 3.15.3 연동 검사**에서는 Windows와 PyTorch 2.16.0+cu132에서 로컬 소형 모델을 LoRA로 4단계 학습했습니다. CPU 작업자 2개와 RTX 3090 Ti 한 장을 공유한 루프백 작업자 2개로 각각 실행했습니다. [Paper Factory](https://github.com/andongmin94/paper-factory)에서 두 연구를 재검산했고 각 실행의 손실값과 모델 해시는 3.15.2에서 같은 예제를 실행했을 때와도 일치했습니다. 실험용 버전을 3.15.2로 지정한 별도 연구는 재검산할 때 해당 패치로 다시 학습했습니다. 문헌 조사와 원고 작성에는 테스트 응답을 사용했습니다.
+**Python 3.15.3 연동 검사**에서는 Windows에서 uv 0.14.0으로 새로 만든 `.venv`에 로컬 LLM 패키지를 추가했습니다. 소형 모델을 LoRA로 4단계씩 학습했고 [Paper Factory](https://github.com/andongmin94/paper-factory)에서 같은 연구를 다시 열어 재학습했습니다. 각 실행의 손실값과 모델 해시가 재현됐고 연구별 원본 파일 8개의 해시도 유지됐습니다. 문헌과 원고에는 테스트 응답을 사용했습니다.
+
+| 설치한 PyTorch | 학습 환경 | 검증 손실 |
+| --- | --- | ---: |
+| `2.16.0+cpu` | CPU 작업자 2개 | 3.25803745 |
+| `2.16.0+cu132` | RTX 3090 Ti 한 장을 공유한 루프백 작업자 2개 | 3.25803745 |
+
+CPU용에서 CUDA용으로 변경한 뒤 격리 실행기의 GPU 학습과 체크포인트 복원도 확인했습니다. 이전 3.15.2 연구의 재검산에는 기록된 패치를 사용했습니다.
 
 전용 환경에 `pytest`와 선택 패키지를 설치하고 `THINK_TANK_TEST_DDP=1`, `THINK_TANK_TEST_LM=1`을 설정하면 `python -m pytest -q tests/test_ddp_workloads.py`로 사용자 모델과 분할 가중치 로딩, 토큰 마스킹, 학습과 내보내기를 검사할 수 있습니다. 테스트는 작은 모델을 로컬에서 생성합니다.
 
