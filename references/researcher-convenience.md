@@ -1,6 +1,6 @@
 # Researcher convenience tools
 
-Use these tools only for the requested task; check each one's `--help`. Python 3.11+ on `PATH` ([runtime](tools.md#runtime-and-source-work)). For every tool:
+Use these tools only for the requested task; check each one's `--help`. Prefer the project's [Python 3.15 environment](runtime.md#locate-and-use-the-installed-skill). For every tool:
 
 - Inputs are explicit local files; no model or submission portal is called. Output goes to a new directory outside the installed skill; inputs stay unchanged.
 - Checks cover files, hashes and quotes only: no scientific evidence, certified truth, quality or novelty, author approval or acceptance.

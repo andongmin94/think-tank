@@ -16,12 +16,15 @@
 
 ## 빠른 시작
 
-Python 3.11 이상을 사용합니다. 처음에는 PowerShell에서 아래 명령으로 저장소를 받습니다. 기존 설치본은 `main`에서 `git pull --ff-only`로 업데이트하세요.
+새 작업은 **Python 3.15.x를 우선** 사용합니다. 기본 연구·원고 CLI는 3.11 이상과 호환됩니다. PowerShell에서 저장소를 받은 뒤 현재 Python 버전과 경로를 확인하세요. 기존 설치본은 `main`에서 `git pull --ff-only`로 업데이트하세요.
 
 ```powershell
 git clone --branch main https://github.com/andongmin94/think-tank.git
 Set-Location think-tank
+python -c "import sys; print(sys.version, sys.executable)"
 ```
+
+아래 예시의 `python`은 확인한 실행 파일을 뜻합니다. 프로젝트에 3.15 가상환경이 있다면 그 실행 파일을 직접 사용하세요. 예를 들어 기존 `.venv`가 3.12라면 그대로 두고 `.\.venv-3.15\Scripts\python.exe`를 사용합니다. 프로젝트 환경이 없으면 설치된 `python3.15` 또는 3.15로 확인한 기본 Python으로 시작할 수 있습니다. [Windows 실험 실행기](#windows에서-python-실험과-gpu-학습-선택하기)와 [DDP](#ddp-분산-학습)는 학습에 쓸 프로젝트 환경을 따로 선택합니다.
 
 **1. 연구 질문부터 시작하기** · [스킬로 설치](#설치)했다면 Claude Code·Claude.ai·Codex에서 무엇을 결정하려는지 알려 주세요.
 
@@ -60,7 +63,7 @@ python scripts/think_tank.py export article.md         # 공식 템플릿 DOCX(+
 - `check`는 **고쳐야 할 것**(예시 포함)과 **사람이 확인할 것**(저자 정보, 사진, 최종 승인 등)을 나눠 보여 줍니다. 뼈대의 `<...>` 자리를 비워 두면 검사에서 잡힙니다.
 - `export`는 원고 옆에 `article-ieee-software-날짜-시간` 폴더를 새로 만듭니다. Word가 없으면 `--docx-only`를 붙이세요.
 - 다른 매체는 `--venue ist`처럼 지정합니다. `check`는 11개 매체 모두 그 매체의 규칙(초록·키워드 수, 구조화 초록, highlights, 단어 수, 필수 선언 섹션)으로 검사합니다. `--repo`(라이선스, 재현 스크립트), `--pdf`(참고문헌 전 본문 쪽수), `--tex`(공식 LaTeX 템플릿)를 주면 원고 밖 요건도 자동 확인합니다. `export`는 IEEE 2곳과 JOSS만 지원하고, 나머지는 각 안내 문서대로 DOCX나 PDF를 준비합니다. 전체 기계용 보고서가 필요하면 `--json`을 붙입니다.
-- macOS에서는 `python3`을 사용합니다. 문서 출력용 패키지는 [실행 환경](#실행-환경)을 참고해 프로젝트 가상환경에 설치하세요.
+- macOS와 Linux에서는 프로젝트 가상환경의 `bin/python` 또는 버전을 확인한 `python3.15`를 사용합니다. 문서 출력용 패키지는 [실행 환경](#실행-환경)을 참고해 프로젝트 가상환경에 설치하세요.
 
 원고 작업의 자세한 흐름은 [빠른 시작 문서](references/quickstart.md)에 있습니다.
 
@@ -120,10 +123,23 @@ Windows에서 [UCI Covertype](https://archive.ics.uci.edu/dataset/31/covertype)�
 
 ### Windows에서 Python 실험과 GPU 학습 선택하기
 
-Windows x64의 v3 연구에서 `--python-experiment cpu` 또는 `--python-experiment cuda`로 **생성된 Python 코드의 로컬 실행**을 허용할 수 있습니다. 실험은 네트워크 권한을 주지 않은 AppContainer와 Job Object 안에서 실행합니다. 설치는 Think Tank 루트에서 `uv` 자동 다운로드를 끄고 `.uv-python/` 안의 CPython 3.12.16 경로를 검증합니다. 패키지는 연결된 `.venv/`에만 설치합니다. 기존 환경이 다른 Python을 사용하면 덮어쓰지 않고 `.venv-3.12/`를 사용합니다. 이미 설치했다면 설치 명령에 `--check`를 붙여 환경만 검사할 수 있습니다. CUDA 환경에서도 CPU 실험이 가능합니다.
+Windows x64의 v3 연구에서 `--python-experiment cpu` 또는 `--python-experiment cuda`로 **생성된 Python 코드의 로컬 실행**을 허용할 수 있습니다. 실험은 네트워크 권한을 주지 않은 AppContainer와 Job Object 안에서 실행합니다.
+
+저장소 루트에서 `setup_experiments.py`를 실행하면 `uv`가 제공하는 정식 **CPython 3.15.x**를 먼저 찾습니다. 설치 도구는 자동 다운로드를 끄고 `.uv-python/`에만 Python을 준비하며 실제 경로를 확인합니다. 일치하는 `.venv`를 재사용하고, 기존 환경이 다른 버전이면 `.venv-3.15`를 별도로 사용합니다. 공용 Python, 사용자 PATH와 레지스트리는 변경하지 않습니다.
+
+```powershell
+python scripts/setup_experiments.py --device cuda
+python scripts/setup_experiments.py --device cuda --check
+```
+
+- GPU가 없으면 `--device cpu`를 사용하세요. CUDA 빌드로 CPU 실험도 가능합니다. `--check`는 설치나 권한 변경 없이 실제로 선택한 `python`, `venv`, `torch`와 장치를 확인합니다.
+- Windows 3.15용은 PyTorch 2.16.0(CPU 또는 CUDA 13.2)을 설치합니다. 2.14.1은 역전파 뒤 프로세스가 비정상 종료될 수 있어 이 조합을 제외합니다. 해당 버전이 있으면 위 설치 명령을 다시 실행하세요. CPU 설치를 요청해도 기존 CUDA 빌드를 유지합니다.
+- 새 실험은 3.15 전용 환경이나 호환 패키지를 쓸 수 없을 때만 프로젝트의 3.12.16과 PyTorch 2.14.1을 사용합니다. 3.15 진단에는 `--check --python-version 3.15`, 기존 환경을 직접 선택할 때는 `--python-version 3.12`를 붙이세요. Windows에서 `.venv-3.15`의 3.15.2와 기존 `.venv`의 3.12.16이 함께 있는 상태에서 선택을 확인했습니다.
+- `--python-version`은 설치 도구, `python_experiment.py`, `ddp_train.py`의 학습·참여·검산, `scholar.py`의 Python 실험에서 지원합니다. 새 논문 연구는 선택한 버전을 `scholar.json`의 `experiment_python`에 기록합니다. 재개·검산 시 기록된 버전을 사용하고, 다른 버전을 명시하면 중단합니다. **실행 중 코드 오류나 학습 실패가 발생하면 다른 버전으로 다시 실행하지 않습니다.**
+
+환경이 준비되면 다음과 같이 논문 연구를 시작할 수 있습니다.
 
 ```sh
-python scripts/setup_experiments.py --device cuda
 python scripts/research.py init "../분류 실험" --question "두 개의 반달 모양 합성 표본에서 작은 신경망을 학습하고, 분리한 평가 표본의 정확도를 다수 클래스 기준선과 비교해 줘."
 python scripts/scholar.py run "../분류 실험" --paper-limit 10 --python-experiment cuda --allow-codex --allow-search --allow-full-text
 python scripts/scholar.py verify "../분류 실험" --python-experiment cuda
@@ -228,7 +244,7 @@ PyTorch DistributedDataParallel(DDP)로 한 대의 CPU부터 여러 서버의 GP
 - [사용자 모듈](#사용자-pytorch-모듈로-학습하기)은 모델 구조, 데이터셋과 손실 함수를 직접 정합니다. 실행할 때마다 해당 파일을 신뢰한다는 명시적 동의가 필요합니다.
 - [로컬 언어 모델](#로컬-llm-파인튜닝)은 준비한 텍스트나 질문·응답 자료로 LoRA 또는 전체 파인튜닝을 수행합니다.
 
-모든 서버에 같은 Think Tank 판본과 동일한 Python·PyTorch·NumPy 버전을 준비합니다. 각 저장소 루트에서 명령을 실행하세요. Windows에서는 위 `setup_experiments.py`로 준비한 전용 환경을 사용합니다. Linux에서는 프로젝트 `.venv/`에 PyTorch, NumPy, safetensors가 필요합니다. 아래 GPU 예제는 NCCL을 지원하는 Linux용 PyTorch 빌드를 사용합니다.
+모든 서버에 같은 Think Tank 판본과 동일한 Python·PyTorch·NumPy 버전을 준비합니다. 각 저장소 루트에서 명령을 실행하세요. Windows는 위 `setup_experiments.py`로 준비한 환경을 사용합니다. Linux는 `.venv-3.15`, `.venv`, `.venv-3.12` 순으로 PyTorch, NumPy, safetensors와 선택한 통신 백엔드를 검사합니다. 호환성 때문에 특정 버전이 필요하면 주 서버와 참여 서버에 같은 `--python-version`을 지정하세요. 아래 Linux GPU 예제는 NCCL 지원 빌드가 필요합니다.
 
 | 필수 옵션 | 선택 기준 |
 | --- | --- |
@@ -300,13 +316,16 @@ python scripts/ddp_train.py verify examples/ddp_module.json "../DDP CNN" --ddp-m
 
 #### 로컬 LLM 파인튜닝
 
-각 서버에 PyTorch 환경을 준비한 뒤 Think Tank 루트의 [선택 패키지](requirements-llm.txt)를 해당 프로젝트 가상환경에만 설치합니다. 아래는 Windows 예시입니다. 설치 도구가 `.venv-3.12`를 선택했다면 해당 경로로 바꾸세요. Linux는 `.venv/bin/python`을 사용합니다.
+각 서버에 PyTorch 환경을 준비한 뒤 Think Tank 루트의 [선택 패키지](requirements-llm.txt)를 같은 가상환경에 설치하세요. 다음은 Windows에서 `--check` 결과가 `.venv-3.15`인 경우입니다. 출력의 `venv`가 다르면 그 경로로 바꾸세요.
 
 ```powershell
 $env:UV_PYTHON_DOWNLOADS = "manual"
 $env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location).Path ".uv-python"
-uv pip install --python .venv/Scripts/python.exe -r requirements-llm.txt
+uv pip install --python .venv-3.15/Scripts/python.exe --link-mode copy -r requirements-llm.txt
+python scripts/setup_experiments.py --device cuda --python-version 3.15
 ```
+
+Windows에서 패키지를 추가한 뒤에는 같은 장치와 Python 버전으로 `setup_experiments.py`를 `--check` 없이 다시 실행해 격리 실행기의 읽기 권한을 적용하세요. CPU 환경에서는 `--device cpu`를 지정합니다. Linux는 선택한 환경의 `bin/python`에 패키지만 설치하면 됩니다.
 
 - **기본 모델** · `../base`를 사용 권한이 있는 로컬 모델 폴더로 바꾸세요. Transformers 내장 인과 언어 모델의 비양자화 `config.json`, `tokenizer.json`과 `model.safetensors` 또는 표준 분할 파일 및 인덱스가 필요합니다. 자동 다운로드, 원격 코드, 피클 가중치를 사용하지 않습니다.
 - **학습 자료** · UTF-8 텍스트는 한 줄에 한 문서를 넣습니다. `.jsonl`은 행마다 `{"text":"문서"}` 또는 `{"prompt":"질문","completion":"응답"}`을 씁니다. 한 행은 최대 4 MiB입니다. 질문·응답 쌍에서는 질문을 손실 계산에서 제외하고, 배치의 패딩도 제외합니다. 작업자별 유효 토큰 수에 비례해 기울기를 합칩니다. 빈 줄을 뺀 첫 레코드부터 다섯 개마다 한 개를 검증용으로 남깁니다. 검증 지표 `loss`는 평가 대상 토큰당 평균 음의 로그우도입니다.
@@ -535,14 +554,14 @@ python scripts/mixing_angle.py "../혼합각 실험"
 
 ### Docker에서 GUI 없이 실행하기
 
-Linux 컨테이너용 `python:3.11-slim` 이미지가 로컬에 있을 때 Think Tank 루트에서 아래 PowerShell 명령을 실행합니다. 소스는 읽기 전용으로 연결하고 결과는 호스트의 `../연구 자료`에 저장합니다. 네트워크와 이미지 다운로드는 끕니다.
+Linux 컨테이너용 `python:3.15-slim` 이미지가 로컬에 있을 때 Think Tank 루트에서 아래 PowerShell 명령을 실행합니다. 소스는 읽기 전용으로 연결하고 결과는 호스트의 `../연구 자료`에 저장합니다. 네트워크와 이미지 다운로드는 끕니다.
 
 ```powershell
 $data = New-Item -ItemType Directory -Force -Path "../연구 자료"
 $research = @("run", "--rm", "--pull=never", "--network", "none",
     "--mount", "type=bind,source=$PWD,target=/tool,readonly",
     "--mount", "type=bind,source=$($data.FullName),target=/data",
-    "-w", "/tool", "python:3.11-slim", "python", "-B")
+    "-w", "/tool", "python:3.15-slim", "python", "-B")
 docker @research scripts/research.py init "/data/예제" --question "0부터 1까지 exp(-x*x) 적분"
 docker @research scripts/autoresearch.py run "/data/예제"
 docker @research scripts/autoresearch.py verify "/data/예제"
@@ -646,23 +665,25 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 
 | 작업 | 필요한 환경 |
 | --- | --- |
-| 로컬 수치 연구 CLI | Python 3.11 이상과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
+| 로컬 수치 연구 CLI | Python 3.15 우선(3.11 이상 호환)과 Think Tank의 `scripts/` 폴더. 표준 라이브러리만 사용 |
 | 선택형 Codex 자율 연구 | 위 환경과 ChatGPT 계정으로 로그인한 Codex CLI, 사용자 전송 승인. 검산은 오프라인 |
-| 문헌 검색부터 초안 작성까지 | Python 3.11 이상, 로그인한 Codex CLI, 공개 검색·본문 조사 승인과 선택형 데이터 승인. 검산에는 Codex·문헌 요청이 없습니다. |
+| 문헌 검색부터 초안 작성까지 | Python 3.15 우선(3.11 이상 호환), 로그인한 Codex CLI, 공개 검색·본문 조사 승인과 선택형 데이터 승인. 검산에는 Codex·문헌 요청이 없습니다. |
 | DDP 분산 학습 | 프로젝트 전용 PyTorch 환경과 Gloo 또는 NCCL. LLM은 `requirements-llm.txt`와 로컬 모델, 다중 서버는 격리된 사설망 필요 |
 | 직접 작성하거나 생성한 Python 실험 | Windows x64, `uv`, 프로젝트 전용 Python과 패키지. CUDA 학습은 호환되는 NVIDIA GPU와 드라이버 필요 |
 | 대화형 연구·집필 | Claude 또는 Codex와 해당 연구에 필요한 자료에 대한 접근 |
 | 저장소 URL 자료 보존 | 설치된 Git과 대상 GitHub 저장소 읽기 권한; 프로젝트 코드 실행 없음 |
-| 파일 도구 | PC에 설치된 로컬 Python(`PATH`의 `python`, macOS는 `python3`). 3.15 기준으로 개발·테스트하며 3.11 이상 지원. 문서 처리 의존성은 [requirements.txt](requirements.txt) 참조 |
+| 파일 도구 | 프로젝트 Python 3.15 가상환경 우선(3.11 이상 호환). 문서 처리 의존성은 [requirements.txt](requirements.txt) 참조 |
 | IEEE 2개 매체 DOCX (`export --docx-only`) | Pandoc, 문서 처리 의존성, 해당 공식 템플릿. Word 불필요; native Word/PDF 검증은 미완료 |
 | 공식 Word/PDF 출력 | 설치된 Microsoft Word가 있는 Windows(PowerShell) 또는 macOS(osascript), Pandoc, 문서 처리 의존성. macOS 경로는 Mac+Word 실기 검증 전까지 미검증 |
 | JOSS 소스 검사·출력 | Python, Pandoc, 기존 서지 파서. Word 불필요; 공식 PDF는 별도 Inara 환경에서 검증 |
 | EMSE·SPE·SCP·JSS·IST / MLOSS·ASE·JStatSoft | 앞의 다섯 곳은 편집용 DOCX, 뒤의 세 곳은 공식 스타일로 컴파일한 PDF를 준비해 `bundle`에 포함 |
 
-문서 패키지가 필요하면 저장소에서 프로젝트 가상환경을 활성화한 뒤 아래 명령을 실행하세요. [격리 Python 실험](#windows에서-python-실험과-gpu-학습-선택하기)은 전용 설치 명령을 사용합니다. Claude.ai의 네트워크·설치 권한은 계정 설정에 따라 다릅니다. [호스트별 설치·실행 범위](references/runtime.md)를 확인하세요.
+문서 패키지가 필요하면 저장소 루트에서 프로젝트의 3.15 가상환경에만 설치합니다. 아래는 Windows에서 기존 `.venv-3.15`를 사용하는 예입니다. 이미 `.venv`가 3.15라면 그 경로를 쓰세요. [격리 Python 실험](#windows에서-python-실험과-gpu-학습-선택하기)에는 전용 설치 명령을 사용합니다. Claude.ai의 네트워크·설치 권한은 계정 설정에 따라 다릅니다. [호스트별 설치·실행 범위](references/runtime.md)를 확인하세요.
 
 ```powershell
-python -m pip install -r requirements.txt
+$env:UV_PYTHON_DOWNLOADS = "manual"
+$env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location).Path ".uv-python"
+uv pip install --python .venv-3.15/Scripts/python.exe --link-mode copy -r requirements.txt
 ```
 
 `pypandoc_binary`가 Pandoc을 제공하며, 기존 실행 파일을 직접 지정할 수도 있습니다. Microsoft Word와 출판사의 전용 글꼴은 별도로 준비해야 합니다. 환경 진단은 설치 상태를 확인하며, 실제 출력과 글꼴 대체 여부는 최종 페이지에서 검수합니다. DOCX 생성·구조 검사만 실행했으면 Word/PDF 렌더링과 시각 검수는 미검증으로 남깁니다.
@@ -678,8 +699,10 @@ python -m pip install -r requirements.txt
 ## 개발과 상세 문서
 
 ```powershell
-python -m pip install -r requirements.txt "pytest>=8,<10"
-python -m pytest -q
+$env:UV_PYTHON_DOWNLOADS = "manual"
+$env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location).Path ".uv-python"
+uv pip install --python .venv-3.15/Scripts/python.exe --link-mode copy -r requirements.txt "pytest>=8,<10"
+.\.venv-3.15\Scripts\python.exe -m pytest -q
 ```
 
 CI는 Windows와 macOS에서 Python 3.15와 3.11로 실제 Pandoc 식별과 문서 변환을 필수로 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.

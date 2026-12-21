@@ -4,10 +4,10 @@ This walks a person through the file tools once, from a fresh install to an edit
 
 ## 1. Prepare the local Python
 
-Use the local Python 3.11+ on `PATH` (`python`; on macOS usually `python3`).
+Use the project's [Python 3.15 environment](runtime.md#locate-and-use-the-installed-skill) and install its document dependencies there. Substitute the verified environment’s executable for `python` in the examples.
 
 ```sh
-python -m pip install -r requirements.txt
+python -c "import sys; print(sys.version, sys.executable)"
 python scripts/think_tank.py doctor
 ```
 
