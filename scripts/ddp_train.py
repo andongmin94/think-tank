@@ -542,7 +542,7 @@ def main(argv=None):
             return 0
         config, endpoint = host.configure(args, "ddp")
         if args.action == "join":
-            host.join(config, endpoint, args.node_rank, args.ddp_inputs)
+            host.join(config, endpoint, args.node_rank, args.ddp_inputs, python_version=args.python_version)
             print("DDP 참여 완료")
             return 0
         output = args.output.absolute()
@@ -565,11 +565,14 @@ def main(argv=None):
             dataset = {"path": str(args.csv.absolute()), "sha256": digest_file(args.csv), "missing": ""}
         if verify:
             previous = json.loads(result.read_bytes())
-            if (previous.get("runtime", {}).get("ddp_config") != config
+            if not isinstance(previous, dict) or not isinstance(previous.get("runtime"), dict):
+                raise ValueError("재검산할 DDP 실행 환경이 없습니다.")
+            if (previous["runtime"].get("ddp_config") != config
                     or previous.get("code_sha256", {}).get("experiment") != sha256(code.encode()).hexdigest()):
                 raise ValueError("최초 학습의 입력, 계획과 DDP 설정을 다시 지정하세요.")
+            args.python_version = host.sandbox.replay_version(args.python_version, previous["runtime"].get("python"))
         record = host.execute(config, endpoint, {"experiment": code}, dataset, output / host.pyexp.MODEL, verify,
-                              local_inputs=args.ddp_inputs)
+                              local_inputs=args.ddp_inputs, python_version=args.python_version)
         if not record["passed"]:
             raise ValueError(next(iter(record["errors"].values())))
         record["dataset_sha256"] = dataset["sha256"] if dataset else None

@@ -6,6 +6,7 @@ from ctypes import wintypes as w
 import hashlib
 import os
 from pathlib import Path
+import re
 import subprocess
 import time
 import uuid
@@ -14,7 +15,8 @@ from _publication_files import ensure_unlinked
 
 
 ROOT = Path(__file__).absolute().parents[1]
-VERSION = "3.12.16"
+VERSION = "3.15"
+COMPATIBLE = "3.12.16"
 TIMEOUT = 600
 MEMORY = 12 * 1024**3
 TRAINING_MEMORY = 64 * 1024**3
@@ -38,38 +40,82 @@ def max_seconds(device, budget):
     return hours * 3600
 
 
-def interpreter():
+class Unavailable(ValueError):
+    """The requested project interpreter or dependencies are absent, before any experiment starts."""
+
+
+def series(version):
+    return ".".join(version.split(".")[:2])
+
+
+def replay_version(requested, recorded):
+    if not isinstance(recorded, str) or not re.fullmatch(r"3\.1[1-5](?:\.\d+)?", recorded):
+        raise ValueError("기록된 실험용 Python 버전을 확인하세요.")
+    if requested and requested not in (series(recorded), recorded):
+        raise ValueError(f"기존 실험과 같은 Python {recorded} 환경이 필요합니다.")
+    return recorded
+
+
+def require_windows():
     if os.name != "nt" or c.sizeof(c.c_void_p) != 8:
         raise ValueError("격리 Python 실험에는 64비트 Windows와 64비트 Python이 필요합니다.")
-    python = ROOT / ".uv-python" / f"cpython-{VERSION}-windows-x86_64-none" / "python.exe"
+
+
+def windows_versions(requested=None):
+    """Use real stable patch directories. uv's minor-version alias may itself be a junction."""
+    require_windows()
+    root = ROOT / ".uv-python"
+    ensure_unlinked(root)
+    versions = []
+    for folder in root.glob("cpython-3.15.*-windows-x86_64-none"):
+        match = re.fullmatch(r"cpython-(3\.15\.\d+)-windows-x86_64-none", folder.name)
+        if match:
+            versions.append(match[1])
+    versions.sort(key=lambda v: int(v.split(".")[-1]), reverse=True)
+    versions.append(COMPATIBLE)
+    return [v for v in versions if requested in (None, series(v), v)]
+
+
+def interpreter(version):
+    require_windows()
+    if version != COMPATIBLE and not re.fullmatch(r"3\.15\.\d+", version):
+        raise ValueError("지원되지 않는 실험용 Python 버전입니다.")
+    python = ROOT / ".uv-python" / f"cpython-{version}-windows-x86_64-none" / "python.exe"
     ensure_unlinked(python)
     if not python.is_file():
-        raise ValueError("전용 Python이 없습니다. python scripts/setup_experiments.py --device cpu 또는 cuda를 실행하세요.")
+        raise Unavailable(f"프로젝트 전용 Python {version}이 없습니다.")
     return python
+
+
+def venv_settings(env):
+    config = env / "pyvenv.cfg"
+    ensure_unlinked(config)
+    if not config.is_file():
+        return {}
+    return dict(line.split(" = ", 1) for line in config.read_text(encoding="utf8").splitlines() if " = " in line)
 
 
 def environment(python, *, create=False):
     """Only a project venv based on the verified local interpreter is eligible."""
+    minor = series(python.parent.name.split("-")[1])
     available = []
-    for name in (".venv", ".venv-3.12"):
+    for name in (".venv", f".venv-{minor}"):
         env = ROOT / name
-        config = env / "pyvenv.cfg"
-        ensure_unlinked(config)
+        settings = venv_settings(env)
         if not env.exists():
             available.append(env)
             continue
-        if config.is_file():
-            settings = dict(line.split(" = ", 1) for line in config.read_text(encoding="utf8").splitlines()
-                            if " = " in line)
-            home = settings.get("home")
-            if home and Path(home).resolve() == python.parent.resolve():
-                ensure_unlinked(env / "Scripts" / "python.exe")
-                ensure_unlinked(env / "Lib" / "site-packages")
-                if (env / "Scripts" / "python.exe").is_file() and settings.get("include-system-site-packages") == "false":
-                    return env
+        home = settings.get("home")
+        if (home and Path(home).is_absolute() and Path(home).resolve() == python.parent.resolve()
+                and settings.get("include-system-site-packages") == "false"):
+            executable = env / "Scripts" / "python.exe"
+            ensure_unlinked(executable)
+            ensure_unlinked(env / "Lib" / "site-packages")
+            if executable.is_file():
+                return env
     if create and available:
         return available[0]
-    raise ValueError("기존 가상환경은 변경하지 않습니다. 전용 .venv 또는 .venv-3.12를 확인하세요.")
+    raise Unavailable(f"Python {minor} 전용 .venv 또는 .venv-{minor}를 확인하세요. 기존 환경은 변경하지 않습니다.")
 
 
 # Only Windows x64. Use the Win32 types, so imports and pure validation also work off Windows.
@@ -149,9 +195,8 @@ def _read_capability(stack, kernel):
     return apps[0]
 
 
-def allow_runtime_read():
+def allow_runtime_read(python):
     """One grant on the dedicated interpreter and packages, only during explicit setup."""
-    python = interpreter()
     kernel = c.WinDLL("kernel32", use_last_error=True)
     advapi = c.WinDLL("advapi32", use_last_error=True)
     with ExitStack() as stack:
@@ -264,7 +309,7 @@ def _wait(kernel, advapi, job, proc, timeout, slot):
         close(proc.process)
 
 
-def run(folder, device, *, timeout=None, budget=None, slot=None):
+def run(folder, device, *, timeout=None, budget=None, slot=None, python_version=None):
     """Run the staged worker, never a command from a project or a user's installed Python."""
     limit = max_seconds(device, budget)
     timeout = limit if timeout is None else timeout
@@ -274,7 +319,8 @@ def run(folder, device, *, timeout=None, budget=None, slot=None):
         ensure_unlinked(slot)
         if not budget or not slot.is_dir():
             raise ValueError("장시간 학습 체크포인트 경로가 잘못되었습니다.")
-    python = interpreter()
+    python = interpreter(python_version or windows_versions()[0])
+    env = environment(python)
     output = folder / "out"
     ensure_unlinked(output)
     output.mkdir()
@@ -296,7 +342,7 @@ def run(folder, device, *, timeout=None, budget=None, slot=None):
         # The Windows venv launcher spawns a second process. Use its exact base executable
         # and explicitly supply only this environment's site-packages to the isolated worker.
         cmd = subprocess.list2cmdline([str(python), "-I", "-S", "-B", "-X", "utf8", str(folder / "worker.py"),
-                                       device, str(environment(python))])
+                                       device, str(env)])
         create = _api(kernel, "CreateProcessW", w.BOOL, W, w.LPWSTR, P, P, w.BOOL, D, P, W, P, P)
         # Suspended until job assignment and container token verification. No inherited handles.
         flags = 0x00000004 | 0x00000400 | 0x00080000 | 0x08000000

@@ -65,6 +65,14 @@ PRE_WORKLOAD_MANIFESTS = {
     18: "f166dac6dbee3448f9dff91a792aca910d4b79ed59462e4487380d18dbe1a826",
     20: "220de5dcefaffc0a0133b8cfc083a4303f5d34580ab439e7133508e144d8583d",
 }
+# Released 988f412, before project workers preferred Python 3.15.
+PRE_315_MANIFESTS = {
+    14: "e4b47ededa8a709dbc40829b5955a3a435232952b09a37375b800e8d52a0a963",
+    15: "4ca012ff3a06aa8ddabe8b780dcdde0ac2291424eccdbc7952713e86227c0448",
+    17: "c9c5ed414256c2d7591bfd406a5f382e984d0c7c875ddd6b1e042b879081aec9",
+    18: "0ddd190a7c77f602ec1fde90d2a85a93dd16714aac68c9ad91eedd7dd67f2ba9",
+    22: "a138d8e303a8b23fdfbecdb7b04ea1f61bef0bb65ab1c8645a38c18263c58683",
+}
 FULL_TEXT_NOTICE = ("새 연구의 --allow-full-text는 Europe PMC·PMC와 arXiv의 공개 본문을 조사하고 "
                     "설계·검토 시 Codex에 본문 전체(최대 2편, 절 텍스트 합계 280,000자)를 전송합니다. "
                     "초안 작성·교정에는 채택한 인용과 주변 문맥만 보냅니다.")
@@ -203,7 +211,8 @@ def context(state):
         if device == "ddp":
             guide = ddp.guide(state["ddp_config"])
         elif device:
-            guide = pyexp.guide(device, budget=state.get("training_budget"))
+            guide = pyexp.guide(device, budget=state.get("training_budget"),
+                                python_version=state.get("experiment_python"))
         elif batched and "dataset" in payload:
             import _scholar_large as large
             guide = large.GUIDE
@@ -421,8 +430,8 @@ def advance(state, response=None, *, project=None, verify=False, endpoint=None, 
             config = state["ddp_config"]
             if ("workload" in config) != (local_inputs is not None):
                 raise ValueError("DDP 학습에 사용할 로컬 입력을 명시하세요.")
-            options = {"local_inputs": local_inputs} if local_inputs is not None else {}
-            result = ddp.compare(*inputs, state["dataset"], project, config, endpoint=endpoint, verify=verify, **options)
+            result = ddp.compare(*inputs, state["dataset"], project, config, endpoint=endpoint, verify=verify,
+                                 local_inputs=local_inputs, python_version=state["experiment_python"])
             ranks = config["nodes"] * config["workers"]
             if result["passed"]:
                 info = result["runtime"]
@@ -432,7 +441,8 @@ def advance(state, response=None, *, project=None, verify=False, endpoint=None, 
             measured = f"DDP 작업자 {ranks}개의 직접 평가와 집계 평가를 대조했습니다. "
         elif device:
             budget = state.get("training_budget")
-            result = pyexp.compare(*inputs, state["dataset"], project, device, verify=verify, budget=budget)
+            result = pyexp.compare(*inputs, state["dataset"], project, device, verify=verify, budget=budget,
+                                   python_version=state["experiment_python"])
             if budget and (result["runtime"].get("training_budget") != budget
                            or len(result["runtime"].get("gpus", [])) != len(budget["gpu_ids"])):
                 raise ValueError("실행한 GPU 구성과 승인한 학습 설정이 다릅니다.")
@@ -445,6 +455,8 @@ def advance(state, response=None, *, project=None, verify=False, endpoint=None, 
         else:
             result = evidence.compare(*inputs, state.get("dataset"))
             measured = "두 구현을 각각 두 번 실행해 지표를 대조했습니다. "
+        if device and result["runtime"]["python"] != state["experiment_python"]:
+            raise ValueError("실험을 실행한 Python 버전이 연구 시작 시 선택한 버전과 다릅니다.")
         step["response"] = result
         if result["passed"]:
             summary = measured + ", ".join(
@@ -608,19 +620,29 @@ def replay(state, base, project, *, endpoint=None, local_inputs=None):
         raise ValueError("저장된 판단이나 결론이 재검산 결과와 다릅니다.")
 
 
-def prepare_python(project, state, *, new=False):
+def prepare_python(project, state, *, new=False, python_version=None):
     """Check the selected runner and the fixed weight file without loading a model."""
     path = project / "scholar" / "model.safetensors"
     ensure_unlinked(path)
     if new and path.exists():
         raise ValueError("기존 scholar/model.safetensors를 덮어쓰지 않습니다.")
-    expected = (latest(state, "check") or {}).get("model_sha256")
+    check = latest(state, "check") or {}
+    expected = check.get("model_sha256")
     if expected and (not path.is_file() or digest_file(path) != expected):
         raise ValueError("scholar/model.safetensors가 없거나 해시가 일치하지 않습니다.")
+    # Older studies record the worker only in their experiment results.
+    previous = check.get("runtime", {}).get("python")
+    recorded = state.get("experiment_python", previous)
+    if previous is not None and previous != recorded:
+        raise ValueError("기록된 실험용 Python 버전이 검산 기록과 다릅니다.")
+    if recorded is not None:
+        python_version = pyexp.sandbox.replay_version(python_version, recorded)
     if state["python_experiment"] == "ddp":
-        ddp.preflight(state["ddp_config"])
+        runtime = ddp.preflight(state["ddp_config"], python_version=python_version)
     else:
-        pyexp.preflight(state["python_experiment"], budget=state.get("training_budget"))
+        runtime = pyexp.preflight(state["python_experiment"], budget=state.get("training_budget"),
+                                  python_version=python_version)
+    return runtime["python"]
 
 
 def load(project, question, args, *, endpoint=None):
@@ -645,13 +667,17 @@ def load(project, question, args, *, endpoint=None):
     compatible = False
     manifest = digest(state["code_sha256"])
     size = len(base["code_sha256"])
-    if device == "ddp" and "workload" not in args.ddp_config and manifest == PRE_WORKLOAD_MANIFESTS[20]:
+    if manifest == PRE_315_MANIFESTS.get(size):
+        for name in ("scholar.py", *PYTHON_SCRIPTS, *DDP_CORE):
+            if name in base["code_sha256"]:
+                base["code_sha256"][name] = state["code_sha256"][name]
+    elif device == "ddp" and "workload" not in args.ddp_config and manifest == PRE_WORKLOAD_MANIFESTS[20]:
         for name in DDP_WORKLOADS:
             del base["code_sha256"][name]
-        for name in SCRIPTS[:3] + DDP_CORE:
+        for name in SCRIPTS[:3] + PYTHON_SCRIPTS + DDP_CORE:
             base["code_sha256"][name] = state["code_sha256"][name]
     elif device != "ddp" and manifest in (PRE_DDP_MANIFESTS.get(size), PRE_WORKLOAD_MANIFESTS.get(size)):
-        for name in SCRIPTS[:3]:
+        for name in SCRIPTS[:3] + (PYTHON_SCRIPTS if device else ()):
             base["code_sha256"][name] = state["code_sha256"][name]
     elif ((not device and manifest in NON_PYTHON_MANIFESTS.get(state["schema_version"], ()))
           or (device in ("cpu", "cuda") and budget is None and manifest == PYTHON_MANIFEST)):
@@ -707,8 +733,9 @@ def load(project, question, args, *, endpoint=None):
     pending = state.pop("pending", [])
     check_files(project, files, publish=pending, batched=batched, distributed=device == "ddp")
     if device:
-        prepare_python(project, state)
+        state["experiment_python"] = prepare_python(project, state, python_version=args.python_version)
         if verify:
+            base["experiment_python"] = state["experiment_python"]
             replay(state, base, project, endpoint=endpoint, local_inputs=args.ddp_inputs)
     if pending:
         checkpoint(project, state)
@@ -791,7 +818,7 @@ def execute(project, args, *, endpoint=None):
                        python_experiment=args.python_experiment, training_budget=args.training_budget,
                        ddp_config=args.ddp_config)
         if args.python_experiment:
-            prepare_python(project, base, new=True)
+            base["experiment_python"] = prepare_python(project, base, new=True, python_version=args.python_version)
         state = {**base, "started_at": datetime.now(timezone.utc).isoformat(),
                  "python": sys.version.split()[0], "platform": sys.platform}
         save(project, state, new=True)
@@ -809,6 +836,7 @@ def execute(project, args, *, endpoint=None):
                       codex_requests=state["codex_requests"], max_requests=state["max_requests"])
     if args.python_experiment:
         result["python_experiment"] = args.python_experiment
+        result["experiment_python"] = state["experiment_python"]
         for key in ("training_budget", "ddp_config"):
             if key in state:
                 result[key] = state[key]
@@ -852,6 +880,8 @@ def main(argv=None):
     project = args.project.absolute()
     try:
         device = args.python_experiment
+        if args.python_version and not device:
+            raise ValueError("--python-version은 --python-experiment를 선택한 경우에만 사용하세요.")
         args.ddp_config, endpoint = ddp.configure(args, device)
         args.training_budget = None if device == "ddp" else pyexp.training_budget(args, device)
         for filename in ("research.json", STATE, "scholar"):

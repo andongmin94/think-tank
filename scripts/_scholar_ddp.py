@@ -115,55 +115,84 @@ def configure(args, device):
     return config, endpoint
 
 
-def _python():
-    if os.name == "nt":
-        # Start the actual interpreter, not a launcher with a second, orphanable process.
-        python = sandbox.interpreter()
-        packages = sandbox.environment(python) / "Lib" / "site-packages"
-        return [str(python), "-I", "-B", "-S", "-X", "utf8", "-c",
-                f"import sys; sys.path.append({str(packages)!r}); "]
-    env = sandbox.ROOT / ".venv"
-    cfg = env / "pyvenv.cfg"
-    ensure_unlinked(cfg)
-    if not (cfg.is_file() and "include-system-site-packages = false" in cfg.read_text(encoding="utf8")
-            and (env / "bin" / "python").is_file()):
-        raise ValueError("프로젝트 .venv에 PyTorch, NumPy, safetensors가 필요합니다.")
-    return [str(env / "bin" / "python"), "-I", "-B", "-X", "utf8", "-c", ""]
+def _linux_runtime(config, requested, llm):
+    """Probe the project environments in preference order, before any rank is launched."""
+    probe = ("import json,platform,torch,numpy,safetensors,importlib.metadata as m; "
+             "import torch.distributed as d; "
+             "info=dict(python=platform.python_version(),torch=torch.__version__,cuda=torch.version.cuda,"
+             "gpus=torch.cuda.device_count(),gloo=d.is_gloo_available(),nccl=d.is_nccl_available()); ")
+    if llm:
+        probe += "info['libraries']={k:m.version(k) for k in ('transformers','peft','tokenizers')}; "
+    failures = []
+    for name in (".venv-3.15", ".venv", ".venv-3.12"):
+        env = sandbox.ROOT / name
+        settings = sandbox.venv_settings(env)
+        executable = env / "bin" / "python"
+        if settings.get("include-system-site-packages") != "false" or not executable.is_file():
+            continue
+        configured = settings.get("version_info") or settings.get("version")
+        if requested and configured and sandbox.series(configured) != sandbox.series(requested):
+            continue
+        command = [str(executable), "-I", "-B", "-X", "utf8", "-c", ""]
+        try:
+            raw = subprocess.check_output(command[:-1] + [probe + "print(json.dumps(info))"],
+                                          stderr=subprocess.DEVNULL, timeout=90)
+            info = json.loads(raw)
+        except (subprocess.CalledProcessError, OSError) as exc:
+            failures.append(f"{name} ({type(exc).__name__})")
+            continue
+        except (subprocess.TimeoutExpired, ValueError) as exc:
+            raise ValueError(f"DDP 가상환경 검사 실패. {name}") from exc
+        version = info["python"]
+        if requested not in (None, version, sandbox.series(version)):
+            continue
+        if name != ".venv" and name != ".venv-" + sandbox.series(version):
+            continue
+        if not info[config["backend"]] or (config["device"] == "cuda" and not info["cuda"]):
+            failures.append(f"{name} (PyTorch {config['device']}/{config['backend']})")
+            continue
+        if any(i >= info["gpus"] for i in config["gpu_ids"]):
+            raise ValueError("이 서버에서 사용할 수 있는 GPU 수를 확인하세요.")
+        return info, command
+    extra = ", requirements-llm.txt" if llm else ""
+    raise ValueError(f"프로젝트 가상환경과 Python {requested or sandbox.VERSION}의 PyTorch, NumPy, safetensors"
+                     f"{extra} 설치를 확인하세요. {', '.join(failures)}")
 
 
-def _runtime(config):
+def _runtime(config, python_version=None):
     validate(config)
     if config["backend"] == "nccl" and not sys.platform.startswith("linux"):
         raise ValueError("NCCL은 Linux CUDA 환경에서만 사용하세요.")
+    llm = config.get("workload", {}).get("kind") == "causal_lm"
     if os.name == "nt":
         budget = {k: config[k] for k in ("hours", "gpu_ids", "gpu_memory_percent")}
-        env = pyexp.preflight(config["device"], budget if config["device"] == "cuda" else None)
+        env = pyexp.preflight(config["device"], budget if config["device"] == "cuda" else None,
+                               python_version=python_version, ddp=True, llm=llm)
+        # Keep the exact base interpreter and only its project packages for every local rank.
+        python = sandbox.interpreter(env["python"])
+        packages = sandbox.environment(python) / "Lib" / "site-packages"
+        command = [str(python), "-I", "-B", "-S", "-X", "utf8", "-c",
+                   f"import sys; sys.path.append({str(packages)!r}); "]
+        if llm:
+            probe = command[-1] + ("import json,importlib.metadata as m; "
+                                    "print(json.dumps({k:m.version(k) for k in ('transformers','peft','tokenizers')}))")
+            try:
+                env["libraries"] = json.loads(subprocess.check_output(command[:-1] + [probe],
+                                                                      stderr=subprocess.DEVNULL, timeout=30))
+            except (subprocess.SubprocessError, OSError, ValueError) as exc:
+                raise ValueError("프로젝트 가상환경에 requirements-llm.txt를 먼저 설치하세요.") from exc
     else:
-        command = _python()
-        command[-1] += ("import json,platform,torch,numpy,safetensors; import torch.distributed as d; "
-                        "print(json.dumps(dict(python=platform.python_version(),torch=torch.__version__,"
-                        "gpus=torch.cuda.device_count(),gloo=d.is_gloo_available(),nccl=d.is_nccl_available())))")
-        try:
-            env = json.loads(subprocess.check_output(command, stderr=subprocess.DEVNULL, timeout=90))
-        except (subprocess.SubprocessError, OSError, ValueError) as exc:
-            raise ValueError("프로젝트 .venv의 PyTorch, NumPy, safetensors를 확인하세요.") from exc
-        if not env[config["backend"]] or any(i >= env["gpus"] for i in config["gpu_ids"]):
-            raise ValueError("이 서버의 분산 통신 백엔드와 GPU 수를 확인하세요.")
+        env, command = _linux_runtime(config, python_version, llm)
     runtime = {"device": "ddp", "ddp_config": config, "world_size": config["nodes"] * config["workers"],
                "python": env["python"], "torch": env["torch"], "gpu": "", "gpus": [], "seed": pyexp.SEED}
-    if config.get("workload", {}).get("kind") == "causal_lm":
-        command = _python()
-        command[-1] += ("import json,importlib.metadata as m; "
-                        "print(json.dumps({k:m.version(k) for k in ('transformers','peft','tokenizers')}))")
-        try:
-            runtime["libraries"] = json.loads(subprocess.check_output(command, stderr=subprocess.DEVNULL, timeout=30))
-        except (subprocess.SubprocessError, OSError, ValueError) as exc:
-            raise ValueError("프로젝트 가상환경에 requirements-llm.txt를 먼저 설치하세요.") from exc
+    if llm:
+        runtime["libraries"] = env["libraries"]
+    return runtime, command
+
+
+def preflight(config, *, python_version=None):
+    runtime, _ = _runtime(config, python_version)
     return runtime
-
-
-def preflight(config):
-    _runtime(config)
 
 
 def guide(config):
@@ -235,14 +264,15 @@ def metric(spec):
     return {"classification": "accuracy", "regression": "mse"}.get(spec["task"], "loss")
 
 
-def _launch(root, config, endpoint, node_rank, job, pause, local_inputs=None):
+def _launch(root, config, endpoint, node_rank, job, pause, local_inputs=None, *, command=None):
     """Endpoints and per-node paths live only in the supervisor and local stdin pipes."""
     validate(config)
     _endpoint(config, endpoint)
     workload.check_inputs(config, local_inputs)
     if not _integer(node_rank, 0, config["nodes"] - 1) or (not node_rank) != bool(job):
         raise ValueError("join은 1부터 전체 서버 수 미만의 고유한 --node-rank가 필요합니다.")
-    command = _python()
+    if command is None:
+        _, command = _runtime(config)
     command[-1] += f"import sys; sys.path.insert(0, {str(WORKER.parent)!r}); import ddp_train; ddp_train.worker()"
     env = dict(os.environ, OMP_NUM_THREADS="1", MKL_NUM_THREADS="1", OPENBLAS_NUM_THREADS="1",
                CUBLAS_WORKSPACE_CONFIG=":4096:8", CUDA_DEVICE_ORDER="PCI_BUS_ID")
@@ -297,15 +327,15 @@ def _launch(root, config, endpoint, node_rank, job, pause, local_inputs=None):
                 proc.wait()
 
 
-def join(config, endpoint, node_rank, local_inputs=None):
-    preflight(config)
+def join(config, endpoint, node_rank, local_inputs=None, *, python_version=None):
+    _, command = _runtime(config, python_version)
     with tempfile.TemporaryDirectory(prefix="tt-join-") as root:
-        _launch(Path(root), config, endpoint, node_rank, None, None, local_inputs)
+        _launch(Path(root), config, endpoint, node_rank, None, None, local_inputs, command=command)
 
 
-def execute(config, endpoint, programs, dataset, model, verify, *, keys=None, local_inputs=None):
+def execute(config, endpoint, programs, dataset, model, verify, *, keys=None, local_inputs=None, python_version=None):
     """The coordinator alone owns artifacts. Replays never read a cached checkpoint."""
-    runtime = _runtime(config)
+    runtime, command = _runtime(config, python_version)
     _endpoint(config, endpoint)
     workload.check_inputs(config, local_inputs)
     hashes = {role: sha256(code.encode()).hexdigest() for role, code in programs.items()}
@@ -340,7 +370,8 @@ def execute(config, endpoint, programs, dataset, model, verify, *, keys=None, lo
         root = Path(folder)
         job = {"roles": roles, "spec": spec, "dataset": dataset, "slots": {k: str(v) for k, v in slots.items()}}
         try:
-            _launch(root, config, endpoint, 0, job, slots["experiment"].parent if slots else None, local_inputs)
+            _launch(root, config, endpoint, 0, job, slots["experiment"].parent if slots else None,
+                    local_inputs, command=command)
         except PlanError as exc:
             outcome["errors"] = dict.fromkeys(roles, str(exc))
             return outcome
@@ -361,7 +392,8 @@ def execute(config, endpoint, programs, dataset, model, verify, *, keys=None, lo
     return outcome
 
 
-def compare(plan, records, primary, replica, dataset, project, config, *, endpoint=None, verify=False, local_inputs=None):
+def compare(plan, records, primary, replica, dataset, project, config, *, endpoint=None, verify=False, local_inputs=None,
+            python_version=None):
     if (plan["kind"] == "local") != ("workload" in config):
         raise ValueError("DDP 로컬 연구 설계와 선택한 입력이 다릅니다.")
     if (plan["kind"] == "dataset") != (dataset is not None):
@@ -374,4 +406,5 @@ def compare(plan, records, primary, replica, dataset, project, config, *, endpoi
                   "sha256": dataset["download_sha256"], "missing": dataset["missing_symbol"]}
     programs = {"experiment": primary["code"], "replicate": replica["code"]}
     return execute(config, endpoint, programs, source, project.absolute() / "scholar" / pyexp.MODEL,
-                   verify, keys=[m["key"] for m in plan["metrics"]], local_inputs=local_inputs)
+                   verify, keys=[m["key"] for m in plan["metrics"]], local_inputs=local_inputs,
+                   python_version=python_version)

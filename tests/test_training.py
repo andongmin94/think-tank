@@ -100,11 +100,12 @@ def test_multi_gpu_backward_is_required_even_with_all_devices_visible(monkeypatc
 
 
 def test_program_timeout_leaves_only_matching_checkpoint_and_verify_never_reads_it(tmp_path, monkeypatch):
-    runtime = {"device": "cuda", "training_budget": BUDGET}
+    runtime = {"device": "cuda", "training_budget": BUDGET, "python": "3.15.2"}
     root = tmp_path / ".training"
     names = ("experiment", "replicate")
 
-    def interrupted(folder, device, *, timeout, budget, slot):
+    def interrupted(folder, device, *, timeout, budget, slot, python_version):
+        assert python_version == "3.15.2"
         assert slot == root / "experiment" and budget == BUDGET and timeout is None
         assert sandbox.max_seconds(device, budget) == 86400
         (slot / training.CHECKPOINT).write_bytes(b"completed checkpoint")

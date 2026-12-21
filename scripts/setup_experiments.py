@@ -13,66 +13,97 @@ import _scholar_python as experiments
 import _scholar_sandbox as sandbox
 
 
-# Official CPython 3.12 x64 wheels from the PyTorch installation index.
+# Official CPython x64 wheels. The ABI and integrity pin must refer to the same build.
 TORCH = {
-    "cpu": ("cpu", "c52adc3bd526ff7fc5bdcc58fc4a76e6214d09951b646ffe5256ebd7ba60cef1"),
-    "cuda": ("cu130", "0a09031e93632d14ef49553acd6211ece3ae9cdc0969a369b8c24e3cc4d15be9"),
+    "3.15": {"cpu": "e799161f94d97485857ec82424e40a83d7648ab02c03e3d6e71c7838a4d7b89e",
+             "cu130": "a2c434318e3c84b52a7ed72c868b0d4930f9ddffb9b1eb97b32137f2a61ab075"},
+    "3.12": {"cpu": "c52adc3bd526ff7fc5bdcc58fc4a76e6214d09951b646ffe5256ebd7ba60cef1",
+             "cu130": "0a09031e93632d14ef49553acd6211ece3ae9cdc0969a369b8c24e3cc4d15be9"},
 }
 LIBRARIES = ("numpy==2.5.5", "scipy==1.18.1", "scikit-learn==1.10.0", "pandas==3.1.2", "safetensors==0.8.0")
 
 
-def install(device):
-    if os.name != "nt" or sys.maxsize <= 2**32:
-        raise ValueError("64비트 Windows에서 실행하세요.")
-    root = sandbox.ROOT
-    runtime = root / ".uv-python"
+def _install(device, version, run_uv):
+    runtime = sandbox.ROOT / ".uv-python"
     ensure_unlinked(runtime)
-    uv = shutil.which("uv")
-    if not uv:
-        raise ValueError("공식 uv 프로그램을 먼저 설치하세요.")
-    env = {**os.environ, "UV_PYTHON_DOWNLOADS": "manual", "UV_PYTHON_INSTALL_DIR": str(runtime),
-           "UV_LINK_MODE": "copy", "UV_NO_CACHE": "1", "UV_NO_CONFIG": "1"}
-
-    def run_uv(*args, **kwargs):
-        return subprocess.run([uv, *args], cwd=root, env=env, check=True, **kwargs)
-
-    if not (runtime / f"cpython-{sandbox.VERSION}-windows-x86_64-none" / "python.exe").is_file():
-        run_uv("python", "install", "--install-dir", str(runtime), "--no-bin", "--no-registry", sandbox.VERSION)
-    selected = run_uv("python", "find", "--managed-python", "--system", "--no-project", sandbox.VERSION,
-                      stdout=subprocess.PIPE, encoding="utf8").stdout.strip()
-    python = sandbox.interpreter()
-    if Path(selected).resolve() != python.resolve() or not python.resolve().is_relative_to(runtime.resolve()):
+    known = sandbox.windows_versions(version)
+    if not any((runtime / f"cpython-{v}-windows-x86_64-none" / "python.exe").is_file() for v in known):
+        run_uv("python", "install", "--install-dir", str(runtime), "--no-bin", "--no-registry", version)
+    selected = run_uv("python", "find", "--managed-python", "--system", "--no-project", version,
+                      stdout=subprocess.PIPE).stdout.strip()
+    # uv may return the official minor-version junction. Only its verified, exact target is used.
+    resolved = Path(selected).resolve()
+    if not resolved.is_relative_to(runtime.resolve()):
         raise ValueError("프로젝트 .uv-python 아래에서 확인한 Python만 사용할 수 있습니다.")
-    venv = sandbox.environment(python, create=True)
+    actual = resolved.parent.name.removeprefix("cpython-").removesuffix("-windows-x86_64-none")
+    if actual not in sandbox.windows_versions(version) or resolved != sandbox.interpreter(actual):
+        raise ValueError("요청한 전용 Python 버전과 설치 경로가 다릅니다.")
+    venv = sandbox.environment(resolved, create=True)
     if not venv.exists():
-        run_uv("venv", "--python", selected, venv.name)
-    venv = sandbox.environment(python)
+        run_uv("venv", "--python", str(resolved), venv.name)
+    venv = sandbox.environment(resolved)
     packages = venv / "Lib" / "site-packages"
     # The CUDA wheel also runs CPU experiments. Never downgrade it on a CPU setup.
-    if any(packages.glob("torch-2.14.1+cu130.dist-info")):
-        device = "cuda"
-    tag, digest = TORCH[device]
+    tag = "cu130" if device == "cuda" or (packages / "torch-2.14.1+cu130.dist-info").is_dir() else "cpu"
+    family = sandbox.series(actual)
+    abi = "cp" + family.replace(".", "")
+    digest = TORCH[family][tag]
     wheel = (f"https://download-r2.pytorch.org/whl/{tag}/"
-             f"torch-2.14.1%2B{tag}-cp312-cp312-win_amd64.whl#sha256={digest}")
+             f"torch-2.14.1%2B{tag}-{abi}-{abi}-win_amd64.whl#sha256={digest}")
     required = ["torch-2.14.1+" + tag]
     required.extend(spec.replace("-", "_").replace("==", "-") for spec in LIBRARIES)
     if not all((packages / (name + ".dist-info")).is_dir() for name in required):
         run_uv("pip", "install", "--python", str(venv / "Scripts" / "python.exe"), "--only-binary", ":all:",
                "--default-index", "https://pypi.org/simple", "torch @ " + wheel, *LIBRARIES)
-    sandbox.allow_runtime_read()
+    sandbox.allow_runtime_read(resolved)
+    return actual
 
 
-def main():
+def install(device, python_version=None):
+    sandbox.require_windows()
+    root = sandbox.ROOT
+    uv = shutil.which("uv")
+    if not uv:
+        raise ValueError("공식 uv 프로그램을 먼저 설치하세요.")
+    env = {**os.environ, "UV_PYTHON_DOWNLOADS": "manual", "UV_PYTHON_INSTALL_DIR": str(root / ".uv-python"),
+           "UV_LINK_MODE": "copy", "UV_NO_CACHE": "1", "UV_NO_CONFIG": "1"}
+
+    def run_uv(*args, **kwargs):
+        result = subprocess.run([uv, *args], cwd=root, env=env, stderr=subprocess.PIPE,
+                                encoding="utf8", errors="replace", **kwargs)
+        if result.returncode:
+            reason = result.stderr.strip()
+            lower = reason.lower()
+            if (args[:2] == ("python", "install") and "no download found" in lower) or (
+                    args[:2] == ("pip", "install") and any(s in lower for s in (
+                        "no compatible wheel", "no wheels with a matching", "requires python", "no matching distribution"))):
+                raise sandbox.Unavailable(reason)
+            raise ValueError(reason or f"uv 실행 실패 ({result.returncode})")
+        return result
+
+    if python_version == "3.12":
+        return _install(device, sandbox.COMPATIBLE, run_uv)
+    try:
+        return _install(device, sandbox.VERSION, run_uv)
+    except sandbox.Unavailable as exc:
+        if python_version:
+            raise
+        print(f"Python 3.15 준비 불가. {exc}\n프로젝트 전용 Python {sandbox.COMPATIBLE}을 확인합니다.", file=sys.stderr)
+        return _install(device, sandbox.COMPATIBLE, run_uv)
+
+
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
     parser.add_argument("--check", action="store_true", help="Probe the existing runtime without installing anything")
     experiments.add_training_args(parser)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     try:
         budget = experiments.training_budget(args, args.device)
-        if not args.check:
-            install(args.device)
-        print(json.dumps(experiments.probe(args.device, budget)))
+        version = args.python_version if args.check else install(args.device, args.python_version)
+        info = experiments.probe(args.device, budget, python_version=version)
+        venv = sandbox.environment(sandbox.interpreter(info["python"]))
+        print(json.dumps({**info, "venv": venv.name}))
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Python 실험 환경 준비 실패. {exc}\n")
 

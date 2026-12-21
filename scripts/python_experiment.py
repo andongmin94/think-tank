@@ -10,7 +10,7 @@ from _publication_files import digest_file, ensure_unlinked
 import _scholar_python as experiments
 
 
-def run(script, output, device, *, data=None, verify=False, budget=None):
+def run(script, output, device, *, data=None, verify=False, budget=None, python_version=None):
     """Never execute code selected by a result file. The caller chooses the script every time."""
     ensure_unlinked(script)
     ensure_unlinked(output)
@@ -18,7 +18,14 @@ def run(script, output, device, *, data=None, verify=False, budget=None):
         raise ValueError("128 KiB 이하의 .py 파일을 지정하세요.")
     raw = script.read_bytes()
     code = raw.decode("utf-8-sig")
-    runtime = experiments.preflight(device, budget) if budget is not None else experiments.preflight(device)
+    result_path, model_path = output / "results.json", output / experiments.MODEL
+    if verify:
+        experiments._checked(result_path, 32 * 1024)
+        prior = json.loads(result_path.read_text(encoding="utf8"))
+        if not isinstance(prior, dict) or not isinstance(prior.get("runtime"), dict):
+            raise ValueError("저장된 실험 실행 환경이 없습니다.")
+        python_version = experiments.sandbox.replay_version(python_version, prior["runtime"].get("python"))
+    runtime = experiments.preflight(device, budget, python_version=python_version)
     inputs = {"code_sha256": sha256(raw).hexdigest(), "runtime": runtime}
     csv = None
     if data is not None:
@@ -27,12 +34,8 @@ def run(script, output, device, *, data=None, verify=False, budget=None):
             raise ValueError("실험에 제공할 2 GiB 이하의 CSV 한 개를 지정하세요.")
         inputs["download_sha256"] = digest_file(data)
         csv = data, inputs["download_sha256"]
-    result_path, model_path = output / "results.json", output / experiments.MODEL
     if verify:
-        experiments._checked(result_path, 32 * 1024)
-        prior = json.loads(result_path.read_text(encoding="utf8"))
-        if (not isinstance(prior, dict) or any(prior.get(k) != inputs.get(k)
-                for k in ("code_sha256", "download_sha256", "runtime"))):
+        if any(prior.get(k) != inputs.get(k) for k in ("code_sha256", "download_sha256", "runtime")):
             raise ValueError("스크립트, 입력 데이터 또는 선택한 실행 환경이 다릅니다.")
         if device == "cuda" and experiments._weights(model_path, budget) != prior.get("model_sha256"):
             raise ValueError("저장한 모델 가중치가 변경되었습니다.")
@@ -69,7 +72,8 @@ def main():
     args = parser.parse_args()
     try:
         report = run(args.script.absolute(), args.output.absolute(), args.device, data=args.csv,
-                     verify=args.action == "verify", budget=experiments.training_budget(args, args.device))
+                     verify=args.action == "verify", budget=experiments.training_budget(args, args.device),
+                     python_version=args.python_version)
         print(json.dumps({"action": args.action, **report}))
     except (OSError, ValueError, RecursionError) as exc:
         parser.exit(1, f"로컬 Python 실험 실패. {exc}\n")

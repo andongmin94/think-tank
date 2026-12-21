@@ -75,9 +75,36 @@ def test_only_declarative_plans_and_distinct_target():
             ddp.parse(raw, False)
 
 
+def test_linux_ddp_prefers_315_and_pins_the_probed_command(tmp_path, monkeypatch):
+    config, _ = parse()
+    monkeypatch.setattr(ddp.sandbox, "ROOT", tmp_path)
+    versions = {".venv": "3.12.16", ".venv-3.15": "3.15.2"}
+    for name, version in versions.items():
+        env = tmp_path / name
+        (env / "bin").mkdir(parents=True)
+        (env / "bin/python").touch()
+        (env / "pyvenv.cfg").write_text(f"version = {version}\ninclude-system-site-packages = false\n", encoding="utf8")
+    missing = set()
+
+    def probe(cmd, **kwargs):
+        name = Path(cmd[0]).parents[1].name
+        if name in missing:
+            raise subprocess.CalledProcessError(1, cmd)
+        return json.dumps(dict(python=versions[name], torch="2.14.1", cuda=None, gpus=0, gloo=True, nccl=False))
+
+    monkeypatch.setattr(subprocess, "check_output", probe)
+    info, command = ddp._linux_runtime(config, None, False)
+    assert info["python"] == "3.15.2" and command[0] == str(tmp_path / ".venv-3.15/bin/python")
+    assert ddp._linux_runtime(config, "3.12", False)[0]["python"] == "3.12.16"
+    missing.add(".venv-3.15")
+    assert ddp._linux_runtime(config, None, False)[0]["python"] == "3.12.16"
+    with pytest.raises(ValueError, match="3.15.2"):
+        ddp._linux_runtime(config, "3.15.2", False)
+
+
 def test_reject_before_workers_and_keep_endpoint_out_of_result(tmp_path, monkeypatch):
     config, endpoint = parse(*REMOTE)
-    monkeypatch.setattr(ddp, "_runtime", lambda c: dict(ddp_config=c, world_size=2))
+    monkeypatch.setattr(ddp, "_runtime", lambda c, version: (dict(ddp_config=c, world_size=2), []))
     monkeypatch.setattr(ddp, "_launch", lambda *a: pytest.fail("no workers expected"))
     primary = dict(code=json.dumps(SPEC))
     for other in (SPEC, dict(SPEC, evaluation="aggregate", steps=200)):

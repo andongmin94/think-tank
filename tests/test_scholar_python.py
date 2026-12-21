@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import _scholar_python as runner
 import _scholar_sandbox as sandbox
 import python_experiment as cli
+import setup_experiments as setup
 
 
 CPU = {"python": "3.12.16", "device": "cpu", "gpu": "", "torch": "2.14.1+cpu", "seed": 42}
@@ -31,7 +32,7 @@ def weights(elements=1):
 
 
 def stub(monkeypatch, *, cuda=False, second=2):
-    monkeypatch.setattr(runner, "preflight", lambda _: CUDA if cuda else CPU)
+    monkeypatch.setattr(runner, "preflight", lambda device, budget=None, python_version=None: CUDA if cuda else CPU)
 
     def fake(path, runtime, code, *args):
         result = {"training": {}, "values": {"mean": 2 if code == PRIMARY["code"] else second}}
@@ -46,7 +47,7 @@ def stub(monkeypatch, *, cuda=False, second=2):
 
 def test_existing_environment_is_preserved_and_selected_python_is_local(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox, "ROOT", tmp_path)
-    python = tmp_path / ".uv-python/python/python.exe"
+    python = tmp_path / ".uv-python/cpython-3.12.16-windows-x86_64-none/python.exe"
     (tmp_path / ".venv").mkdir()
     (tmp_path / ".venv/pyvenv.cfg").write_text("home = C:/outside\n", encoding="utf8")
     other = sandbox.environment(python, create=True)
@@ -60,13 +61,135 @@ def test_existing_environment_is_preserved_and_selected_python_is_local(tmp_path
     assert (tmp_path / ".venv/pyvenv.cfg").read_text(encoding="utf8") == "home = C:/outside\n"
 
 
-def test_unavailable_device_never_changes_backend(tmp_path, monkeypatch):
+@pytest.fixture
+def windows(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox, "ROOT", tmp_path)
-    monkeypatch.setattr(sandbox, "interpreter", lambda: tmp_path / "cpython-3.12.16-windows-x86_64-none/python.exe")
-    monkeypatch.setattr(sandbox, "environment", lambda _: tmp_path / ".venv")
-    packages = tmp_path / ".venv/Lib/site-packages"
-    (packages / "torch-2.14.1+cpu.dist-info").mkdir(parents=True)
-    (packages / "safetensors").mkdir()
+    monkeypatch.setattr(sandbox, "require_windows", lambda: None)
+
+    def prepare(version, name, *, omit=()):
+        python = tmp_path / ".uv-python" / f"cpython-{version}-windows-x86_64-none" / "python.exe"
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.touch()
+        env = tmp_path / name
+        (env / "Scripts").mkdir(parents=True)
+        (env / "Scripts/python.exe").touch()
+        (env / "pyvenv.cfg").write_text(f"home = {python.parent}\ninclude-system-site-packages = false\n", encoding="utf8")
+        packages = env / "Lib/site-packages"
+        for package in ("torch-2.14.1+cpu.dist-info", "torch", "numpy", "safetensors", "pandas", "scipy", "sklearn"):
+            if package not in omit:
+                (packages / package).mkdir(parents=True)
+        return python
+
+    prepare("3.12.16", ".venv")
+    return prepare
+
+
+def test_prefer_available_project_315_and_only_fall_back_before_execution(windows, tmp_path, monkeypatch):
+    windows("3.15.2", ".venv-3.15", omit={"pandas"})
+    assert runner.preflight("cpu") == CPU
+    with pytest.raises(ValueError, match="pandas"):
+        runner.preflight("cpu", python_version="3.15")
+    assert runner.preflight("cpu", ddp=True)["python"] == "3.15.2"
+    (tmp_path / ".venv-3.15/Lib/site-packages/pandas").mkdir()
+    assert runner.preflight("cpu")["python"] == "3.15.2"
+    assert runner.preflight("cpu", python_version="3.12") == CPU
+    assert "Python 3.15.2" in runner.guide("cpu", python_version="3.15.2")
+    assert "Python 3.12.16" in runner.guide("cpu", python_version="3.12.16")
+    attempted = []
+
+    def crash(*args, python_version, **kwargs):
+        attempted.append(python_version)
+        return 0xc0000005
+
+    monkeypatch.setattr(sandbox, "run", crash)
+    with pytest.raises(runner.ExperimentError, match="0xc0000005"):
+        runner.probe("cpu")
+    assert attempted == ["3.15.2"]
+
+
+def test_check_never_installs_or_grants_permissions(windows, monkeypatch, capsys):
+    def forbidden(*args):
+        pytest.fail("--check changed the installation")
+
+    monkeypatch.setattr(setup, "install", forbidden)
+    monkeypatch.setattr(sandbox, "allow_runtime_read", forbidden)
+    monkeypatch.setattr(runner, "_run", lambda folder, runtime: runtime)
+    setup.main(["--check", "--device", "cpu"])
+    assert json.loads(capsys.readouterr().out) == {**CPU, "venv": ".venv"}
+    windows("3.15.2", ".venv-3.15")
+    setup.main(["--check", "--device", "cpu"])
+    assert json.loads(capsys.readouterr().out) == {**CPU, "python": "3.15.2", "venv": ".venv-3.15"}
+    setup.main(["--check", "--device", "cpu", "--python-version", "3.12"])
+    assert json.loads(capsys.readouterr().out) == {**CPU, "venv": ".venv"}
+
+
+def test_install_uses_verified_managed_patch_and_matching_wheel(windows, tmp_path, monkeypatch):
+    root = tmp_path / ".uv-python"
+    python = root / "cpython-3.15.2-windows-x86_64-none/python.exe"
+    calls = []
+    monkeypatch.setattr(sandbox, "allow_runtime_read", calls.append)
+    monkeypatch.setattr(setup.shutil, "which", lambda name: "uv")
+
+    def uv(cmd, cwd, env, **kwargs):
+        assert cwd == tmp_path and env["UV_PYTHON_INSTALL_DIR"] == str(root)
+        assert env["UV_PYTHON_DOWNLOADS"] == "manual"
+        calls.append(cmd)
+        if cmd[1:3] == ["python", "install"]:
+            python.parent.mkdir()
+            python.touch()
+        elif cmd[1] == "venv":
+            windows("3.15.2", cmd[-1])
+        return setup.subprocess.CompletedProcess(cmd, 0, stdout=str(python))
+
+    monkeypatch.setattr(setup.subprocess, "run", uv)
+    assert setup.install("cuda") == "3.15.2"
+    assert calls[:3] == [
+        ["uv", "python", "install", "--install-dir", str(root), "--no-bin", "--no-registry", "3.15"],
+        ["uv", "python", "find", "--managed-python", "--system", "--no-project", "3.15"],
+        ["uv", "venv", "--python", str(python.resolve()), ".venv-3.15"],
+    ]
+    assert calls[3][4] == str(tmp_path / ".venv-3.15/Scripts/python.exe")
+    assert "cp315-cp315-win_amd64.whl#sha256=" + setup.TORCH["3.15"]["cu130"] in " ".join(calls[3])
+    assert calls[4] == python.resolve()
+    assert runner.preflight("cpu", python_version="3.12") == CPU
+
+
+def test_setup_does_not_accept_python_outside_project(windows, tmp_path):
+    def fake_uv(*args, **kwargs):
+        return setup.subprocess.CompletedProcess(args, 0, stdout=str(tmp_path / "python.exe"))
+
+    with pytest.raises(ValueError, match="uv-python"):
+        setup._install("cpu", "3.12.16", fake_uv)
+
+
+def test_install_fallback_needs_a_compatibility_failure_and_no_explicit_version(windows, monkeypatch, capsys):
+    attempts = []
+    monkeypatch.setattr(setup.shutil, "which", lambda name: "uv")
+
+    def install(device, version, run_uv):
+        attempts.append(version)
+        if version == "3.15":
+            run_uv("python", "install", version)
+        return version
+
+    def rejected(cmd, **kwargs):
+        return setup.subprocess.CompletedProcess(cmd, 1, stderr=failure)
+
+    monkeypatch.setattr(setup, "_install", install)
+    monkeypatch.setattr(setup.subprocess, "run", rejected)
+    failure = "No download found"
+    assert setup.install("cpu") == "3.12.16"
+    assert attempts == ["3.15", "3.12.16"] and failure in capsys.readouterr().err
+    attempts.clear()
+    with pytest.raises(ValueError, match=failure):
+        setup.install("cpu", "3.15")
+    failure = "permission denied"
+    with pytest.raises(ValueError, match=failure):
+        setup.install("cpu")
+    assert attempts == ["3.15", "3.15"]
+
+
+def test_unavailable_device_never_changes_backend(windows):
     assert runner.preflight("cpu") == CPU
     with pytest.raises(ValueError, match="CUDA"):
         runner.preflight("cuda")
@@ -131,6 +254,8 @@ def test_local_verification_refuses_changed_inputs_before_execution(tmp_path, mo
     table.write_bytes(b"x\n2\n")
     first = cli.run(source, output, "cpu", data=table)
     assert first == cli.run(source, output, "cpu", data=table, verify=True)
+    with pytest.raises(ValueError, match="3.12.16"):
+        cli.run(source, output, "cpu", data=table, verify=True, python_version="3.15")
     monkeypatch.setattr(runner, "_run", lambda *args: pytest.fail("changed input executed"))
     with pytest.raises(ValueError, match="덮어"):
         cli.run(source, output, "cpu")

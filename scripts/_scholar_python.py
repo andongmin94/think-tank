@@ -25,6 +25,8 @@ METRIC = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
 
 def add_training_args(parser):
+    parser.add_argument("--python-version", choices=("3.15", "3.12"),
+                        help="Pin the project worker for compatibility or replay. Default: prefer Python 3.15.")
     parser.add_argument("--training-hours", type=int, metavar="N",
                         help="Opt into 1-168 hours per CUDA implementation, 64 GiB RAM and up to 32 GiB weights")
     parser.add_argument("--gpu-memory-percent", type=int, metavar="P",
@@ -50,10 +52,10 @@ def training_budget(args, device):
     return budget
 
 
-def guide(device, budget=None):
+def guide(device, budget=None, *, python_version=None):
     seconds = sandbox.max_seconds(device, budget)
     ram = 64 if budget else 12
-    both = f"""Write ordinary Python 3.12, defining experiment(data_path, device). It is called once.
+    both = f"""Write ordinary Python {python_version or sandbox.VERSION}, defining experiment(data_path, device). It is called once.
 data_path is a read-only CSV filename when a dataset is supplied, otherwise None. Actually load
 that file when supplied. Use the planned missing-value rules. PAPERS is a list of public metadata
 dicts if needed. Installed packages: numpy, scipy, pandas, sklearn and torch. No network, subprocesses,
@@ -92,22 +94,44 @@ to both calls. Default Python, NumPy and Torch RNGs are restored. Use reproducib
 derived from the absolute step. No custom generators. Recompute metrics from the final model."""
 
 
-def preflight(device, budget=None):
-    """Fail before a study or a resume spends any model requests. Do not start project code."""
+def _packages(version, device, ddp, llm):
+    python = sandbox.interpreter(version)
+    packages = sandbox.environment(python) / "Lib" / "site-packages"
+    wheels = list(packages.glob("torch-*.dist-info"))
+    required = ["numpy", "torch", "safetensors"]
+    if not ddp:
+        required.extend(("pandas", "scipy", "sklearn"))
+    if llm:
+        required.extend(("transformers", "peft", "tokenizers"))
+    missing = [name for name in required if not (packages / name).is_dir()]
+    if len(wheels) != 1 or missing:
+        raise sandbox.Unavailable(f"Python {version} 패키지를 확인하세요. {', '.join(missing) or 'PyTorch'}")
+    torch = wheels[0].name.removeprefix("torch-").removesuffix(".dist-info")
+    if device == "cuda" and "+cu" not in torch:
+        raise sandbox.Unavailable(f"Python {version}에 CUDA용 PyTorch가 없습니다.")
+    return torch
+
+
+def preflight(device, budget=None, *, python_version=None, ddp=False, llm=False):
+    """Choose a worker before running any code. Hardware and training failures never switch versions."""
     sandbox.max_seconds(device, budget)
     if device not in ("cpu", "cuda"):
         raise ValueError("장치는 cpu 또는 cuda로 지정하세요.")
-    python = sandbox.interpreter()
-    packages = sandbox.environment(python) / "Lib" / "site-packages"
-    versions = list(packages.glob("torch-*.dist-info"))
-    if len(versions) != 1 or not (packages / "safetensors").is_dir():
-        raise ValueError("실험용 PyTorch 또는 safetensors 설치를 확인하세요.")
-    version = versions[0].name.removeprefix("torch-").removesuffix(".dist-info")
-    runtime = {"device": device, "python": python.parent.name.split("-")[1],
-               "torch": version, "gpu": "", "seed": SEED}
+    errors = []
+    for version in sandbox.windows_versions(python_version):
+        try:
+            torch = _packages(version, device, ddp, llm)
+            break
+        except sandbox.Unavailable as exc:
+            errors.append(str(exc))
+    else:
+        detail = " ".join(errors)
+        target = python_version or sandbox.VERSION
+        setup = f"python scripts/setup_experiments.py --device {device} --python-version {sandbox.series(target)}"
+        extra = " requirements-llm.txt도 확인하세요." if llm else ""
+        raise sandbox.Unavailable(f"사용할 수 있는 Python {target} 실험 환경이 없습니다. {detail} {setup}{extra}")
+    runtime = {"device": device, "python": version, "torch": torch, "gpu": "", "seed": SEED}
     if device == "cuda":
-        if "+cu" not in version or version.endswith("+cpu"):
-            raise ValueError("CUDA용 PyTorch가 필요합니다. python scripts/setup_experiments.py --device cuda")
         try:
             driver = ctypes.WinDLL(str(Path(os.environ["SystemRoot"]) / "System32" / "nvcuda.dll"))
             count = ctypes.c_int()
@@ -417,7 +441,8 @@ def _run(folder, runtime, code=None, dataset=None, records=(), *, timeout=None, 
         if digest_file(target) != checksum:
             raise ValueError("전달할 원본 CSV 해시가 변경되었습니다.")
     try:
-        rc = sandbox.run(folder, runtime["device"], timeout=timeout, budget=budget, slot=slot)
+        rc = sandbox.run(folder, runtime["device"], timeout=timeout, budget=budget, slot=slot,
+                         python_version=runtime["python"])
     except TimeoutError as exc:
         if budget:
             if slot is None:
@@ -434,9 +459,10 @@ def _run(folder, runtime, code=None, dataset=None, records=(), *, timeout=None, 
     return result
 
 
-def probe(device, budget=None):
+def probe(device, budget=None, *, python_version=None):
+    runtime = preflight(device, budget, python_version=python_version)
     with tempfile.TemporaryDirectory(prefix="tt-probe-") as temp:
-        return _run(Path(temp) / "probe", preflight(device, budget))
+        return _run(Path(temp) / "probe", runtime)
 
 
 def workspaces(root, runtime, inputs, names, verify):
@@ -465,11 +491,12 @@ def _tokens(code):
         return [code]
 
 
-def compare(plan, records, primary, replica, dataset, project, device, *, verify=False, budget=None):
+def compare(plan, records, primary, replica, dataset, project, device, *, verify=False, budget=None,
+            python_version=None):
     """Run two independent implementations and require agreement on all registered metrics."""
     from _scholar_evidence import TOLERANCE
 
-    runtime = preflight(device, budget) if budget is not None else preflight(device)
+    runtime = preflight(device, budget, python_version=python_version)
     if (plan["kind"] == "dataset") != (dataset is not None):
         raise ValueError("선택한 Python 실험에 필요한 데이터가 일치하지 않습니다.")
     source = None

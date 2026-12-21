@@ -25,8 +25,26 @@ V2_DEPENDENCIES = {
 }
 
 
+def pin_pre_315(state):
+    hashes = state["code_sha256"]
+    state.pop("experiment_python", None)
+    hashes["scholar.py"] = "3da7b485f32af03a75ac259f4656c06be0e929249f483ecdecc0780b2d9325d7"
+    if "python_experiment" in state:
+        hashes.update({
+            "_scholar_python.py": "5fcdcb60fe27a3012d110a63fde5796b439ffdff373d901d9652ad7108f76598",
+            "_scholar_sandbox.py": "8688fa3a99ed0c21b2b240fd7511964e3618416933cba1a7fdedec2bfd0a7071",
+        })
+    if "ddp_config" in state:
+        hashes.update({
+            "_scholar_ddp.py": "4175fd66aaa67a75285b094bc56a5f737368640d45fb25a9760b7fd225c640c4",
+            "ddp_train.py": "00e5dddfb7196753ba5d28ac65b4123a2d14ecaf7646a7fe2bd321b3037c0bb3",
+        })
+    assert study.digest(hashes) == study.PRE_315_MANIFESTS[len(hashes)]
+
+
 def pin_pre_workload(state):
     """Restore only the files changed since the 7a49b24 release."""
+    pin_pre_315(state)
     hashes = state["code_sha256"]
     hashes.update({
         "scholar.py": "9a5dc2f274bf4f0f1c0960b0ec11cd079318393b7b71509a4cdc6baa3a6bcbd8",
@@ -1056,7 +1074,8 @@ def python_runner(monkeypatch):
     """Record dispatch and return synthetic runner outputs. Never execute a program or load weights."""
     events = []
 
-    def compare(plan, records, primary, replica, dataset, project, device, *, verify=False, budget=None):
+    def compare(plan, records, primary, replica, dataset, project, device, *, verify=False, budget=None,
+                python_version=None):
         events.append((device, verify) if budget is None else (device, verify, budget))
         assert records and (plan["kind"] == "dataset") == (dataset is not None)
         codes = {"experiment": primary["code"], "replicate": replica["code"]}
@@ -1066,7 +1085,7 @@ def python_runner(monkeypatch):
         result = dict(passed=not errors, errors=errors,
                       values={name: values for name in codes if name not in errors},
                       code_sha256={k: hashlib.sha256(v.encode()).hexdigest() for k, v in codes.items()},
-                      runtime=dict(device=device, python="3.12", torch="2.7", gpu="private-gpu", seed=42),
+                      runtime=dict(device=device, python=python_version, torch="2.7", gpu="private-gpu", seed=42),
                       training={})
         if budget:
             result["runtime"].update(training_budget=budget, gpus=["private-gpu"] * len(budget["gpu_ids"]))
@@ -1080,10 +1099,12 @@ def python_runner(monkeypatch):
             result["training"] = {k: dict(steps=7, parameters=24) for k in codes}
         return result
 
-    def preflight(device, budget=None):
+    def preflight(device, budget=None, *, python_version=None):
         events.append(device if budget is None else {"device": device, "budget": budget})
+        return {"python": "3.12.16" if python_version in ("3.12", "3.12.16") else "3.15.2"}
 
-    def guide(device, budget=None):
+    def guide(device, budget=None, *, python_version=None):
+        assert python_version in ("3.15.2", "3.12.16")
         return "Python guide " + device + (f" for {len(budget['gpu_ids'])} GPUs" if budget else "")
 
     monkeypatch.setattr(study.pyexp, "guide", guide)
@@ -1099,7 +1120,7 @@ def test_python_requires_v3_and_matching_authorization(offline, python_runner):
     flags = [*ALLOW, "--paper-limit", "2"]
     assert "--paper-limit" in cli("start", *ALLOW, *cuda, fail=True)
 
-    def unavailable(device, budget=None):
+    def unavailable(device, budget=None, *, python_version=None):
         raise ValueError("CUDA unavailable")
 
     preflight = runner.preflight
@@ -1109,6 +1130,8 @@ def test_python_requires_v3_and_matching_authorization(offline, python_runner):
     runner.preflight = preflight
     state = cli("start", *flags, *cuda)
     assert events == ["cuda"] and state["python_experiment"] == "cuda"
+    assert state["experiment_python"] == "3.15.2"
+    assert "3.15.2" in cli("step", *flags, *cuda, "--python-version", "3.12", fail=True)
     for name in study.PYTHON_SCRIPTS:
         assert state["code_sha256"][name] == study.digest_file(SCRIPTS / name)
     for action in ("step", "run", "verify"):
@@ -1120,6 +1143,24 @@ def test_python_requires_v3_and_matching_authorization(offline, python_runner):
     study.checkpoint(project, state)
     assert "code_sha256" in cli("verify", *cuda, fail=True)
     assert events == ["cuda"] and not calls
+
+
+def test_python_replay_pins_previous_worker_without_writing(offline, python_runner, monkeypatch):
+    project, _, _, cli = batched_study(offline, monkeypatch, 2)
+    flags = [*ALLOW, "--paper-limit", "2"]
+    options = ["--python-experiment", "cpu"]
+    assert "--python-experiment" in cli("start", *flags, "--python-version", "3.15", fail=True)
+    state = cli("start", *flags, *options, "--python-version", "3.12")
+    assert state["experiment_python"] == "3.12.16"
+    finished = cli("run", *flags, *options)
+    assert study.latest(finished, "check")["runtime"]["python"] == "3.12.16"
+    del finished["state_sha256"]
+    pin_pre_315(finished)
+    study.checkpoint(project, finished)
+    original = (project / study.STATE).read_bytes()
+    assert "3.12.16" in cli("verify", *options, "--python-version", "3.15", fail=True)
+    assert cli("verify", *options)["status"] == "completed"
+    assert (project / study.STATE).read_bytes() == original
 
 
 def test_python_does_not_grant_data_or_overwrite_weights(offline, python_runner):
@@ -1251,7 +1292,7 @@ def test_b6c9372_manifest_replays_without_a_new_training_budget(offline, monkeyp
 
 
 @pytest.mark.parametrize("mode", ["v2", "v3", "cpu", "cuda", "extended"])
-@pytest.mark.parametrize("revision", ["39d4426", "7a49b24"])
+@pytest.mark.parametrize("revision", ["39d4426", "7a49b24", "988f412"])
 def test_non_ddp_version_replay(offline, monkeypatch, python_runner, mode, revision):
     project, answers, calls, cli = offline if mode == "v2" else batched_study(offline, monkeypatch, 2)
     consent = ALLOW if mode == "v2" else [*ALLOW, "--paper-limit", "2"]
@@ -1267,6 +1308,8 @@ def test_non_ddp_version_replay(offline, monkeypatch, python_runner, mode, revis
     if revision == "7a49b24":
         pin_pre_workload(state)
     else:
+        pin_pre_315(state)
+    if revision == "39d4426":
         hashes.update({
             "scholar.py": "bf85d242e7e87fee53551f6d9a814819e00b88569d55980d78f1ee79706f0264",
             "_scholar_evidence.py": "388d4844323d2ca5896f1e8a85ac5f8c249042acc4e9f5a5d428960d7d36b109",
@@ -1307,6 +1350,7 @@ def test_training_rejects_silent_device_reduction(monkeypatch):
     state = study.initial("Test selected GPUs", version=3, paper_limit=1, python_experiment="cuda",
                           training_budget=budget)
     state["next"] = "check"
+    state["experiment_python"] = "3.15.2"
 
     def partial(*args, **kwargs):
         return {"passed": True, "runtime": {"training_budget": budget, "gpus": ["only one"]}}
@@ -1336,11 +1380,11 @@ def test_multi_gpu_timeout_resume_and_cold_verification(offline, monkeypatch, py
                 assert context["language"] == "Python guide cuda for 2 GPUs"
         return original(stage, context, folder)
 
-    def interrupted(*args, verify=False, budget=None):
+    def interrupted(*args, verify=False, budget=None, python_version=None):
         attempts.append((verify, budget))
         if len(attempts) == 1:
             raise ValueError("Training timeout")
-        return compare(*args, verify=verify, budget=budget)
+        return compare(*args, verify=verify, budget=budget, python_version=python_version)
 
     monkeypatch.setattr(study.model, "ask", ask)
     monkeypatch.setattr(runner, "compare", interrupted)
@@ -1398,7 +1442,7 @@ def distributed(monkeypatch):
     monkeypatch.setattr(study.pyexp, "training_budget", budget)
 
     def compare(plan, records, primary, replica, dataset, project, config, *, endpoint=None, verify=False,
-                local_inputs=None):
+                local_inputs=None, python_version=None):
         calls.append((endpoint, verify))
         assert records and (plan["kind"] == "dataset") == (dataset is not None)
         training = {"steps": 7, "parameters": 24}
@@ -1413,7 +1457,7 @@ def distributed(monkeypatch):
         assert spec["evaluation"] == "direct" and plan["metrics"][0]["key"] == metric
         world = config["workers"] * config["nodes"]
         gpus = ["private-gpu"] * world if config["device"] == "cuda" else []
-        runtime = dict(device="ddp", ddp_config=config, world_size=world, python="3.12", torch="test",
+        runtime = dict(device="ddp", ddp_config=config, world_size=world, python=python_version, torch="test",
                        seed=42, gpu=gpus[0] if gpus else "", gpus=gpus)
         hashes = {key: hashlib.sha256(item["code"].encode()).hexdigest()
                   for key, item in (("experiment", primary), ("replicate", replica))}
@@ -1434,7 +1478,7 @@ def distributed(monkeypatch):
                     values={key: values for key in hashes}, model_sha256=study.digest_file(weights))
 
     monkeypatch.setattr(study.ddp, "compare", compare)
-    monkeypatch.setattr(study.ddp, "preflight", lambda config: None)
+    monkeypatch.setattr(study.ddp, "preflight", lambda config, python_version=None: {"python": python_version or "3.15.2"})
     return calls
 
 
@@ -1462,7 +1506,7 @@ def test_ddp_requires_explicit_configuration_and_permissions(offline, distribute
     assert (folder / "replicate.json").read_bytes() == b"existing"
 
 
-@pytest.mark.parametrize("multi,legacy", [(False, False), (True, False), (False, True)])
+@pytest.mark.parametrize("multi,legacy", [(False, None), (True, None), (False, "7a49b24"), (False, "988f412")])
 def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, multi, legacy):
     if multi:
         project, answers, calls, cli = v3_csv(offline, monkeypatch, target_column=True)
@@ -1505,10 +1549,14 @@ def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, mul
         assert state["code_sha256"][name] == study.digest_file(SCRIPTS / name)
     if legacy:
         del state["state_sha256"]
-        pin_pre_workload(state)
+        if legacy == "988f412":
+            pin_pre_315(state)
+        else:
+            pin_pre_workload(state)
         study.checkpoint(project, state)
     if multi:
-        def pause(*args, endpoint, verify):
+        def pause(*args, endpoint, verify, local_inputs, python_version):
+            assert local_inputs is None and python_version == "3.15.2"
             assert not verify and endpoint == ("10.23.45.67", 29457)
             raise ValueError(f"DDP paused {endpoint[0]}:{endpoint[1]}")
 
