@@ -4,7 +4,7 @@ This walks a person through the file tools once, from a fresh install to an edit
 
 ## 1. Prepare the local Python
 
-When setup is authorized, run the following command from the trusted Think Tank directory. Use `& .\scripts\bootstrap.ps1` on Windows PowerShell or `sh scripts/bootstrap.sh` on Linux or macOS. The launcher also installs uv locally if missing and prepares [Python 3.15.3 and document dependencies](runtime.md#locate-and-use-the-installed-skill). Substitute the returned `python` path for `python` below. In PowerShell use `&` before a quoted executable path.
+Without Git, choose **Code → Download ZIP** on the [Think Tank repository](https://github.com/andongmin94/think-tank), unpack into a new directory and open the folder containing `SKILL.md`. When setup is authorized, run the command for your system from that folder. Use `& .\scripts\bootstrap.ps1` on Windows PowerShell or `sh scripts/bootstrap.sh` on Linux or macOS. The launcher installs Git and uv locally if missing and prepares [Python 3.15.3 and document dependencies](runtime.md#locate-and-use-the-installed-skill). Substitute the returned `python` path for `python` below. In PowerShell use `&` before a quoted executable path.
 
 ```sh
 python -c "import sys; print(sys.version, sys.executable)"

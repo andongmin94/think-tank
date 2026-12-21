@@ -9,6 +9,8 @@ __pycache__/
 /.paper-factory/
 /.uv-python/
 /.uv-bin/
+/.git-bin/
+/.git-bin-*/
 /.venv-*/
 /output/
 /tmp/

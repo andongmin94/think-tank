@@ -7,6 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+from _git_runtime import git_executable
 from _publication_files import ensure_unlinked
 import _scholar_sandbox as sandbox
 import setup_experiments as setup
@@ -79,6 +80,8 @@ def prepare(device=None, llm=False):
         os.environ.pop(key, None)
     os.environ.update(UV_PYTHON_DOWNLOADS="manual", UV_PYTHON_INSTALL_DIR=str(sandbox.ROOT / ".uv-python"),
                       UV_NO_CONFIG="1", UV_NO_CACHE="1", UV_LINK_MODE="copy")
+
+    git_executable(os.environ.copy(), install=True)
 
     def run(*args):
         subprocess.run(args, check=True, stdout=sys.stderr)

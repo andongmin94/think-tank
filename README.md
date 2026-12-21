@@ -16,9 +16,10 @@
 
 ## 빠른 시작
 
-**uv, Python, py, pip가 모두 없어도 아래 명령 한 번으로 시작할 수 있습니다.** 처음 설치할 때는 인터넷이 필요합니다. 신뢰하는 Think Tank 폴더에서 실행하면 uv를 준비하고 Python 3.15.3, 전용 가상환경, [기본 패키지](requirements.txt)를 설치한 뒤 호환성을 검사합니다.
+**Git, uv, Python, py, pip가 모두 없어도 시작할 수 있습니다.** 인터넷에 연결한 뒤 아래 방법으로 Think Tank를 받고 설치 명령 한 번을 실행하세요.
 
-저장소를 처음 받는다면 `git clone --branch main https://github.com/andongmin94/think-tank.git`을 실행하고 `think-tank` 폴더로 이동하세요. 기존 설치본은 `main`에서 `git pull --ff-only`로 업데이트할 수 있습니다.
+- **Git이 없다면** [GitHub의 main 브랜치](https://github.com/andongmin94/think-tank/tree/main)에서 **Code → Download ZIP**을 선택하세요. [ZIP 직접 받기](https://github.com/andongmin94/think-tank/archive/refs/heads/main.zip)도 가능합니다. 새 폴더에 압축을 풀고 `SKILL.md`와 `scripts`가 있는 `think-tank-main` 폴더에서 터미널을 여세요. 업데이트할 때도 새 ZIP을 별도 폴더에 풉니다.
+- **Git을 쓰고 있다면** `git clone --branch main https://github.com/andongmin94/think-tank.git`으로 받은 다음 `think-tank` 폴더로 이동하세요. 이 방식으로 받은 설치본은 `main`에서 `git pull --ff-only`로 업데이트할 수 있습니다.
 
 **Windows x64 · PowerShell 5.1 이상**
 
@@ -32,9 +33,10 @@ $py = (& .\scripts\bootstrap.ps1 | ConvertFrom-Json).python
 sh scripts/bootstrap.sh
 ```
 
-설치 결과의 `python` 값은 가상환경 실행 파일의 절대경로입니다. PowerShell에서는 위 명령이 이 경로를 `$py`에 담습니다. 이후 예시의 `python`은 Windows에서 `& $py`, Linux·macOS에서 출력된 경로(새 설치는 `./.venv/bin/python`)로 바꿔 쓰세요. 별도 활성화나 PATH 변경은 필요 없습니다.
+설치 명령은 uv와 Python 3.15.3을 준비한 뒤 Git을 확인하고, 전용 가상환경에 [기본 패키지](requirements.txt)를 설치해 호환성을 검사합니다. 설치 결과의 `python` 값은 가상환경 실행 파일의 절대경로입니다. PowerShell에서는 위 명령이 이 경로를 `$py`에 담습니다. 이후 예시의 `python`은 Windows에서 `& $py`, Linux·macOS에서 출력된 경로(새 설치는 `./.venv/bin/python`)로 바꿔 쓰세요. 별도 활성화나 PATH 변경은 필요 없습니다.
 
-- `PATH`에 있는 uv를 우선 사용하고, 없으면 이 폴더의 `.uv-bin/uv.exe` 또는 `.uv-bin/uv`를 사용합니다. 둘 다 없을 때만 [공식 최신 안정판](https://github.com/astral-sh/uv/releases/latest)을 내려받아 공개된 SHA-256과 대조한 뒤 uv 실행 파일만 설치합니다. 공용 프로그램, 셸 프로필, 레지스트리는 변경하지 않습니다.
+- Git과 uv는 각각 `PATH`에서 찾은 도구를 우선 사용하고, 없으면 이 폴더의 `.git-bin/`과 `.uv-bin/`을 확인합니다. 두 위치에 모두 없는 도구만 공식 최신 안정판으로 받아 SHA-256을 대조합니다. 공용 프로그램과 사용자 PATH, 셸 프로필, 레지스트리는 변경하지 않습니다.
+- [uv](https://github.com/astral-sh/uv/releases/latest)는 실행 파일만 설치합니다. Git은 Windows x64에서 [MinGit](https://github.com/git-for-windows/git/releases/latest)을, Linux·macOS에서 [GitHub Desktop의 휴대용 Git](https://github.com/desktop/dugite-native/releases/latest)을 사용합니다. 저장소 자료·이력 수집 명령은 전용 Git을 자동으로 찾아 쓰므로 시스템에 등록할 필요가 없습니다.
 - Windows x64에서는 기본 PowerShell 기능을 사용합니다. Linux·macOS의 x86_64와 arm64에서 uv를 처음 받을 때는 `curl`, `tar`, `gzip`과 `sha256sum` 또는 `shasum`이 필요합니다.
 - 설치 위치는 스크립트가 들어 있는 Think Tank 폴더입니다. Python은 `.uv-python/`에, 패키지는 `.venv/`에 둡니다. 기존 환경이 다른 Python에 연결돼 있으면 보존하고 `.venv-3.15` 또는 `.venv-3.15.3`을 선택합니다.
 - 준비된 환경을 오프라인에서 재사용하려면 PowerShell에서는 `$env:UV_OFFLINE = '1'`을 설정한 뒤 같은 명령을 실행하고 Linux·macOS에서는 `UV_OFFLINE=1 sh scripts/bootstrap.sh`를 실행하세요. 다운로드가 필요하거나 해시 검증이 실패하면 원인을 표시하고 멈춥니다. 기존 연구를 검산할 때는 기록된 패치의 실행 파일도 보존하세요.
@@ -600,7 +602,9 @@ docker @research scripts/autoresearch.py verify "/data/예제"
 
 ## 설치
 
-CLI만 쓰려면 [빠른 시작](#빠른-시작)의 저장소 한 곳에서 실행하면 됩니다. Windows GPU 학습은 로컬 설치가 필요합니다.
+CLI만 쓰려면 [빠른 시작](#빠른-시작)의 폴더 한 곳에서 실행하면 됩니다. Windows GPU 학습은 로컬 설치가 필요합니다.
+
+**Git 없이 스킬을 설치하려면** [소스 ZIP](https://github.com/andongmin94/think-tank/archive/refs/heads/main.zip)의 `think-tank-main` 폴더 또는 배포 ZIP의 `think-tank` 폴더를 Claude Code는 `~/.claude/skills/think-tank`, Codex는 `~/.codex/skills/think-tank`에 둡니다. `think-tank/SKILL.md`가 바로 보이는지 확인하고 그 폴더에서 [빠른 시작](#빠른-시작)의 명령을 실행하세요. 아래 `git clone`은 Git이 있는 경우에만 필요합니다.
 
 ### Claude Code
 
@@ -616,7 +620,7 @@ Windows PowerShell에서는 `$HOME` 대신 `$env:USERPROFILE`을 사용할 수 �
 
 코드 실행·파일 생성을 활성화한 뒤 **Customize > Skills**의 **Skill 추가(+) > Skill 업로드(Upload a skill)**에서 `think-tank.zip`을 업로드하고 켭니다. [Skill tools CI](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)의 해당 커밋 실행에서 `think-tank-skill` artifact를 받으면 안에 설치용 ZIP이 있습니다. GitHub의 바깥 artifact ZIP을 한 번 풀고 **안쪽 `think-tank.zip`**을 업로드합니다.
 
-ZIP에는 `think-tank/SKILL.md`, 두 설치 진입점과 공통 스크립트, 의존성 목록, 참고 자료, 에셋과 DDP 예제가 포함됩니다. 설치한 Python과 가상환경은 제외합니다. 별도 Claude 전용 프롬프트나 API 키는 필요하지 않습니다. **업로드 형식 지원과 실제 Claude 실행 검증은 별개**이며, Word가 없는 환경에서는 원고 소스·서지·그림·checklist를 전달합니다. IEEE 2개 매체는 Pandoc과 문서 의존성이 있으면 `export --docx-only`로 편집용 DOCX도 만들 수 있습니다. EMSE·JMLR MLOSS는 아래 매체별 안내를 따릅니다. Microsoft Word로 렌더링하지 않았다면 native Word/PDF 검증은 미완료입니다.
+ZIP에는 `think-tank/SKILL.md`, 두 설치 진입점과 공통 스크립트, 의존성 목록, 참고 자료, 에셋과 DDP 예제가 포함됩니다. Git, uv, Python 실행 파일과 가상환경은 제외합니다. 별도 Claude 전용 프롬프트나 API 키는 필요하지 않습니다. **업로드 형식 지원과 실제 Claude 실행 검증은 별개**이며, Word가 없는 환경에서는 원고 소스·서지·그림·checklist를 전달합니다. IEEE 2개 매체는 Pandoc과 문서 의존성이 있으면 `export --docx-only`로 편집용 DOCX도 만들 수 있습니다. EMSE·JMLR MLOSS는 아래 매체별 안내를 따릅니다. Microsoft Word로 렌더링하지 않았다면 native Word/PDF 검증은 미완료입니다.
 
 ### Codex
 
@@ -700,7 +704,7 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 | DDP 분산 학습 | 프로젝트 전용 PyTorch 환경과 Gloo 또는 NCCL. LLM은 `requirements-llm.txt`와 로컬 모델, 다중 서버는 격리된 사설망 필요 |
 | 직접 작성하거나 생성한 Python 실험 | Windows x64, `uv`, 프로젝트 전용 Python과 패키지. CUDA 학습은 호환되는 NVIDIA GPU와 드라이버 필요 |
 | 대화형 연구·집필 | Claude 또는 Codex와 해당 연구에 필요한 자료에 대한 접근 |
-| 저장소 URL 자료 보존 | 설치된 Git과 대상 GitHub 저장소 읽기 권한; 프로젝트 코드 실행 없음 |
+| 저장소 URL 자료 보존 | 공용 또는 전용 Git, 대상 GitHub 저장소 읽기 권한. 저장소 코드 실행 없음 |
 | 파일 도구 | 프로젝트 Python 3.15.3 가상환경 우선(3.11 이상 호환). 문서 처리 의존성은 [requirements.txt](requirements.txt) 참조 |
 | IEEE 2개 매체 DOCX (`export --docx-only`) | Pandoc, 문서 처리 의존성, 해당 공식 템플릿. Word 불필요; native Word/PDF 검증은 미완료 |
 | 공식 Word/PDF 출력 | 설치된 Microsoft Word가 있는 Windows(PowerShell) 또는 macOS(osascript), Pandoc, 문서 처리 의존성. macOS 경로는 Mac+Word 실기 검증 전까지 미검증 |
@@ -709,7 +713,7 @@ JOSS는 2026-11-02에 공식 지침을 확인했습니다. 도구는 확인된 S
 
 [빠른 시작](#빠른-시작)의 기본 명령으로 문서 패키지를 준비합니다. 이미 Python 3.11 이상이 있으면 표준 라이브러리만 쓰는 수치 연구는 별도 설치 없이 실행할 수 있습니다. Claude.ai의 네트워크·설치 권한은 계정 설정에 따라 다릅니다. [호스트별 설치·실행 범위](references/runtime.md)를 확인하세요.
 
-Windows PowerShell 5.1에서 `PATH`를 비우고 한글·공백 경로에 uv 0.14.0, Python 3.15.3과 기본 패키지 7개를 설치했습니다. PowerShell 5.1과 7에서 `UV_OFFLINE=1`로 다시 실행해 같은 uv와 가상환경이 유지됐고, 위 적분 연구도 5단계 실행 후 검산을 통과했습니다. 기존에 다른 Python용 `.venv`가 있는 경우에는 원래 파일을 보존하고 `.venv-3.15`를 선택하는 것도 확인했습니다.
+Windows PowerShell 5.1에서 `PATH`를 비우고 한글·공백 경로에 Git 2.56.1.windows.2, uv 0.14.0, Python 3.15.3과 기본 패키지 7개를 설치했습니다. 전용 Git으로 공개 Think Tank의 기본 브랜치와 [고정 커밋](https://github.com/andongmin94/think-tank/commit/8b72816d5c496ed5cc93218742ccc0fb7c1db7cc)에서 HTTPS로 가져온 `requirements.txt`의 SHA-256이 일치했고, 해당 커밋까지 이력 237건도 수집했습니다. 오프라인으로 재실행해 Git·uv·가상환경의 해시가 유지되는지 확인했습니다. 기존에 다른 Python용 `.venv`가 있는 경우에는 원래 파일을 보존하고 `.venv-3.15`를 선택하는 것도 확인했습니다.
 
 Paper Factory의 Rust 통합 테스트에서도 Windows x64의 한글·공백 경로에 새로 받은 Think Tank를 사용했습니다. Python, py, pip가 없는 `PATH`에서 WinGet의 uv 0.14.0으로 CPython 3.15.3을 설치한 뒤 `scripts/bootstrap.py --device cpu --llm`으로 새 `.venv`에 PyTorch 2.16.0+cpu, Transformers 5.27.1, PEFT 0.22.0을 준비했습니다. `uv pip check`가 59개 패키지를 확인했고 `doctor`에서 Pandoc 3.9를 확인했습니다. UI 조작과 외부 AI 호출은 없었습니다.
 
@@ -735,7 +739,7 @@ if (-not $uv) { $uv = ".\.uv-bin\uv.exe" }
 & $py -m pytest -q
 ```
 
-Windows와 macOS의 CI는 설치 진입점으로 Python 3.15.3을 준비하고, 오프라인에서 같은 명령으로 가상환경을 재사용하는지 확인합니다. Python 3.15.3과 3.11에서 Pandoc 식별과 문서 변환을 검사합니다. Linux는 `sh scripts/bootstrap.sh --device cpu --llm`으로 환경을 준비한 뒤 DDP 재참여, 사용자 모델과 LLM 학습을 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
+Windows와 macOS의 CI는 Git·uv·Python을 검색 경로에서 제외하고 설치한 뒤 공개 저장소의 자료 수집을 검사하고, 오프라인에서 같은 명령으로 가상환경을 재사용하는지 확인합니다. Python 3.15.3과 3.11에서 Pandoc 식별과 문서 변환을 검사합니다. Linux는 `sh scripts/bootstrap.sh --device cpu --llm`으로 환경을 준비한 뒤 DDP 재참여, 사용자 모델과 LLM 학습을 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
 
 - [빠른 시작: 원고 하나 검사·출력하기](references/quickstart.md) — [IEEE Software 원고 뼈대](assets/examples/ieee-software-skeleton.md)에서 시작
 - [스킬 지침](SKILL.md)

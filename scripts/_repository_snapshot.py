@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from urllib.parse import quote, urlsplit
 
+from _git_runtime import git_executable
 from _publication_files import ensure_unlinked
 
 
@@ -50,7 +51,7 @@ def _git(arguments: list[str], *, cwd: Path, hooks: Path, timeout: int = 60) -> 
                  "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
                  "GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_PREFIX", "GIT_NAMESPACE"):
         environment.pop(name, None)
-    command = ["git", "-c", f"core.hooksPath={hooks}", "-c", "core.fsmonitor=false",
+    command = [git_executable(environment), "-c", f"core.hooksPath={hooks}", "-c", "core.fsmonitor=false",
                "-c", "submodule.recurse=false", *arguments]
     try:
         result = subprocess.run(command, cwd=cwd, env=environment, stdin=subprocess.DEVNULL,

@@ -6,14 +6,16 @@ One `SKILL.md` and one set of scripts serve Claude Code, Claude.ai and other Age
 
 Resolve `scripts/`, `references/`, `assets/` and `requirements.txt` relative to the directory containing the loaded `SKILL.md`, not the user's repository or an assumed Codex/Claude path. Use that actual absolute path in the commands documented in [tools.md](tools.md). Put research inputs and generated outputs outside the installed skill.
 
-Check only what the task needs. The basic CLI supports Python 3.11 and later. Use the project's verified 3.15.3 environment first. When installation is authorized, run the bootstrap command from the trusted skill. The script locates the installation from its own path. You can start without uv, Python, pip or shell activation.
+Check only what the task needs. The basic CLI supports Python 3.11 and later. Use the project's verified 3.15.3 environment first. When installation is authorized, run the bootstrap command from the trusted skill. The script locates the installation from its own path. You can start without Git, uv, Python, pip or shell activation. Use **Code → Download ZIP** on the [trusted source](https://github.com/andongmin94/think-tank) or unpack the portable skill, then open the directory containing `SKILL.md`. Keep existing installations intact.
 
 - On Windows x64 run `& .\scripts\bootstrap.ps1` in PowerShell 5.1 or later.
 - On Linux and macOS run `sh scripts/bootstrap.sh`.
 
 The launchers use the uv executable on PATH first, then `.uv-bin/uv.exe` or `.uv-bin/uv` under the trusted installation. When both are missing, they fetch the [latest stable release](https://github.com/astral-sh/uv/releases/latest) for this platform over HTTPS, check the archive against its published SHA-256 and install only the uv executable. Windows uses PowerShell. Linux and macOS on x86_64 or arm64 need curl, tar, gzip and either sha256sum or shasum. Set `UV_OFFLINE=1` to reuse a prepared environment without downloads.
 
-The scripts disable automatic Python downloads and explicitly install 3.15.3 inside the project's `.uv-python` without changing PATH or the registry. They validate the managed interpreter, create or reuse `.venv`, `.venv-3.15` or `.venv-3.15.3`, install `requirements.txt` and check imports and package compatibility. On failure, report the diagnostic and keep the selected version.
+The scripts disable automatic Python downloads and explicitly install 3.15.3 inside the project's `.uv-python` without changing PATH or the registry. The managed interpreter checks for Git on PATH, then under `.git-bin`. If missing, it installs the latest stable [MinGit](https://github.com/git-for-windows/git/releases/latest) on Windows x64 or [dugite-native](https://github.com/desktop/dugite-native/releases/latest) on Linux and macOS. Setup checks the release URL and SHA-256, extracts into a new temporary directory and tests Git before publishing it. Conflicting files are preserved.
+
+The scripts validate the managed interpreter, create or reuse `.venv`, `.venv-3.15` or `.venv-3.15.3`, install `requirements.txt` and check imports and package compatibility. On failure, report the diagnostic and keep the selected version.
 
 Read the absolute `python` executable from the one JSON object on stdout. Diagnostics go to stderr. Hosts with uv on PATH or in the project's `.uv-bin` that already verified the managed base interpreter can invoke it with `-E -s -B -X utf8 <skill>/scripts/bootstrap.py` and the same options. Keep the base runtime and the returned virtual environment inside this installation. Never use an interpreter from an untrusted input repository.
 
@@ -23,7 +25,7 @@ Add `--device cpu` or `--device cuda` for PyTorch. On Windows this also configur
 | --- | --- |
 | Read sources, select a contribution and write prose | Host file/repository and literature access; no Python or LLM SDK is needed for reasoning |
 | `research_workspace.py evidence`, `submission_support.py bundle` | Python 3.11+; these paths use the standard library |
-| `research_workspace.py repository` | Python 3.11+, Git and permitted GitHub access; captures files, never executes the input project |
+| `research_workspace.py repository` and `history` | Python 3.11+, Git and permitted GitHub access. Both use the existing Git or the private `.git-bin/cmd/git.exe` (Windows) or `.git-bin/bin/git` (Unix) by absolute path. They do not install Git or execute input code. |
 | Bibliography import | Python; `pyparsing` is used for BibTeX parsing; missing literature facts are not filled in |
 | Preflight, document conversion, JOSS source export | Relevant dependencies in `requirements.txt`; JOSS also needs Pandoc and genuine YAML/BibTeX metadata |
 | `export_manuscript.py export --docx-only` | Pandoc and document dependencies. No Word/PDF or page verification is performed |
@@ -39,7 +41,7 @@ Exit 1 here means native Word export prerequisites are incomplete. It does not m
 
 ## Claude Code
 
-Install the repository or unpack the `think-tank/` folder into either `~/.claude/skills/` (personal) or `.claude/skills/` (one project). Preserve its internal paths. Invoke `/think-tank` with the repository URL or the specific revision/preparation request. A normal installation does not need `agents/openai.yaml`, a plugin manifest, custom hooks, tool pre-approval, an API key or a duplicated prompt.
+If you have Git, you can clone as shown below. Otherwise unpack the source ZIP and name the folder containing `SKILL.md` `think-tank`, or use `think-tank/` from the portable ZIP. Install it into either `~/.claude/skills/` (personal) or `.claude/skills/` (one project). Preserve its internal paths. Invoke `/think-tank` with the repository URL or the specific revision/preparation request. A normal installation does not need `agents/openai.yaml`, a plugin manifest, custom hooks, tool pre-approval, an API key or a duplicated prompt.
 
 ```sh
 git clone https://github.com/andongmin94/think-tank.git "$HOME/.claude/skills/think-tank"

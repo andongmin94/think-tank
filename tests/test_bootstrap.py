@@ -138,6 +138,7 @@ def project(tmp_path, monkeypatch):
         name=os.name, chdir=lambda path: path == tmp_path,
         environ={"VIRTUAL_ENV": "/other", "UV_PIP_TARGET": "/other", "UV_VENV_CLEAR": "1", "UV_OFFLINE": "1"}))
     monkeypatch.setattr(bootstrap.setup, "uv_executable", lambda: "uv")
+    monkeypatch.setattr(bootstrap, "git_executable", lambda env, *, install: "git")
     return python
 
 

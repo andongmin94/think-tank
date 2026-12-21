@@ -98,6 +98,7 @@ def test_capture_retains_selected_original_bytes_and_pinned_provenance(tmp_path,
         assert entry["sha256"] == hashlib.sha256((output / entry["path"]).read_bytes()).hexdigest()
     clone, options = next((command, options) for command, options in local_clone if "clone" in command)
     assert {"--depth=1", "--no-checkout", "--no-recurse-submodules", "--branch=capture-v1"} <= set(clone)
+    assert Path(clone[0]).is_absolute()
     assert options["env"]["GIT_TERMINAL_PROMPT"] == "0"
     assert options["env"]["GCM_INTERACTIVE"] == "Never"
     assert not any("checkout" in command or "submodule" in command for command, _ in local_clone)
@@ -193,8 +194,8 @@ def test_capture_isolates_repository_paths_and_preserves_transport_environment(t
         "GIT_CONFIG_KEY_0": "http.extraHeader",
         "GIT_CONFIG_VALUE_0": "X-Think-Tank-Test: retained",
     }
-    for name, value in {**inherited, **transport}.items():
-        monkeypatch.setenv(name, value)
+    # Restoring an inherited empty GIT_CONFIG_VALUE_0 with putenv deletes it on Windows.
+    monkeypatch.setattr(os, "environ", {**os.environ, **inherited, **transport})
     parent_environment = dict(os.environ)
 
     result = snapshot.capture_repository(URL, tmp_path / "captured", paths=["README.md"], ref=ref)
