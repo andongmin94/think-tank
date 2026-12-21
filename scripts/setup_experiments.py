@@ -61,6 +61,18 @@ def _install(device, version, run_uv):
     return actual
 
 
+def _candidates(requested):
+    if requested not in (None, sandbox.VERSION):
+        yield sandbox.COMPATIBLE if requested == "3.12" else requested
+        return
+    yield sandbox.PREFERRED
+    # Check again after the preferred attempt. An older uv may only offer an earlier 3.15.
+    versions = sandbox.windows_versions(sandbox.VERSION) or [sandbox.VERSION]
+    yield from (v for v in versions if v != sandbox.PREFERRED)
+    if requested is None:
+        yield sandbox.COMPATIBLE
+
+
 def install(device, python_version=None):
     sandbox.require_windows()
     root = sandbox.ROOT
@@ -83,15 +95,15 @@ def install(device, python_version=None):
             raise ValueError(reason or f"uv 실행 실패 ({result.returncode})")
         return result
 
-    if python_version == "3.12":
-        return _install(device, sandbox.COMPATIBLE, run_uv)
-    try:
-        return _install(device, sandbox.VERSION, run_uv)
-    except sandbox.Unavailable as exc:
-        if python_version:
-            raise
-        print(f"Python 3.15 준비 불가. {exc}\n프로젝트 전용 Python {sandbox.COMPATIBLE}을 확인합니다.", file=sys.stderr)
-        return _install(device, sandbox.COMPATIBLE, run_uv)
+    failure = None
+    for version in _candidates(python_version):
+        if failure:
+            print(f"{failure}\n프로젝트 전용 Python {version}을 확인합니다.", file=sys.stderr)
+        try:
+            return _install(device, version, run_uv)
+        except sandbox.Unavailable as exc:
+            failure = exc
+    raise failure
 
 
 def main(argv=None):
@@ -105,8 +117,9 @@ def main(argv=None):
         version = args.python_version if args.check else install(args.device, args.python_version)
         info = experiments.probe(args.device, budget, python_version=version)
         venv = sandbox.environment(sandbox.interpreter(info["python"]))
-        if args.python_version is None and info["python"] == sandbox.COMPATIBLE:
-            info["fallback"] = "Python 3.15 환경이 없거나 호환되지 않습니다. --check --python-version 3.15로 원인을 확인하세요."
+        if args.python_version in (None, sandbox.VERSION) and info["python"] != sandbox.PREFERRED:
+            info["fallback"] = (f"Python {sandbox.PREFERRED} 환경이 없거나 호환되지 않습니다. "
+                                f"--check --python-version {sandbox.PREFERRED}으로 원인을 확인하세요.")
         print(json.dumps({**info, "venv": venv.name}))
     except (ValueError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Python 실험 환경 준비 실패. {exc}\n")

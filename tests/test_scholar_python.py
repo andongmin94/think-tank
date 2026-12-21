@@ -120,14 +120,22 @@ def test_check_never_installs_or_grants_permissions(windows, monkeypatch, capsys
     assert "--python-version 3.15" in selected.pop("fallback") and selected == {**CPU, "venv": ".venv"}
     windows("3.15.2", ".venv-3.15")
     setup.main(["--check", "--device", "cpu"])
-    assert json.loads(capsys.readouterr().out) == {**CPU, "python": "3.15.2", "torch": "2.16.0+cpu", "venv": ".venv-3.15"}
+    selected = json.loads(capsys.readouterr().out)
+    assert "--python-version 3.15.3" in selected.pop("fallback")
+    assert selected == {**CPU, "python": "3.15.2", "torch": "2.16.0+cpu", "venv": ".venv-3.15"}
+    setup.main(["--check", "--device", "cpu", "--python-version", "3.15.2"])
+    assert json.loads(capsys.readouterr().out) == selected
+    with pytest.raises(SystemExit):
+        setup.main(["--check", "--device", "cpu", "--python-version", "3.15.3"])
+    assert "3.15.3" in capsys.readouterr().err
     setup.main(["--check", "--device", "cpu", "--python-version", "3.12"])
     assert json.loads(capsys.readouterr().out) == {**CPU, "venv": ".venv"}
 
 
-def test_install_uses_verified_managed_patch_and_matching_wheel(windows, tmp_path, monkeypatch):
+@pytest.mark.parametrize("patch", ["3.15.3", "3.15.2"])
+def test_install_uses_verified_managed_patch_and_matching_wheel(windows, tmp_path, monkeypatch, patch):
     root = tmp_path / ".uv-python"
-    python = root / "cpython-3.15.2-windows-x86_64-none/python.exe"
+    python = root / f"cpython-{patch}-windows-x86_64-none/python.exe"
     calls = []
     monkeypatch.setattr(sandbox, "allow_runtime_read", calls.append)
     monkeypatch.setattr(setup.shutil, "which", lambda name: "uv")
@@ -137,23 +145,57 @@ def test_install_uses_verified_managed_patch_and_matching_wheel(windows, tmp_pat
         assert env["UV_PYTHON_DOWNLOADS"] == "manual"
         calls.append(cmd)
         if cmd[1:3] == ["python", "install"]:
+            if cmd[-1] == "3.15.3" and patch == "3.15.2":
+                return setup.subprocess.CompletedProcess(cmd, 1, stderr="No download found")
             python.parent.mkdir()
             python.touch()
         elif cmd[1] == "venv":
-            windows("3.15.2", cmd[-1])
+            windows(patch, cmd[-1])
         return setup.subprocess.CompletedProcess(cmd, 0, stdout=str(python))
 
     monkeypatch.setattr(setup.subprocess, "run", uv)
-    assert setup.install("cuda") == "3.15.2"
-    assert calls[:3] == [
-        ["uv", "python", "install", "--install-dir", str(root), "--no-bin", "--no-registry", "3.15"],
-        ["uv", "python", "find", "--managed-python", "--system", "--no-project", "3.15"],
-        ["uv", "venv", "--python", str(python.resolve()), ".venv-3.15"],
+    assert setup.install("cuda") == patch
+    targets = ["3.15.3"] if patch == "3.15.3" else ["3.15.3", "3.15"]
+    assert calls[:-4] == [
+        ["uv", "python", "install", "--install-dir", str(root), "--no-bin", "--no-registry", target]
+        for target in targets
     ]
-    assert calls[3][4] == str(tmp_path / ".venv-3.15/Scripts/python.exe")
-    assert "torch-2.16.0%2Bcu132-cp315-cp315-win_amd64.whl#sha256=" + setup.TORCH["3.15"]["cu132"] in " ".join(calls[3])
-    assert calls[4] == python.resolve()
+    assert calls[-4] == ["uv", "python", "find", "--managed-python", "--system", "--no-project", targets[-1]]
+    assert calls[-3] == ["uv", "venv", "--python", str(python.resolve()), ".venv-3.15"]
+    assert calls[-2][4] == str(tmp_path / ".venv-3.15/Scripts/python.exe")
+    assert "torch-2.16.0%2Bcu132-cp315-cp315-win_amd64.whl#sha256=" + setup.TORCH["3.15"]["cu132"] in " ".join(calls[-2])
+    assert calls[-1] == python.resolve()
     assert runner.preflight("cpu", python_version="3.12") == CPU
+
+
+@pytest.mark.parametrize("version", ["3.15.3", "3.15.2"])
+def test_setup_reuses_local_patch_without_refreshing_download_metadata(windows, tmp_path, monkeypatch, capsys, version):
+    python = windows(version, ".venv-3.15")
+    packages = tmp_path / ".venv-3.15/Lib/site-packages"
+    for spec in setup.LIBRARIES:
+        (packages / (spec.replace("-", "_").replace("==", "-") + ".dist-info")).mkdir()
+    monkeypatch.setattr(sandbox, "allow_runtime_read", lambda python: None)
+    monkeypatch.setattr(setup.shutil, "which", lambda name: "uv")
+    monkeypatch.setattr(runner, "_run", lambda folder, runtime: runtime)
+    calls = []
+
+    def uv(cmd, **kwargs):
+        calls.append(cmd[1:3])
+        if cmd[1:3] == ["python", "install"]:
+            assert version == "3.15.2" and cmd[-1] == "3.15.3"
+            return setup.subprocess.CompletedProcess(cmd, 1, stderr="No download found")
+        assert cmd == ["uv", "python", "find", "--managed-python", "--system", "--no-project", version]
+        return setup.subprocess.CompletedProcess(cmd, 0, stdout=str(python))
+
+    monkeypatch.setattr(setup.subprocess, "run", uv)
+    setup.main(["--device", "cpu"])
+    assert json.loads(capsys.readouterr().out)["python"] == version
+    expected = [["python", "install"]] if version == "3.15.2" else []
+    assert calls == expected + [["python", "find"]]
+    calls.clear()
+    setup.main(["--device", "cpu", "--python-version", version])
+    assert json.loads(capsys.readouterr().out)["python"] == version
+    assert calls == [["python", "find"]]
 
 
 @pytest.mark.parametrize("tag", ["cpu", "cu130"])
@@ -190,7 +232,7 @@ def test_install_fallback_needs_a_compatibility_failure_and_no_explicit_version(
 
     def install(device, version, run_uv):
         attempts.append(version)
-        if version == "3.15":
+        if version != "3.12.16":
             run_uv("python", "install", version)
         return version
 
@@ -201,14 +243,17 @@ def test_install_fallback_needs_a_compatibility_failure_and_no_explicit_version(
     monkeypatch.setattr(setup.subprocess, "run", rejected)
     failure = "No download found"
     assert setup.install("cpu") == "3.12.16"
-    assert attempts == ["3.15", "3.12.16"] and failure in capsys.readouterr().err
+    assert attempts == ["3.15.3", "3.15", "3.12.16"] and failure in capsys.readouterr().err
+    for version in ("3.15", "3.15.3", "3.15.2"):
+        attempts.clear()
+        with pytest.raises(ValueError, match=failure):
+            setup.install("cpu", version)
+        assert attempts == (["3.15.3", "3.15"] if version == "3.15" else [version])
     attempts.clear()
-    with pytest.raises(ValueError, match=failure):
-        setup.install("cpu", "3.15")
     failure = "permission denied"
     with pytest.raises(ValueError, match=failure):
         setup.install("cpu")
-    assert attempts == ["3.15", "3.15"]
+    assert attempts == ["3.15.3"]
 
 
 def test_unavailable_device_never_changes_backend(windows):
