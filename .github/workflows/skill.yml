@@ -31,10 +31,12 @@ jobs:
       - name: Install legacy test dependencies
         if: matrix.python == '3.11'
         run: python -m pip install -r requirements.txt "pytest>=8,<10" "ruff>=0.14,<1"
-      - name: Bootstrap without Git, uv or Python, capture a public source and repeat offline
+      - name: Bootstrap both agent CLIs without Node, Git, uv or Python and repeat offline
         if: matrix.python == '3.15.3'
         shell: pwsh
         run: |
+          $fresh = (New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/empty-home").FullName
+          $env:HOME = $env:USERPROFILE = $env:LOCALAPPDATA = $fresh
           if ($IsWindows) {
             $env:PATH = "$env:SystemRoot\System32"
             $uv = '.\.uv-bin\uv.exe'
@@ -49,22 +51,36 @@ jobs:
             $uv = './.uv-bin/uv'
             $git = './.git-bin/bin/git'
           }
-          if (Get-Command git,uv,python,python3,py,pip -CommandType Application -ErrorAction SilentlyContinue) { throw 'Unexpected tooling on PATH' }
+          if (Get-Command codex,claude,node,npm,git,uv,python,python3,py,pip -CommandType Application -ErrorAction SilentlyContinue) { throw 'Unexpected tooling on PATH' }
           function Invoke-Setup {
-            if ($IsWindows) { ./scripts/bootstrap.ps1 } else { /bin/sh scripts/bootstrap.sh }
+            if ($IsWindows) { ./scripts/bootstrap.ps1 --agent both } else { /bin/sh scripts/bootstrap.sh --agent both }
             if ($LASTEXITCODE) { throw 'Installation failed' }
           }
-          $python = (Invoke-Setup | ConvertFrom-Json).python
+          $tools = Invoke-Setup | ConvertFrom-Json
+          $python = $tools.python
+          $files = @($git, $uv)
+          foreach ($name in 'codex','claude') {
+            $agent = $tools.agents.$name
+            $exe = if ($IsWindows) { "$name.exe" } else { $name }
+            $expected = (Get-Item -LiteralPath ".agent-bin/$name/bin/$exe").FullName
+            if ($agent.path -ne $expected -or !$agent.version) { throw "Unexpected $name installation" }
+            Write-Host "$name $($agent.version) $expected"
+            $files += $expected
+          }
           & $uv --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $git --version
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $python -E -s -B -X utf8 scripts/research_workspace.py repository --url https://github.com/andongmin94/think-tank --ref main --paths SKILL.md --output-dir "$env:RUNNER_TEMP/source-proof"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $installed = (Get-FileHash -LiteralPath $uv,$git).Hash
+          $installed = (Get-FileHash -LiteralPath $files).Hash
           $env:UV_OFFLINE = '1'
-          if ((Invoke-Setup | ConvertFrom-Json).python -ne $python) { throw 'Environment changed' }
-          if (Compare-Object $installed (Get-FileHash -LiteralPath $uv,$git).Hash) { throw 'Git or uv changed' }
+          $cached = Invoke-Setup | ConvertFrom-Json
+          if ($cached.python -ne $python) { throw 'Python changed' }
+          foreach ($name in 'codex','claude') {
+            if ($cached.agents.$name.path -ne $tools.agents.$name.path) { throw "$name changed" }
+          }
+          if (Compare-Object $installed (Get-FileHash -LiteralPath $files).Hash) { throw 'Cached tools changed' }
           & $python -I -c "import pathlib, sys; assert sys.version_info[:3] == (3,15,3) and pathlib.Path(sys.prefix).samefile('.venv') and pathlib.Path(sys.base_prefix).parent.samefile('.uv-python')"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           (Split-Path $python) >> $env:GITHUB_PATH
@@ -103,14 +119,16 @@ jobs:
           # Test PR heads once, rather than both branch pushes and PR merge refs.
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
-      - name: Bootstrap Git, uv, Python and the CPU and LLM runtime
+      - name: Bootstrap both native agent CLIs, Git, uv, Python and the CPU and LLM runtime
         shell: bash
         run: |
           bin=$(mktemp -d)
           for name in sh uname curl tar gzip mkdir mktemp chmod ln rm rmdir sha256sum; do
             ln -s "$(type -P "$name")" "$bin/$name"
           done
-          PATH="$bin" /bin/sh scripts/bootstrap.sh --device cpu --llm
+          HOME=$(mktemp -d) PATH="$bin" /bin/sh scripts/bootstrap.sh --device cpu --llm --agent both
+          ./.agent-bin/codex/bin/codex --version
+          ./.agent-bin/claude/bin/claude --version
           ./.uv-bin/uv --version
           ./.git-bin/bin/git --version
           PATH="$bin" .venv/bin/python -E -s -B -X utf8 scripts/research_workspace.py repository \
