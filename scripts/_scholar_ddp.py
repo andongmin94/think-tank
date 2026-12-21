@@ -170,9 +170,11 @@ def _runtime(config, python_version=None):
                                python_version=python_version, ddp=True, llm=llm)
         # Keep the exact base interpreter and only its project packages for every local rank.
         python = sandbox.interpreter(env["python"])
-        packages = sandbox.environment(python) / "Lib" / "site-packages"
+        venv = sandbox.environment(python)
+        packages = venv / "Lib" / "site-packages"
+        # CUDA wheels use site.getsitepackages() to locate their DLLs even with -S.
         command = [str(python), "-I", "-B", "-S", "-X", "utf8", "-c",
-                   f"import sys; sys.path.append({str(packages)!r}); "]
+                   f"import sys; sys.prefix = sys.exec_prefix = {str(venv)!r}; sys.path.append({str(packages)!r}); "]
         if llm:
             probe = command[-1] + ("import json,importlib.metadata as m; "
                                     "print(json.dumps({k:m.version(k) for k in ('transformers','peft','tokenizers')}))")

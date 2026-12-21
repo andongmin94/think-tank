@@ -52,7 +52,7 @@ jobs:
           if-no-files-found: error
 
   ddp:
-    name: DDP (Linux CPU, TCP rejoin, custom modules and LLMs)
+    name: DDP (Python 3.15, Linux CPU, TCP rejoin, custom modules and LLMs)
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -63,12 +63,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
         with:
-          python-version: '3.12'
+          python-version: '3.15'
       - name: Prepare a project-local CPU runtime
         run: |
           python -m venv .venv
           .venv/bin/python -m pip install "pytest>=8,<10" "numpy==2.5.5" "safetensors==0.8.0"
-          .venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.14.1+cpu"
+          .venv/bin/python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.16.0+cpu"
           .venv/bin/python -m pip install -r requirements-llm.txt
       - name: Exercise DDP, rejoin, custom CNNs and sharded causal LM training offline
         env:

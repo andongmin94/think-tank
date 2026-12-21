@@ -364,6 +364,8 @@ model = PeftModel.from_pretrained(base, "../PEFT 어댑터", local_files_only=Tr
 
 두 경우 모두 내보낸 텐서가 학습 결과와 일치했습니다. 학습 조건이 다르고 예제가 작아 두 방식의 성능 우열을 판단하기에는 부족합니다. 별도 LoRA 실행은 15단계에서 멈춰 새 포트로 재참여한 뒤 20단계까지 이어서 학습했고, 처음부터 20단계를 실행한 결과와 가중치 해시가 같았습니다. Windows CUDA·Gloo에서도 RTX 3090 Ti 한 장을 두 작업자가 공유해 CNN과 두 파인튜닝 방식의 학습 및 재검산을 확인했습니다.
 
+**Python 3.15 연동 검사**에서 Windows의 Python 3.15.2와 PyTorch 2.16.0+cu132로 로컬에서 만든 소형 모델을 LoRA로 4단계 학습했습니다. CPU 작업자 2개와 RTX 3090 Ti 한 장을 공유한 루프백 작업자 2개로 각각 실행했습니다. [Paper Factory](https://github.com/andongmin94/paper-factory)에서 두 연구를 재검산해 각 실행의 손실값과 모델 해시가 재현되는지 확인했습니다. 문헌 조사와 원고 작성에는 테스트 응답을 사용했습니다.
+
 전용 환경에 `pytest`와 선택 패키지를 설치하고 `THINK_TANK_TEST_DDP=1`, `THINK_TANK_TEST_LM=1`을 설정하면 `python -m pytest -q tests/test_ddp_workloads.py`로 사용자 모델과 분할 가중치 로딩, 토큰 마스킹, 학습과 내보내기를 검사할 수 있습니다. 테스트는 작은 모델을 로컬에서 생성합니다.
 
 #### 여러 서버에서 논문 연구하기
@@ -705,7 +707,7 @@ uv pip install --python .venv-3.15/Scripts/python.exe --link-mode copy -r requir
 .\.venv-3.15\Scripts\python.exe -m pytest -q
 ```
 
-CI는 Windows와 macOS에서 Python 3.15와 3.11로 실제 Pandoc 식별과 문서 변환을 필수로 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
+CI는 Windows와 macOS에서 Python 3.15와 3.11로 실제 Pandoc 식별과 문서 변환을 필수로 검사합니다. Linux에서는 Python 3.15와 PyTorch 2.16.0의 CPU 빌드로 DDP 재참여, 사용자 모델과 LLM 학습을 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
 
 - [빠른 시작: 원고 하나 검사·출력하기](references/quickstart.md) — [IEEE Software 원고 뼈대](assets/examples/ieee-software-skeleton.md)에서 시작
 - [스킬 지침](SKILL.md)

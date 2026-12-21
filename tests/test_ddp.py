@@ -75,6 +75,22 @@ def test_only_declarative_plans_and_distinct_target():
             ddp.parse(raw, False)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows worker bootstraps a venv with -S")
+def test_windows_ddp_can_locate_cuda_wheels_without_an_activated_venv(tmp_path, monkeypatch):
+    config, _ = parse()
+    venv = tmp_path / "실험 환경"
+    packages = venv / "Lib" / "site-packages"
+    packages.mkdir(parents=True)
+    monkeypatch.setattr(ddp.pyexp, "preflight", lambda *a, **kw: dict(python="3.15.2", torch="2.16.0+cu132"))
+    monkeypatch.setattr(ddp.sandbox, "interpreter", lambda version: Path(sys.executable))
+    monkeypatch.setattr(ddp.sandbox, "environment", lambda python: venv)
+    _, command = ddp._runtime(config)
+    command[-1] += "import site, json; print(json.dumps([sys.path, site.getsitepackages()]))"
+    paths, sites = json.loads(subprocess.check_output(command))
+    assert str(packages) in paths
+    assert packages in map(Path, sites)
+
+
 def test_linux_ddp_prefers_315_and_pins_the_probed_command(tmp_path, monkeypatch):
     config, _ = parse()
     monkeypatch.setattr(ddp.sandbox, "ROOT", tmp_path)
