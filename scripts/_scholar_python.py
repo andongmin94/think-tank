@@ -24,9 +24,15 @@ SEED = 42
 METRIC = re.compile(r"[a-z][a-z0-9_]{0,39}")
 
 
+def _python_request(value):
+    if value == "3.12" or re.fullmatch(r"3\.15(?:\.(?:0|[1-9]\d{0,2}))?", value):
+        return value
+    raise ValueError("Expected 3.15, 3.15.x or 3.12")
+
+
 def add_training_args(parser):
-    parser.add_argument("--python-version", choices=("3.15", "3.12"),
-                        help="Pin the project worker for compatibility or replay. Default: prefer Python 3.15.")
+    parser.add_argument("--python-version", type=_python_request, metavar="{3.15.x,3.15,3.12}",
+                        help=f"Pin a project worker for compatibility or replay. Default: prefer {sandbox.PREFERRED}.")
     parser.add_argument("--training-hours", type=int, metavar="N",
                         help="Opt into 1-168 hours per CUDA implementation, 64 GiB RAM and up to 32 GiB weights")
     parser.add_argument("--gpu-memory-percent", type=int, metavar="P",
@@ -55,7 +61,7 @@ def training_budget(args, device):
 def guide(device, budget=None, *, python_version=None):
     seconds = sandbox.max_seconds(device, budget)
     ram = 64 if budget else 12
-    both = f"""Write ordinary Python {python_version or sandbox.VERSION}, defining experiment(data_path, device). It is called once.
+    both = f"""Write ordinary Python {python_version or sandbox.PREFERRED}, defining experiment(data_path, device). It is called once.
 data_path is a read-only CSV filename when a dataset is supplied, otherwise None. Actually load
 that file when supplied. Use the planned missing-value rules. PAPERS is a list of public metadata
 dicts if needed. Installed packages: numpy, scipy, pandas, sklearn and torch. No network, subprocesses,
@@ -131,7 +137,8 @@ def preflight(device, budget=None, *, python_version=None, ddp=False, llm=False)
     else:
         detail = " ".join(errors)
         target = python_version or sandbox.VERSION
-        setup = f"python scripts/setup_experiments.py --device {device} --python-version {sandbox.series(target)}"
+        requested = target if sandbox.series(target) == sandbox.VERSION else sandbox.series(target)
+        setup = f"python scripts/setup_experiments.py --device {device} --python-version {requested}"
         extra = " requirements-llm.txt도 확인하세요." if llm else ""
         raise sandbox.Unavailable(f"사용할 수 있는 Python {target} 실험 환경이 없습니다. {detail} {setup}{extra}")
     runtime = {"device": device, "python": version, "torch": torch, "gpu": "", "seed": SEED}

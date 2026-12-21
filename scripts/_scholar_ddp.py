@@ -124,7 +124,8 @@ def _linux_runtime(config, requested, llm):
     if llm:
         probe += "info['libraries']={k:m.version(k) for k in ('transformers','peft','tokenizers')}; "
     failures = []
-    for name in (".venv-3.15", ".venv", ".venv-3.12"):
+    selected = None
+    for name in (f".venv-{sandbox.PREFERRED}", ".venv-3.15", ".venv", ".venv-3.12"):
         env = sandbox.ROOT / name
         settings = sandbox.venv_settings(env)
         executable = env / "bin" / "python"
@@ -132,6 +133,9 @@ def _linux_runtime(config, requested, llm):
             continue
         configured = settings.get("version_info") or settings.get("version")
         if requested and configured and sandbox.series(configured) != sandbox.series(requested):
+            continue
+        # After finding a usable 3.15, only the preferred patch could improve it.
+        if selected and configured and sandbox.series(configured) != sandbox.VERSION:
             continue
         command = [str(executable), "-I", "-B", "-X", "utf8", "-c", ""]
         try:
@@ -146,11 +150,17 @@ def _linux_runtime(config, requested, llm):
         version = info["python"]
         if requested not in (None, version, sandbox.series(version)):
             continue
-        if name != ".venv" and name != ".venv-" + sandbox.series(version):
+        if name not in (".venv", ".venv-" + version, ".venv-" + sandbox.series(version)):
             continue
         if not info[config["backend"]] or (config["device"] == "cuda" and not info["cuda"]):
             failures.append(f"{name} (PyTorch {config['device']}/{config['backend']})")
             continue
+        if selected is None or version == sandbox.PREFERRED:
+            selected = info, command
+        if version in (sandbox.PREFERRED, requested) or name == ".venv":
+            break
+    if selected:
+        info, command = selected
         if any(i >= info["gpus"] for i in config["gpu_ids"]):
             raise ValueError("이 서버에서 사용할 수 있는 GPU 수를 확인하세요.")
         return info, command

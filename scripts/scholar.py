@@ -73,6 +73,14 @@ PRE_315_MANIFESTS = {
     18: "0ddd190a7c77f602ec1fde90d2a85a93dd16714aac68c9ad91eedd7dd67f2ba9",
     22: "a138d8e303a8b23fdfbecdb7b04ea1f61bef0bb65ab1c8645a38c18263c58683",
 }
+# a7a4c92 pinned the worker patch before both apps preferred 3.15.3.
+PRE_PATCH_MANIFESTS = {
+    14: "31bc2a5b0282469c4e3c75528abd7008fcc462408606cc4be42e84d72f60ec77",
+    15: "064c10da7432e0edf26e27ec0787dccdd8fd8884fc389011aacbc48b436a9473",
+    17: "37ee7ec61e7e26381647018d2e044dd35fed840394aa328c811041b8a572ad30",
+    18: "1648c74f7d13cb63546a514779abef3d4abeaf5d126e9115803381341e5d1682",
+    22: "1b30674c054843b8d3b4e622c4dac472c8e415e20609e383f8be5ec7b28f2f4b",
+}
 FULL_TEXT_NOTICE = ("새 연구의 --allow-full-text는 Europe PMC·PMC와 arXiv의 공개 본문을 조사하고 "
                     "설계·검토 시 Codex에 본문 전체(최대 2편, 절 텍스트 합계 280,000자)를 전송합니다. "
                     "초안 작성·교정에는 채택한 인용과 주변 문맥만 보냅니다.")
@@ -667,8 +675,9 @@ def load(project, question, args, *, endpoint=None):
     compatible = False
     manifest = digest(state["code_sha256"])
     size = len(base["code_sha256"])
-    if manifest == PRE_315_MANIFESTS.get(size):
-        for name in ("scholar.py", *PYTHON_SCRIPTS, *DDP_CORE):
+    if manifest in (PRE_315_MANIFESTS.get(size), PRE_PATCH_MANIFESTS.get(size)):
+        changed = DDP_CORE if manifest == PRE_315_MANIFESTS.get(size) else ("_scholar_ddp.py",)
+        for name in ("scholar.py", *PYTHON_SCRIPTS, *changed):
             if name in base["code_sha256"]:
                 base["code_sha256"][name] = state["code_sha256"][name]
     elif device == "ddp" and "workload" not in args.ddp_config and manifest == PRE_WORKLOAD_MANIFESTS[20]:

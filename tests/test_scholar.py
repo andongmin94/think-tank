@@ -25,6 +25,19 @@ V2_DEPENDENCIES = {
 }
 
 
+def pin_pre_patch(state):
+    hashes = state["code_sha256"]
+    for name, value in {
+        "scholar.py": "b19bca62544ccd73fd9d8e535b3ff8ffc554bd9f77e18598700bcf5b5e428c6d",
+        "_scholar_python.py": "a0ec2dc7bc53972a646848e7b1a9656eb09a13a4c8dc8bdb42cfa115c6b714a8",
+        "_scholar_sandbox.py": "1c098645d655f79cf8a3e4e6e67597ad9efb9456e612947f36b532ec979e6c71",
+        "_scholar_ddp.py": "67a6ba95830e468790f9608961916a15bec77341155866efbf91809444d95515",
+    }.items():
+        if name in hashes:
+            hashes[name] = value
+    assert study.digest(hashes) == study.PRE_PATCH_MANIFESTS[len(hashes)]
+
+
 def pin_pre_315(state):
     hashes = state["code_sha256"]
     state.pop("experiment_python", None)
@@ -1292,7 +1305,7 @@ def test_b6c9372_manifest_replays_without_a_new_training_budget(offline, monkeyp
 
 
 @pytest.mark.parametrize("mode", ["v2", "v3", "cpu", "cuda", "extended"])
-@pytest.mark.parametrize("revision", ["39d4426", "7a49b24", "988f412"])
+@pytest.mark.parametrize("revision", ["39d4426", "7a49b24", "988f412", "a7a4c92"])
 def test_non_ddp_version_replay(offline, monkeypatch, python_runner, mode, revision):
     project, answers, calls, cli = offline if mode == "v2" else batched_study(offline, monkeypatch, 2)
     consent = ALLOW if mode == "v2" else [*ALLOW, "--paper-limit", "2"]
@@ -1305,7 +1318,9 @@ def test_non_ddp_version_replay(offline, monkeypatch, python_runner, mode, revis
     assert "ddp_config" not in state and not set(study.DDP_SCRIPTS) & state["code_sha256"].keys()
     del state["state_sha256"]
     hashes = state["code_sha256"]
-    if revision == "7a49b24":
+    if revision == "a7a4c92":
+        pin_pre_patch(state)
+    elif revision == "7a49b24":
         pin_pre_workload(state)
     else:
         pin_pre_315(state)
@@ -1506,7 +1521,8 @@ def test_ddp_requires_explicit_configuration_and_permissions(offline, distribute
     assert (folder / "replicate.json").read_bytes() == b"existing"
 
 
-@pytest.mark.parametrize("multi,legacy", [(False, None), (True, None), (False, "7a49b24"), (False, "988f412")])
+@pytest.mark.parametrize("multi,legacy", [(False, None), (True, None), (False, "7a49b24"), (False, "988f412"),
+                                          (False, "a7a4c92")])
 def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, multi, legacy):
     if multi:
         project, answers, calls, cli = v3_csv(offline, monkeypatch, target_column=True)
@@ -1549,7 +1565,9 @@ def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, mul
         assert state["code_sha256"][name] == study.digest_file(SCRIPTS / name)
     if legacy:
         del state["state_sha256"]
-        if legacy == "988f412":
+        if legacy == "a7a4c92":
+            pin_pre_patch(state)
+        elif legacy == "988f412":
             pin_pre_315(state)
         else:
             pin_pre_workload(state)

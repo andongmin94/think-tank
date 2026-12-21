@@ -16,6 +16,7 @@ from _publication_files import ensure_unlinked
 
 ROOT = Path(__file__).absolute().parents[1]
 VERSION = "3.15"
+PREFERRED = "3.15.3"
 COMPATIBLE = "3.12.16"
 TIMEOUT = 600
 MEMORY = 12 * 1024**3
@@ -71,7 +72,7 @@ def windows_versions(requested=None):
         match = re.fullmatch(r"cpython-(3\.15\.\d+)-windows-x86_64-none", folder.name)
         if match:
             versions.append(match[1])
-    versions.sort(key=lambda v: int(v.split(".")[-1]), reverse=True)
+    versions.sort(key=lambda v: (v == PREFERRED, int(v.split(".")[-1])), reverse=True)
     versions.append(COMPATIBLE)
     return [v for v in versions if requested in (None, series(v), v)]
 
@@ -95,19 +96,36 @@ def venv_settings(env):
     return dict(line.split(" = ", 1) for line in config.read_text(encoding="utf8").splitlines() if " = " in line)
 
 
+def _matches_home(python, home):
+    if not home or not Path(home).is_absolute():
+        return False
+    target = Path(home).resolve()
+    if target == python.parent.resolve():
+        return True
+    # uv retargets its 3.15 junction on patch upgrades. Both workers launch the
+    # exact recorded base Python with -S and only reuse the project's cp315 packages.
+    root = ROOT / ".uv-python"
+    return (Path(home) == root / "cpython-3.15-windows-x86_64-none"
+            and python.parent.name.startswith("cpython-3.15.")
+            and target.parent == root.resolve()
+            and re.fullmatch(r"cpython-3\.15\.\d+-windows-x86_64-none", target.name) is not None
+            and (target / "python.exe").is_file())
+
+
 def environment(python, *, create=False):
-    """Only a project venv based on the verified local interpreter is eligible."""
-    minor = series(python.parent.name.split("-")[1])
+    """Select only a venv based on this project's managed Python."""
+    version = python.parent.name.split("-")[1]
+    minor = series(version)
     available = []
-    for name in (".venv", f".venv-{minor}"):
+    # Both common names can be occupied by environments pinned to older patches.
+    for name in (".venv", f".venv-{minor}", f".venv-{version}"):
         env = ROOT / name
         settings = venv_settings(env)
         if not env.exists():
             available.append(env)
             continue
-        home = settings.get("home")
-        if (home and Path(home).is_absolute() and Path(home).resolve() == python.parent.resolve()
-                and settings.get("include-system-site-packages") == "false"):
+        if (settings.get("include-system-site-packages") == "false"
+                and _matches_home(python, settings.get("home"))):
             executable = env / "Scripts" / "python.exe"
             ensure_unlinked(executable)
             ensure_unlinked(env / "Lib" / "site-packages")
@@ -115,7 +133,8 @@ def environment(python, *, create=False):
                 return env
     if create and available:
         return available[0]
-    raise Unavailable(f"Python {minor} 전용 .venv 또는 .venv-{minor}를 확인하세요. 기존 환경은 변경하지 않습니다.")
+    raise Unavailable(f"Python {version} 전용 .venv, .venv-{minor}, .venv-{version}를 확인하세요. "
+                      "기존 환경은 변경하지 않습니다.")
 
 
 # Only Windows x64. Use the Win32 types, so imports and pure validation also work off Windows.

@@ -91,6 +91,42 @@ def test_windows_ddp_can_locate_cuda_wheels_without_an_activated_venv(tmp_path, 
     assert packages in map(Path, sites)
 
 
+def test_project_patch_priority_and_uv_junction_replay(tmp_path, monkeypatch):
+    sandbox = ddp.sandbox
+    monkeypatch.setattr(sandbox, "ROOT", tmp_path)
+    monkeypatch.setattr(sandbox, "require_windows", lambda: None)
+    root = tmp_path / ".uv-python"
+    for patch in (2, 3, 4):
+        base = root / f"cpython-3.15.{patch}-windows-x86_64-none"
+        base.mkdir(parents=True)
+        (base / "python.exe").touch()
+    assert sandbox.windows_versions("3.15") == ["3.15.3", "3.15.4", "3.15.2"]
+    assert sandbox.windows_versions("3.15.2") == ["3.15.2"]
+    alias = root / "cpython-3.15-windows-x86_64-none"
+    env = tmp_path / ".venv-3.15"
+    (env / "Scripts").mkdir(parents=True)
+    (env / "Scripts/python.exe").touch()
+    (env / "pyvenv.cfg").write_text(f"home = {alias}\ninclude-system-site-packages = false\n", encoding="utf8")
+    old = sandbox.interpreter("3.15.2")
+    current = sandbox.interpreter("3.15.3")
+    # Model uv changing its junction, including on hosts where symlinks require privileges.
+    target = current.parent
+    resolve = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, *a, **kw: target if self == alias else resolve(self, *a, **kw))
+    assert sandbox.environment(current) == sandbox.environment(old) == env
+    assert sandbox.interpreter("3.15.2") == old
+    for target in (tmp_path / current.parent.name, root / "cpython-3.12.16-windows-x86_64-none"):
+        target.mkdir()
+        (target / "python.exe").touch()
+        with pytest.raises(sandbox.Unavailable):
+            sandbox.environment(old)
+
+    (tmp_path / ".venv").mkdir()
+    (env / "pyvenv.cfg").write_text(f"home = {old.parent}\ninclude-system-site-packages = false\n", encoding="utf8")
+    assert sandbox.environment(current, create=True) == tmp_path / ".venv-3.15.3"
+    assert sandbox.environment(old) == env
+
+
 def test_linux_ddp_prefers_315_and_pins_the_probed_command(tmp_path, monkeypatch):
     config, _ = parse()
     monkeypatch.setattr(ddp.sandbox, "ROOT", tmp_path)
@@ -116,6 +152,28 @@ def test_linux_ddp_prefers_315_and_pins_the_probed_command(tmp_path, monkeypatch
     assert ddp._linux_runtime(config, None, False)[0]["python"] == "3.12.16"
     with pytest.raises(ValueError, match="3.15.2"):
         ddp._linux_runtime(config, "3.15.2", False)
+
+    missing.clear()
+    # A patch-specific match takes priority over the venv's name.
+    versions[".venv"] = "3.15.3"
+    (tmp_path / ".venv/pyvenv.cfg").write_text(
+        "version_info = 3.15\ninclude-system-site-packages = false\n", encoding="utf8")
+    for requested in (None, "3.15", "3.15.3"):
+        info, command = ddp._linux_runtime(config, requested, False)
+        assert info["python"] == "3.15.3" and command[0] == str(tmp_path / ".venv/bin/python")
+    assert ddp._linux_runtime(config, "3.15.2", False)[0]["python"] == "3.15.2"
+    missing.add(".venv")
+    assert ddp._linux_runtime(config, None, False)[0]["python"] == "3.15.2"
+    with pytest.raises(ValueError, match="3.15.3"):
+        ddp._linux_runtime(config, "3.15.3", False)
+    dedicated = tmp_path / ".venv-3.15.3"
+    (dedicated / "bin").mkdir(parents=True)
+    (dedicated / "bin/python").touch()
+    (dedicated / "pyvenv.cfg").write_text("include-system-site-packages = false\n", encoding="utf8")
+    versions[dedicated.name] = "3.15.2"
+    assert ddp._linux_runtime(config, None, False)[1][0] == str(tmp_path / ".venv-3.15/bin/python")
+    versions[dedicated.name] = "3.15.3"
+    assert ddp._linux_runtime(config, None, False)[1][0] == str(dedicated / "bin/python")
 
 
 def test_reject_before_workers_and_keep_endpoint_out_of_result(tmp_path, monkeypatch):

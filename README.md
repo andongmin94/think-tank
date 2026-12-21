@@ -125,7 +125,7 @@ Windows에서 [UCI Covertype](https://archive.ics.uci.edu/dataset/31/covertype)�
 
 Windows x64의 v3 연구에서 `--python-experiment cpu` 또는 `--python-experiment cuda`로 **생성된 Python 코드의 로컬 실행**을 허용할 수 있습니다. 실험은 네트워크 권한을 주지 않은 AppContainer와 Job Object 안에서 실행합니다.
 
-저장소 루트에서 `setup_experiments.py`를 실행하면 프로젝트의 `.uv-python/`에서 **CPython 3.15.3**을 먼저 찾습니다. 로컬에 있으면 Python 다운로드 목록을 조회하지 않습니다. 설치 도구는 `uv`의 자동 다운로드를 끄고 이 폴더 안에서만 Python을 준비하며 실제 경로를 확인합니다. 일치하는 `.venv`를 재사용하고, 기존 환경이 다른 버전이면 `.venv-3.15`를 별도로 사용합니다. 공용 Python, 사용자 PATH와 레지스트리는 변경하지 않습니다.
+저장소 루트에서 `setup_experiments.py`를 실행하면 프로젝트의 `.uv-python/`에서 **CPython 3.15.3**을 먼저 찾습니다. 로컬에 있으면 Python 다운로드 목록을 조회하지 않습니다. 설치 도구는 `uv`의 자동 다운로드를 끄고 이 폴더 안에서만 Python을 준비하며 실제 경로를 확인합니다. 일치하는 `.venv`를 재사용하고, 다른 버전의 `.venv`가 있으면 `.venv-3.15`를 별도로 사용합니다. 두 경로가 모두 다른 버전에 고정된 경우에는 `.venv-3.15.3`을 사용합니다. 공용 Python, 사용자 PATH와 레지스트리는 변경하지 않습니다.
 
 ```powershell
 python scripts/setup_experiments.py --device cuda
@@ -263,7 +263,7 @@ PyTorch DistributedDataParallel(DDP)로 한 대의 CPU부터 여러 서버의 GP
 - [사용자 모듈](#사용자-pytorch-모듈로-학습하기)은 모델 구조, 데이터셋과 손실 함수를 직접 정합니다. 실행할 때마다 해당 파일을 신뢰한다는 명시적 동의가 필요합니다.
 - [로컬 언어 모델](#로컬-llm-파인튜닝)은 준비한 텍스트나 질문·응답 자료로 LoRA 또는 전체 파인튜닝을 수행합니다.
 
-모든 서버에 같은 Think Tank 판본과 동일한 Python·PyTorch·NumPy 버전을 준비합니다. 각 저장소 루트에서 명령을 실행하세요. Windows는 위 `setup_experiments.py`로 준비한 환경을 사용합니다. Linux는 `.venv-3.15`, `.venv`, `.venv-3.12` 순으로 PyTorch, NumPy, safetensors와 선택한 통신 백엔드를 검사합니다. 정확히 같은 패치로 학습하려면 주 서버의 `run`이나 `verify`와 참여 서버의 `join`에 모두 `--python-version 3.15.3`을 붙이세요. 3.15.2에서 시작한 학습은 해당 버전을 지정하세요. 아래 Linux GPU 예제는 NCCL 지원 빌드가 필요합니다.
+모든 서버에 같은 Think Tank 판본과 동일한 Python·PyTorch·NumPy 버전을 준비합니다. 각 저장소 루트에서 명령을 실행하세요. Windows는 위 `setup_experiments.py`로 준비한 환경을 사용합니다. Linux는 `.venv-3.15.3`, `.venv-3.15`, `.venv`, `.venv-3.12`에서 실제 Python 버전과 PyTorch, NumPy, safetensors, 통신 백엔드를 검사해 호환되는 3.15.3 환경을 우선합니다. 정확히 같은 패치로 학습하려면 주 서버의 `run`이나 `verify`와 참여 서버의 `join`에 모두 `--python-version 3.15.3`을 붙이세요. 3.15.2에서 시작한 학습은 해당 버전을 지정하세요. 아래 Linux GPU 예제는 NCCL 지원 빌드가 필요합니다.
 
 | 필수 옵션 | 선택 기준 |
 | --- | --- |
@@ -383,7 +383,7 @@ model = PeftModel.from_pretrained(base, "../PEFT 어댑터", local_files_only=Tr
 
 두 경우 모두 내보낸 텐서가 학습 결과와 일치했습니다. 학습 조건이 다르고 예제가 작아 두 방식의 성능 우열을 판단하기에는 부족합니다. 별도 LoRA 실행은 15단계에서 멈춰 새 포트로 재참여한 뒤 20단계까지 이어서 학습했고, 처음부터 20단계를 실행한 결과와 가중치 해시가 같았습니다. Windows CUDA·Gloo에서도 RTX 3090 Ti 한 장을 두 작업자가 공유해 CNN과 두 파인튜닝 방식의 학습 및 재검산을 확인했습니다.
 
-**Python 3.15 연동 검사**에서 Windows의 Python 3.15.2와 PyTorch 2.16.0+cu132로 로컬에서 만든 소형 모델을 LoRA로 4단계 학습했습니다. CPU 작업자 2개와 RTX 3090 Ti 한 장을 공유한 루프백 작업자 2개로 각각 실행했습니다. [Paper Factory](https://github.com/andongmin94/paper-factory)에서 두 연구를 재검산해 각 실행의 손실값과 모델 해시가 재현되는지 확인했습니다. 문헌 조사와 원고 작성에는 테스트 응답을 사용했습니다.
+**Python 3.15.3 연동 검사**에서는 Windows와 PyTorch 2.16.0+cu132에서 로컬 소형 모델을 LoRA로 4단계 학습했습니다. CPU 작업자 2개와 RTX 3090 Ti 한 장을 공유한 루프백 작업자 2개로 각각 실행했습니다. [Paper Factory](https://github.com/andongmin94/paper-factory)에서 두 연구를 재검산했고 각 실행의 손실값과 모델 해시는 3.15.2에서 같은 예제를 실행했을 때와도 일치했습니다. 실험용 버전을 3.15.2로 지정한 별도 연구는 재검산할 때 해당 패치로 다시 학습했습니다. 문헌 조사와 원고 작성에는 테스트 응답을 사용했습니다.
 
 전용 환경에 `pytest`와 선택 패키지를 설치하고 `THINK_TANK_TEST_DDP=1`, `THINK_TANK_TEST_LM=1`을 설정하면 `python -m pytest -q tests/test_ddp_workloads.py`로 사용자 모델과 분할 가중치 로딩, 토큰 마스킹, 학습과 내보내기를 검사할 수 있습니다. 테스트는 작은 모델을 로컬에서 생성합니다.
 
@@ -726,7 +726,7 @@ uv pip install --python .venv-3.15/Scripts/python.exe --link-mode copy -r requir
 .\.venv-3.15\Scripts\python.exe -m pytest -q
 ```
 
-CI는 Windows와 macOS에서 Python 3.15와 3.11로 실제 Pandoc 식별과 문서 변환을 필수로 검사합니다. Linux에서는 Python 3.15와 PyTorch 2.16.0의 CPU 빌드로 DDP 재참여, 사용자 모델과 LLM 학습을 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
+CI는 Windows와 macOS에서 Python 3.15.3과 3.11로 실제 Pandoc 식별과 문서 변환을 필수로 검사합니다. Linux에서는 Python 3.15.3과 PyTorch 2.16.0의 CPU 빌드로 DDP 재참여, 사용자 모델과 LLM 학습을 검사합니다. Microsoft Word 렌더링은 CI 서버에 Word가 없어 자동 검사 대상이 아닙니다. 현재 변경 사항과 테스트 결과는 [커밋 이력](https://github.com/andongmin94/think-tank/commits/main/)과 [GitHub Actions](https://github.com/andongmin94/think-tank/actions/workflows/skill.yml)에서 확인할 수 있습니다. 누락·손상된 그림의 정상 출력 처리, 확인 도중 바뀐 근거, 과거 출력 파일의 평가 재사용과 저자 검사 누락을 방지합니다. Garak·REA의 기존 질문·기여 선택 기록과 프론트론의 공식 원고·평가·횟수는 유지합니다.
 
 - [빠른 시작: 원고 하나 검사·출력하기](references/quickstart.md) — [IEEE Software 원고 뼈대](assets/examples/ieee-software-skeleton.md)에서 시작
 - [스킬 지침](SKILL.md)
