@@ -125,36 +125,23 @@ Windows에서 [UCI Covertype](https://archive.ics.uci.edu/dataset/31/covertype)�
 
 Windows x64의 v3 연구에서 `--python-experiment cpu` 또는 `--python-experiment cuda`로 **생성된 Python 코드의 로컬 실행**을 허용할 수 있습니다. 실험은 네트워크 권한을 주지 않은 AppContainer와 Job Object 안에서 실행합니다.
 
-저장소 루트에서 `setup_experiments.py`를 실행하면 프로젝트의 `.uv-python/`에서 **CPython 3.15.3**을 먼저 찾습니다. 로컬에 있으면 Python 다운로드 목록을 조회하지 않습니다. 설치 도구는 `uv`의 자동 다운로드를 끄고 이 폴더 안에서만 Python을 준비하며 실제 경로를 확인합니다. 일치하는 `.venv`를 재사용하고, 다른 버전의 `.venv`가 있으면 `.venv-3.15`를 별도로 사용합니다. 두 경로가 모두 다른 버전에 고정된 경우에는 `.venv-3.15.3`을 사용합니다. 공용 Python, 사용자 PATH와 레지스트리는 변경하지 않습니다.
+**uv 0.14.0의 기본 목록으로 Python 3.15.3을 설치할 수 있습니다.** 별도 다운로드 목록 URL은 필요 없습니다. 저장소 루트에서 아래 명령을 실행하세요. CUDA로 학습할 때는 두 명령의 `--device cpu`를 모두 `--device cuda`로 바꾸세요.
 
 ```powershell
-python scripts/setup_experiments.py --device cuda
-python scripts/setup_experiments.py --device cuda --check --python-version 3.15.3
+uv --version
+python scripts/setup_experiments.py --device cpu
+python scripts/setup_experiments.py --device cpu --check
+uv pip check --python .venv\Scripts\python.exe
 ```
 
-- GPU가 없으면 `--device cpu`를 사용하세요. CUDA 빌드로 CPU 실험도 가능합니다. `--check`는 설치나 권한 변경 없이 실제로 선택한 `python`, `venv`, `torch`와 장치를 확인합니다.
+- `--check`는 설치나 권한 변경 없이 `python`, `venv`, `torch`와 장치를 확인합니다. 새 설치는 `.venv`를 사용합니다. 다른 버전의 환경이 이미 있으면 보존하고 `.venv-3.15` 또는 `.venv-3.15.3`을 선택합니다. 마지막 명령에는 출력의 `venv` 경로를 사용하세요.
+- 설치 도구는 `uv`의 자동 다운로드를 끄고 프로젝트의 `.uv-python/`에서 먼저 3.15.3을 찾습니다. 없을 때만 이 폴더에 Python을 설치하고 실제 경로를 확인합니다. 공용 Python, 사용자 PATH와 레지스트리는 변경하지 않습니다.
 - Windows 3.15용은 PyTorch 2.16.0(CPU 또는 CUDA 13.2)을 설치합니다. 2.14.1은 역전파 뒤 프로세스가 비정상 종료될 수 있어 이 조합을 제외합니다. 해당 버전이 있으면 위 설치 명령을 다시 실행하세요. CPU 설치를 요청해도 기존 CUDA 빌드를 유지합니다.
 - 기본 선택 순서는 **3.15.3 → 다른 3.15.x → 3.12.16**입니다. 호환되는 환경을 찾지 못할 때만 다음 버전을 확인합니다. 3.12.16에서는 기존 PyTorch 2.14.1을 사용합니다. 이전 Windows 검사에서 `.venv-3.15`의 3.15.2와 기존 `.venv`의 3.12.16이 함께 있는 상태에서 선택을 확인했습니다.
 - 설치와 검사에서 `--python-version 3.15.3`처럼 패치까지 지정하면 해당 버전만 허용합니다. 이전 실험을 위해 `--python-version 3.15.2`도 지정할 수 있습니다. `--python-version 3.15`는 3.15 계열 안에서만 선택하고 `--python-version 3.12`는 기존 전용 환경을 선택합니다.
 - `--python-version`은 설치 도구, `python_experiment.py`, `ddp_train.py`의 학습·참여·검산, `scholar.py`의 Python 실험에서 지원합니다. 새 논문 연구는 선택한 버전을 `scholar.json`의 `experiment_python`에 기록합니다. 재개·검산 시 기록된 버전을 사용하고, 다른 버전을 명시하면 중단합니다. **실행 중 코드 오류나 학습 실패가 발생하면 다른 버전으로 다시 실행하지 않습니다.**
 
-<details>
-<summary>구형 uv에서 3.15.3을 찾지 못할 때</summary>
-
-`uv 0.13.9`의 내장 목록은 3.15.2까지만 제공합니다. 프로젝트 루트에서 아래 명령으로 [uv 0.14.0의 공식 다운로드 목록](https://github.com/astral-sh/uv/blob/0.14.0/crates/uv-python-managed/download-metadata.json)을 직접 지정할 수 있습니다. 이 명령은 목록과 Python을 내려받습니다. Think Tank는 이 외부 목록을 자동으로 추가하지 않습니다.
-
-```powershell
-$env:UV_PYTHON_DOWNLOADS = "manual"
-$env:UV_PYTHON_INSTALL_DIR = Join-Path (Get-Location).Path ".uv-python"
-$catalog = "https://raw.githubusercontent.com/astral-sh/uv/0.14.0/crates/uv-python-managed/download-metadata.json"
-uv python install --install-dir $env:UV_PYTHON_INSTALL_DIR --no-bin --no-registry --python-downloads-json-url $catalog 3.15.3
-uv python find --managed-python --system --no-project 3.15.3
-python scripts/setup_experiments.py --device cuda --python-version 3.15.3
-```
-
-설치 도구는 `uv`가 반환한 경로의 실제 위치가 프로젝트 `.uv-python/` 안의 요청한 패치인지 확인합니다. 기존 3.15 가상환경이 `uv`의 버전 별칭을 사용했다면 새 패치로 연결될 수 있습니다. 과거 연구를 검산할 때는 해당 패치의 실행 파일도 보존하세요.
-
-</details>
+구형 `uv`에서 3.15.3을 찾지 못하면 `uv --version`을 확인하고 0.14.0 이상으로 다시 시도하세요. `uv`의 3.15 별칭이 새 패치를 가리키더라도 이전 연구를 검산하려면 해당 패치의 실행 파일을 보존하세요.
 
 환경이 준비되면 다음과 같이 논문 연구를 시작할 수 있습니다.
 
@@ -252,6 +239,8 @@ def experiment(data_path, device):
 python scripts/python_experiment.py run area.py "../적분 결과" --device cpu
 python scripts/python_experiment.py verify area.py "../적분 결과" --device cpu
 ```
+
+Windows에서 Git 추적 파일만 있는 폴더에 기본 Python 3.15.3으로 설치 도구를 실행했습니다. `uv 0.14.0`의 내장 목록에서 프로젝트용 Python 3.15.3을 받고 새 `.venv`에 PyTorch 2.16.0+cpu를 설치했습니다. `uv pip check`로 21개 패키지의 호환성을 확인했고, 위 예제의 격리 실행과 재검산에서 모두 `area ≈ 0.33333325`를 얻었습니다.
 
 `run`에는 아직 없는 결과 폴더를 지정하세요. 직접 만든 CSV 분석 함수라면 두 명령 모두에 `--csv FILE`을 붙여 읽기 전용 입력 한 개(최대 2 GiB)를 제공합니다. `verify`는 같은 스크립트와 입력을 다시 지정해 해시와 실행 환경을 확인하고, 재실행 결과를 `results.json`과 대조합니다. `--device cuda`로 학습한 경우에는 `model.safetensors`의 해시도 대조합니다. 이 검사는 같은 프로그램의 재현성을 확인합니다.
 
