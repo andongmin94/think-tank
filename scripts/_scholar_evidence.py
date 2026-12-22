@@ -6,12 +6,13 @@ import html
 import math
 import re
 
+import _scholar_math as formulas
 import _scholar_reading as reading
 import _scholar_runtime as runtime
 import _scholar_sources as sources
 
 TOLERANCE = {"rel_tol": 1e-9, "abs_tol": 1e-10}
-TOKEN = re.compile(r"\{\{([a-z][a-z0-9_]{0,39})\}\}")
+TOKEN = formulas.TOKEN
 BASIS = {"literature": "Observational analysis of retrieved records", "dataset": "Analysis of a public dataset",
          "mathematical": "Mathematical calculation", "synthetic": "Synthetic experiment",
          "local": "Distributed training with local inputs"}
@@ -194,7 +195,8 @@ def compare(plan, records, primary, replica, dataset=None):
     return {"passed": not errors, "code_sha256": hashes, "values": results, "errors": errors}
 
 
-def check_article(article, plan):
+def check_article(article, plan, *, typeset=False):
+    """Without typeset the rules match studies saved before formulas and paragraphs were supported."""
     expected = {i["source_id"] for i in plan["evidence"]}
     cited = [entry["source_id"] for entry in article["related_work"]]
     if set(cited) != expected or len(cited) != len(expected):
@@ -202,21 +204,26 @@ def check_article(article, plan):
     allowed = {m["key"] for m in plan["metrics"]}
     if not TOKEN.search(article["results"]):
         return "Use at least one {{metric_key}} from the design in results."
+    known = formulas.registry(plan) if typeset else None
     fields = [(k, v) for k, v in article.items() if k != "related_work"]
     fields.extend(("related_work", row["discussion"]) for row in article["related_work"])
     for section, text in fields:
         if not set(TOKEN.findall(text)) <= allowed:
             return f"Unregistered metric in {section}."
+        if typeset:
+            if issue := formulas.check_text(text, known, formulas=section != "title"):
+                return f"{section}: {issue}"
+            text = "".join(text.split("$")[::2])
         if re.search(r"\d|[\[\]{}]|https?://|www\.|doi\s*:", TOKEN.sub("", text), re.I):
             return f"Remove raw numbers, citation markers and links in {section}. Use only registered metric tokens."
     return ""
 
 
-def plain(text):
+def legacy_plain(text):
     return re.sub(r"([\\\[\]*_|#])", r"\\\1", html.escape(" ".join(text.split()), quote=False))
 
 
-def describe_reading(review, origins, cited):
+def describe_reading(review, origins, cited, plain):
     lines = ["### Source coverage and citation tracing", "",
              "Searches for original work used " + ", ".join(plain(q) for q in origins) + ". "
              "The following are retrieval leads. A citation or an early date does not establish priority.", ""]
@@ -262,13 +269,14 @@ def dataset_bibtex(table):
 
 
 def render(question, records, plan, comparison, article, queries, review=None, dataset=None, origins=None, *,
-           python_experiment=None, local_spec=None):
+           python_experiment=None, local_spec=None, typeset=False):
     """All numeric substitutions and citations come from checked local records."""
+    plain = formulas.line if typeset else legacy_plain
     workload = None
     if python_experiment == "ddp":
         workload = comparison["runtime"]["ddp_config"].get("workload")
     if (not comparison["passed"] or check_design(plan, records, review, dataset, workload=workload)
-            or check_article(article, plan)):
+            or check_article(article, plan, typeset=typeset)):
         raise ValueError("근거 또는 수치 검산이 완료되지 않았습니다.")
     values = comparison["values"]
     verify = "python scripts/scholar.py verify PROJECT"
@@ -316,10 +324,13 @@ def render(question, records, plan, comparison, article, queries, review=None, d
     def prose(text):
         return plain(TOKEN.sub(lambda match: str(values["experiment"][match[1]]), text))
 
+    def section(text):
+        return formulas.body(text, values["experiment"]) if typeset else prose(text)
+
     fields = {e["source_id"]: e["field"] for e in plan["evidence"]}
     lines = [f"# {prose(article['title'])}", "", f"*Research draft · {BASIS[plan['kind']]}*", "",
-             "## Abstract", "", prose(article["abstract"]), "", "## Introduction", "",
-             prose(article["introduction"]), "", f"**Research question** {plain(question)}", "",
+             "## Abstract", "", section(article["abstract"]), "", "## Introduction", "",
+             section(article["introduction"]), "", f"**Research question** {plain(question)}", "",
              "## Related work", ""]
     cited = set(fields)
     texts = {text["source_id"]: text for text in (review or {}).get("texts", [])}
@@ -330,12 +341,12 @@ def render(question, records, plan, comparison, article, queries, review=None, d
             quote = next(e["quote"].strip() for e in plan["evidence"] if e["source_id"] == ref)
             number, heading, offset = locate(texts[ref], quote)
             scope = f"article body, section {number}, {plain(heading)}, character {offset}"
-        lines.extend([f"{prose(row['discussion'])} [{ref}] ({scope})", ""])
+        lines.extend([f"{section(row['discussion'])} [{ref}] ({scope})", ""])
     if review is not None:
-        lines.extend(describe_reading(review, origins, cited))
+        lines.extend(describe_reading(review, origins, cited, plain))
     indexes = ", ".join(sorted({row["provider"] for row in records}))
     dates = ", ".join(sorted({row["retrieved_at"][:10] for row in records}))
-    lines.extend(["## Methods", "", prose(article["methods"]), "",
+    lines.extend(["## Methods", "", section(article["methods"]), "",
                   f"The retained sample contained {len(records)} records from {indexes} ({dates}). "
                   f"Search terms were {', '.join(plain(q) for q in queries)}. "
                   + ("Only the indicated metadata and abstracts were inspected." if review is None
@@ -407,11 +418,11 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                           "It does not establish robustness to other splits or seeds."])
     lines.extend(["", runs + "Integer pairs had to match exactly. "
                   f"Other pairs used relative tolerance {TOLERANCE['rel_tol']} and absolute tolerance "
-                  f"{TOLERANCE['abs_tol']}.", "", "### Interpretation", "", prose(article["results"]), "",
-                  "## Discussion", "", prose(article["discussion"]), "", "## Limitations", "",
-                  prose(article["limitations"]), "", "Agreement can miss a shared design error. "
+                  f"{TOLERANCE['abs_tol']}.", "", "### Interpretation", "", section(article["results"]), "",
+                  "## Discussion", "", section(article["discussion"]), "", "## Limitations", "",
+                  section(article["limitations"]), "", "Agreement can miss a shared design error. "
                   "The retrieved sample does not establish comprehensive coverage.", "",
-                  "## Conclusion", "", prose(article["conclusion"]), "", "## Reproducibility and assistance", ""])
+                  "## Conclusion", "", section(article["conclusion"]), "", "## Reproducibility and assistance", ""])
     if python_experiment == "ddp":
         lines.extend(["Codex proposed the design and two JSON plans in separate contexts and drafted and reviewed "
                       "this text. The built-in PyTorch trainer ran scholar/experiment.json and scholar/replicate.json. "

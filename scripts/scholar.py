@@ -14,6 +14,7 @@ import research
 import _scholar_data as data
 import _scholar_ddp as ddp
 import _scholar_evidence as evidence
+import _scholar_math as formulas
 import _scholar_reading as reading
 import _scholar_model as model
 import _scholar_python as pyexp
@@ -26,6 +27,8 @@ SCRIPTS = ("scholar.py", "_scholar_evidence.py", "_scholar_model.py", "_scholar_
            "_scholar_sources.py", "research.py", "autoresearch.py", "_publication_files.py",
            "_research_models.py", "_codex_study.py", "_quadrature.py")
 DEEP_SCRIPTS = ("_scholar_public.py", "_scholar_reading.py", "_scholar_data.py")
+# Studies that recorded this file keep paragraphs and formulas. All others keep their original manuscript rules.
+MATH_SCRIPT = "_scholar_math.py"
 # Canonical SHA-256 of the complete 11-file manifest in Git 6d0d153.
 V1_MANIFEST = "dddcf65275e07d02bc60c7011f51588ab39a79b21696f4a1c0e49dda0c71362b"
 # Only completed studies from Git d77d6bc used the legacy excerpt policy.
@@ -81,6 +84,21 @@ PRE_PATCH_MANIFESTS = {
     18: "1648c74f7d13cb63546a514779abef3d4abeaf5d126e9115803381341e5d1682",
     22: "1b30674c054843b8d3b4e622c4dac472c8e415e20609e383f8be5ec7b28f2f4b",
 }
+# Last versions before manuscripts kept paragraphs and accepted formulas.
+PRE_MATH_MANIFESTS = {
+    # 7963787 in v2, v3, standard Python, extended CUDA and DDP studies.
+    "3cbc3af5f1308e88ebc3e0fd5ea35e26232f86811c526fcbbcb7e44c7bc42cee",
+    "e4258871c3f9f6006bf4e75f8b680d2ed4d92b3ccfa2098b852206c3cd555fa1",
+    "4dc9baef620e03b8d694b8e8a59168f7aa809bc46cfe0862b4537326de902f6d",
+    "bd5dd1f87a7ad45195b971f70233e65c4eea037a4609bad634c814befa912b6e",
+    "127defb6af2ca726d7602d604ba2e9394466593bd05b55cff69793610582e2c3",
+    # 485b8ec through 5d7540e in the same order.
+    "68743ee3f9d32c4dadb04e70052aff85ba0ae88a5fb93468296fc862c04b4a1c",
+    "5b36b971c58e402cecb51e64e202fb63eaf61224b56982c4f384f2f29f855c9b",
+    "9547b7a4e1902f8bdc51d7fa1152be7c4b0d4c09c0c80d060a946023a871d1e4",
+    "c5e945205215d0457cfa542d30fe3cad1f1288a02b6333401a244c96f8f84598",
+    "c83726e670af84cf5cc3712362c113fe751a8e2970ff09401679ab3f90b682a8",
+}
 FULL_TEXT_NOTICE = ("새 연구의 --allow-full-text는 Europe PMC·PMC와 arXiv의 공개 본문을 조사하고 "
                     "설계·검토 시 Codex에 본문 전체(최대 2편, 절 텍스트 합계 280,000자)를 전송합니다. "
                     "초안 작성·교정에는 채택한 인용과 주변 문맥만 보냅니다.")
@@ -123,6 +141,9 @@ def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=N
         state.update(allow_data=allow_data, review_sources={}, dataset=None,
                      code_sha256={name: digest_file(Path(__file__).with_name(name))
                                   for name in SCRIPTS + DEEP_SCRIPTS})
+        # Only an older scholar.py may lack the file. Its exact manifest is checked by load.
+        if legacy is None or MATH_SCRIPT in legacy or legacy["scholar.py"] == state["code_sha256"]["scholar.py"]:
+            state["code_sha256"][MATH_SCRIPT] = digest_file(Path(__file__).with_name(MATH_SCRIPT))
         if pin_agent_files(state["code_sha256"], legacy):
             # Restore the exact companion hashes from 7963787 before checking older full manifests.
             state["code_sha256"].update({
@@ -150,6 +171,10 @@ def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=N
 
 def latest(state, key):
     return next((s["response"] for s in reversed(state["steps"]) if s["key"] == key), None)
+
+
+def supports_math(state):
+    return MATH_SCRIPT in state.get("code_sha256", ())
 
 
 def read_notes(state):
@@ -222,6 +247,8 @@ def context(state):
                 paper.pop("abstract")
             paper["authors"] = paper["authors"][:2]
     design = latest(state, "design")
+    if supports_math(state) and key in ("design", "draft", "review", "revise"):
+        payload["formulas"] = {"registered_in": "design"} if key == "design" else formulas.describe(design)
     if key in ("design", "experiment", "replicate"):
         guide = runtime.GUIDE
         if device == "ddp":
@@ -271,7 +298,7 @@ def context(state):
 
 
 def article_issue(state, article):
-    issue = evidence.check_article(article, latest(state, "design"))
+    issue = evidence.check_article(article, latest(state, "design"), typeset=supports_math(state))
     if not issue and state.get("python_experiment") and latest(state, "check")["passed"]:
         for field in ("abstract", "methods", "results", "discussion", "limitations", "conclusion"):
             if re.search(r"\b(?:programs?|implementations?|scripts?|code)\s+"
@@ -493,9 +520,9 @@ def advance(state, response=None, *, project=None, verify=False, endpoint=None, 
         issue = article_issue(state, response)
         if issue:
             summary, following = "원고 근거 검사 실패. " + issue, "revise"
-            # A separate correction may be needed after numeric formatting and execution checks.
+            # A separate correction may be needed after numeric formatting, formula and execution checks.
             prior = sum(s["key"] == "revise" for s in state["steps"])
-            if prior >= (2 if state.get("python_experiment") else 1):
+            if prior >= (2 if state.get("python_experiment") or supports_math(state) else 1):
                 finish(state, "inconclusive", summary)
         else:
             summary = "교정된 원고의 지표와 인용을 보존한 실험·문헌에 연결했습니다."
@@ -553,7 +580,7 @@ def outputs(state):
         paper, refs = evidence.render(state["question"], state["sources"], plan, checks[-1],
                                       latest(state, "revise"), latest(state, "query")["queries"],
                                       state.get("review_sources"), state.get("dataset"), latest(state, "query").get("origins"),
-                                      python_experiment=device, local_spec=spec)
+                                      python_experiment=device, local_spec=spec, typeset=supports_math(state))
         files.update({"references.bib": refs, "paper.md": paper})
     return {name: text.encode("utf-8") for name, text in files.items()}
 
@@ -683,9 +710,12 @@ def load(project, question, args, *, endpoint=None):
     compatible = False
     manifest = digest(state["code_sha256"])
     size = len(base["code_sha256"])
-    if manifest in (PRE_315_MANIFESTS.get(size), PRE_PATCH_MANIFESTS.get(size)):
+    if manifest in PRE_MATH_MANIFESTS:
+        for name in SCRIPTS[:3]:
+            base["code_sha256"][name] = state["code_sha256"][name]
+    elif manifest in (PRE_315_MANIFESTS.get(size), PRE_PATCH_MANIFESTS.get(size)):
         changed = DDP_CORE if manifest == PRE_315_MANIFESTS.get(size) else ("_scholar_ddp.py",)
-        for name in ("scholar.py", *PYTHON_SCRIPTS, *changed):
+        for name in (*SCRIPTS[:2], *PYTHON_SCRIPTS, *changed):
             if name in base["code_sha256"]:
                 base["code_sha256"][name] = state["code_sha256"][name]
     elif device == "ddp" and "workload" not in args.ddp_config and manifest == PRE_WORKLOAD_MANIFESTS[20]:

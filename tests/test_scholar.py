@@ -28,12 +28,26 @@ V2_DEPENDENCIES = {
 def pin_pre_agent(hashes):
     # Exact hashes before local CLI setup (7963787), independent of current source files.
     hashes.pop("_agent_cli.py", None)
+    hashes.pop(study.MATH_SCRIPT, None)
     hashes.update({
+        "_scholar_evidence.py": "462dbc488c3f15a7ea37cf453cc4908f8d9dff398f885b69396879cf2e63c8ec",
         "autoresearch.py": "3dc14e4eb2cef0371947210c97d1a49d8fedfdd745c8f1b8cf98ffd212192bf7",
         "_codex_study.py": "1f74ccb45e7903581ab4481592fdb6f01e213e6cdcb3c51d60f1ee05f3b0cd87",
         "scholar.py": "1eb1eddbeb04ce0046d3be553d964a641ee908eda8172fac2266768f4dac7a3b",
         "_scholar_model.py": "d54c808c831d1ec5e5f6adc0619c2eed58e115ee7cad3bf5c3bd0623c8f45094",
     })
+
+
+def pin_pre_math(state):
+    """Restore the files of 5d7540e, the last version with one block per section."""
+    hashes = state["code_sha256"]
+    del hashes[study.MATH_SCRIPT]
+    hashes.update({
+        "scholar.py": "9274b09a7af1e9a22ca87e2d1b9ca71a82a1bed44870c111954566eed8249cd7",
+        "_scholar_evidence.py": "462dbc488c3f15a7ea37cf453cc4908f8d9dff398f885b69396879cf2e63c8ec",
+        "_scholar_model.py": "ba6b486234727a6bb47e8151904cf1911d07b63d6e72c9bc62d2270eb5a8e39e",
+    })
+    assert study.digest(hashes) in study.PRE_MATH_MANIFESTS
 
 
 def pin_pre_patch(state):
@@ -192,7 +206,7 @@ def test_complete_track_on_existing_project_and_offline_replay(offline, monkeypa
     before = {p: p.read_bytes() for p in project.iterdir()}
     start = cli("start")
     assert start["schema_version"] == 2 and start["review_sources"] == {} and start["dataset"] is None
-    assert set(start["code_sha256"]) == {*study.SCRIPTS, *study.DEEP_SCRIPTS, "_agent_cli.py"}
+    assert set(start["code_sha256"]) == {*study.SCRIPTS, *study.DEEP_SCRIPTS, "_agent_cli.py", study.MATH_SCRIPT}
     assert start["steps"] == start["sources"] == [] and calls == [] and start["status"] == "running"
     cli("start", *ALLOW, fail=True)
     for count in range(1, 9):
@@ -1340,7 +1354,7 @@ def test_b6c9372_manifest_replays_without_a_new_training_budget(offline, monkeyp
 
 
 @pytest.mark.parametrize("mode", ["v2", "v3", "cpu", "cuda", "extended"])
-@pytest.mark.parametrize("revision", ["39d4426", "7a49b24", "988f412", "a7a4c92"])
+@pytest.mark.parametrize("revision", ["39d4426", "7a49b24", "988f412", "a7a4c92", "5d7540e"])
 def test_non_ddp_version_replay(offline, monkeypatch, python_runner, mode, revision):
     project, answers, calls, cli = offline if mode == "v2" else batched_study(offline, monkeypatch, 2)
     consent = ALLOW if mode == "v2" else [*ALLOW, "--paper-limit", "2"]
@@ -1353,7 +1367,9 @@ def test_non_ddp_version_replay(offline, monkeypatch, python_runner, mode, revis
     assert "ddp_config" not in state and not set(study.DDP_SCRIPTS) & state["code_sha256"].keys()
     del state["state_sha256"]
     hashes = state["code_sha256"]
-    if revision == "a7a4c92":
+    if revision == "5d7540e":
+        pin_pre_math(state)
+    elif revision == "a7a4c92":
         pin_pre_patch(state)
     elif revision == "7a49b24":
         pin_pre_workload(state)
@@ -1557,7 +1573,7 @@ def test_ddp_requires_explicit_configuration_and_permissions(offline, distribute
 
 
 @pytest.mark.parametrize("multi,legacy", [(False, None), (True, None), (False, "7a49b24"), (False, "988f412"),
-                                          (False, "a7a4c92")])
+                                          (False, "a7a4c92"), (False, "5d7540e")])
 def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, multi, legacy):
     if multi:
         project, answers, calls, cli = v3_csv(offline, monkeypatch, target_column=True)
@@ -1600,7 +1616,9 @@ def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, mul
         assert state["code_sha256"][name] == study.digest_file(SCRIPTS / name)
     if legacy:
         del state["state_sha256"]
-        if legacy == "a7a4c92":
+        if legacy == "5d7540e":
+            pin_pre_math(state)
+        elif legacy == "a7a4c92":
             pin_pre_patch(state)
         elif legacy == "988f412":
             pin_pre_315(state)
@@ -1698,8 +1716,8 @@ def test_local_ddp_inputs_never_leave_invocation(offline, monkeypatch, distribut
     workload = state["ddp_config"]["workload"]
     assert workload["data_sha256"] == (None if mode == "module" else study.digest_file(corpus))
     assert not state["allow_data"] and state["dataset"] is None
-    assert len(state["code_sha256"]) == 23
-    assert all(n in state["code_sha256"] for n in (*study.DDP_WORKLOADS, "_agent_cli.py"))
+    assert len(state["code_sha256"]) == 24
+    assert all(n in state["code_sha256"] for n in (*study.DDP_WORKLOADS, "_agent_cli.py", study.MATH_SCRIPT))
     original = study.model.ask
 
     def ask(stage, context, folder):
