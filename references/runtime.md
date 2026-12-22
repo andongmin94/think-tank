@@ -1,6 +1,6 @@
 # Host runtime and Claude installation
 
-One `SKILL.md` and one set of scripts serve Claude Code, Claude.ai and other Agent Skills hosts. The host agent reads and writes the article. Only explicitly authorized Codex studies invoke a model through the signed-in CLI. The scripts require no provider API key. Do not duplicate the workflow in `CLAUDE.md` or add a model controller.
+One `SKILL.md` and one set of scripts serve Claude Code, Claude.ai and other Agent Skills hosts. The host agent reads and writes the article. Only explicitly authorized Codex or Claude Code studies invoke a model through the signed-in CLI. The scripts require no provider API key. Do not duplicate the workflow in `CLAUDE.md` or add a model controller.
 
 ## Locate and use the installed skill
 
@@ -45,7 +45,7 @@ Append `--agent codex`, `--agent claude` or `--agent both` to the bootstrap comm
 
 The JSON result adds `agents.<name>.path` and `agents.<name>.version` for each requested tool. Use the returned absolute path. For manual sign-in, the user runs [Codex login](https://developers.openai.com/codex/auth/) with `login` or [Claude Code](https://code.claude.com/docs/en/cli-reference) with `auth login`. Installing the CLI and enabling the skill are separate actions.
 
-With `--allow-codex`, a model step checks for Codex CLI, prepares it if missing and requires a ChatGPT login. A setup or sign-in failure leaves the request budget available. An interrupted model request still counts. `UV_OFFLINE=1` blocks new downloads. To replay without model calls, use `verify`.
+With `--allow-codex`, a model step checks for Codex CLI, prepares it if missing and requires a ChatGPT login. `--allow-claude` does the same for Claude Code and requires a claude.ai subscription login. A setup or sign-in failure leaves the request budget available. An interrupted model request still counts. `UV_OFFLINE=1` blocks new downloads. To replay without model calls, use `verify`.
 
 ## Claude Code
 

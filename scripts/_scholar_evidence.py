@@ -269,7 +269,7 @@ def dataset_bibtex(table):
 
 
 def render(question, records, plan, comparison, article, queries, review=None, dataset=None, origins=None, *,
-           python_experiment=None, local_spec=None, typeset=False):
+           python_experiment=None, local_spec=None, typeset=False, agent="Codex"):
     """All numeric substitutions and citations come from checked local records."""
     plain = formulas.line if typeset else legacy_plain
     workload = None
@@ -424,7 +424,7 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                   "The retrieved sample does not establish comprehensive coverage.", "",
                   "## Conclusion", "", section(article["conclusion"]), "", "## Reproducibility and assistance", ""])
     if python_experiment == "ddp":
-        lines.extend(["Codex proposed the design and two JSON plans in separate contexts and drafted and reviewed "
+        lines.extend([f"{agent} proposed the design and two JSON plans in separate contexts and drafted and reviewed "
                       "this text. The built-in PyTorch trainer ran scholar/experiment.json and scholar/replicate.json. "
                       "They share a training implementation. Scientific and author approval remain pending.", "",
                       f"Use `{verify}` with the matching Think Tank version to retrain from scratch and compare "
@@ -441,7 +441,7 @@ def render(question, records, plan, comparison, article, queries, review=None, d
                           "Start a fresh ddp_train.py join on each additional node for this comparison. "
                           "Peer communication has no built-in authentication or encryption.", ""])
     else:
-        lines.extend(["Codex proposed the design, generated the two implementations in separate contexts, "
+        lines.extend([f"{agent} proposed the design, generated the two implementations in separate contexts, "
                       "and drafted and reviewed this text. The second implementation was written without the first "
                       f"program or its outputs. {engine} produced the measurements. The review was automated. "
                       "Scientific and author approval remain pending.", "",

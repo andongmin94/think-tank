@@ -1,4 +1,4 @@
-"""Stateless, schema-constrained Codex requests for a single scholar stage."""
+"""Stateless, schema-constrained Codex or Claude Code requests for a single scholar stage."""
 
 import json
 import os
@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from _agent_cli import check_login
+from _agent_cli import ask_claude, check_login
 from _codex_study import _executable, _object
 
 
@@ -283,11 +283,8 @@ def validate(stage: str, response: dict, *, deep=False, batched=False, local=Fal
     check(response, _schema(stage, deep, batched and local))
 
 
-def ask(stage: str, context: dict, project: Path) -> dict:
+def ask(stage: str, context: dict, project: Path, agent: str = "codex") -> dict:
     """One ephemeral call. Only explicit context is serialized into stdin."""
-    executable = _executable(project).resolve()
-    if executable.is_relative_to(project.resolve()):
-        raise ValueError("연구 폴더 안의 실행 파일은 사용할 수 없습니다.")
     batched = context.get("schema_version") == 3
     deep = batched or context.get("schema_version") == 2
     device = context.get("python_experiment")
@@ -373,6 +370,14 @@ no body claim. Use at least one verified body passage. Keep each discussion conc
     elif math and stage in ("design", "review"):
         instructions.append(FORMULA_DESIGN if stage == "design" else FORMULA_REVIEW)
     prompt = "\n\n".join(instructions) + "\n\nDATA\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
+    limit = 131072 if batched else 65536
+    if agent == "claude":
+        response = ask_claude(prompt, schema, limit=limit, project=project)
+        validate(stage, response, deep=deep, batched=batched, local=local)
+        return response
+    executable = _executable(project).resolve()
+    if executable.is_relative_to(project.resolve()):
+        raise ValueError("연구 폴더 안의 실행 파일은 사용할 수 없습니다.")
     env = {k: v for k, v in os.environ.items()
            if k.upper() not in {"CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"}}
     with tempfile.TemporaryDirectory(prefix="think-tank-scholar-") as directory:
@@ -399,7 +404,7 @@ no body claim. Use at least one verified body passage. Keep each discussion conc
             if b"limit" in proc.stderr.lower():
                 raise ValueError("Codex 사용 한도를 확인하세요.")
             raise ValueError(f"Codex 응답을 받지 못했습니다. 로그인과 CLI 지원 옵션을 확인하세요 ({proc.returncode}).")
-        if output.stat().st_size > (131072 if batched else 65536):
+        if output.stat().st_size > limit:
             raise ValueError("Codex 응답의 크기 한도를 넘었습니다.")
         try:
             response = json.loads(output.read_text(encoding="utf-8-sig"))

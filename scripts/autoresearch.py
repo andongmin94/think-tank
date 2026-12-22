@@ -24,10 +24,16 @@ MODES = ("auto", "mixing", "integral", "csv", "codex")
 END_STATES = ("completed", "inconclusive", "budget_exhausted")
 
 
-# Exact prior file versions in 7963787. Only CLI discovery changed for replay.
+# Exact prior file versions in 7963787. Only CLI discovery and the choice of AI changed for replay.
 PRE_AGENT_FILES = {
     "autoresearch.py": "3dc14e4eb2cef0371947210c97d1a49d8fedfdd745c8f1b8cf98ffd212192bf7",
     "_codex_study.py": "1f74ccb45e7903581ab4481592fdb6f01e213e6cdcb3c51d60f1ee05f3b0cd87",
+}
+# The same files in 485b8ec through 362bbc3, before Claude Code studies.
+PRE_CLAUDE_FILES = {
+    "autoresearch.py": "bc72ccf2b28d2bd5c68e2a49c5f39b29abfd2812e4cc094cae56913e7090006c",
+    "_codex_study.py": "fc582181e9a634e9860f8ce197e6b2b2064d230cf783e9da6c48a9bb3f56fbfc",
+    "_agent_cli.py": "20315bcb1ab52912ada44aa1f2c6c6a50dc324ddbe0fcab5d4a12dc5be319399",
 }
 
 
@@ -37,6 +43,8 @@ def pin_agent_files(hashes, previous):
         return True
     if "_codex_study.py" in hashes:
         hashes["_agent_cli.py"] = digest_file(Path(__file__).with_name("_agent_cli.py"))
+    if isinstance(previous, dict) and previous.get("autoresearch.py") == PRE_CLAUDE_FILES["autoresearch.py"]:
+        hashes.update({name: value for name, value in PRE_CLAUDE_FILES.items() if name in hashes})
     return False
 
 
@@ -79,14 +87,40 @@ def reserve_codex(project, state, persist):
         raise
 
 
-def require_codex(allowed: bool) -> None:
-    if not allowed:
-        raise ValueError("Codex 연구에는 질문과 연구 설계·계산 요약 전송에 대한 명시적 동의가 필요합니다. "
-                         "허용한 경우에만 이 명령에 --allow-codex를 추가하세요.")
+def chosen_agent(args) -> str | None:
+    """The AI authorized for this command. Consent is never read from a study file."""
+    codex, claude = getattr(args, "allow_codex", False), getattr(args, "allow_claude", False)
+    if codex and claude:
+        raise ValueError("--allow-codex와 --allow-claude 중 하나만 사용하세요. 한 연구에는 한 가지 AI만 씁니다.")
+    return "claude" if claude else "codex" if codex else None
+
+
+def recorded_agent(state: dict) -> str:
+    """Only Claude Code studies record the field. Its absence means Codex."""
+    if state.get("agent", "claude") != "claude":
+        raise ValueError("연구 기록의 agent 값이 올바르지 않습니다.")
+    return "claude" if "agent" in state else "codex"
+
+
+def agent_field(agent: str) -> dict:
+    """Codex stays implicit in study files and in calls to the model functions."""
+    return {"agent": agent} if agent == "claude" else {}
+
+
+def require_agent(agent: str | None, state: dict | None = None) -> None:
+    recorded = recorded_agent(state) if state else None
+    if recorded and agent and agent != recorded:
+        from _agent_cli import NAMES
+        raise ValueError(f"{NAMES[recorded]}로 시작한 연구입니다. 다른 AI로 바꿀 수 없습니다. "
+                         f"--allow-{agent} 대신 --allow-{recorded}를 사용하세요.")
+    if not agent:
+        option = f"--allow-{recorded}를" if recorded else "--allow-codex 또는 --allow-claude를"
+        raise ValueError("AI 연구에는 질문과 연구 설계·계산 요약 전송에 대한 명시적 동의가 필요합니다. "
+                         f"허용한 경우에만 이 명령에 {option} 추가하세요.")
 
 
 def design(project: Path, mode: str, source: Path | None, limit: int, atol: float, *,
-           existing: dict | None = None, allow_codex: bool = False) -> dict:
+           existing: dict | None = None, agent: str | None = None) -> dict:
     if type(limit) is not int or not 1 <= limit <= 64:
         raise ValueError("--max-steps는 1부터 64까지의 정수여야 합니다.")
     if type(atol) not in (float, int) or not math.isfinite(atol) or atol <= 0:
@@ -95,18 +129,20 @@ def design(project: Path, mode: str, source: Path | None, limit: int, atol: floa
     question = manual["question"]
     mode = choose_mode(mode, question, source)
     files = ["autoresearch.py", "research.py", "_publication_files.py"]
-    metadata = None
+    metadata, extra = None, {}
     if mode == "codex":
         limit = min(limit, 3)
         recorded = None
         if existing is None:
-            require_codex(allow_codex)
+            require_agent(agent)
         else:
+            agent = recorded_agent(existing)
             recorded = existing.get("parameters")
             if not isinstance(recorded, dict) or not recorded:
-                raise ValueError("저장된 Codex 계획이 없습니다. 새 요청으로 대체할 수 없습니다.")
+                raise ValueError("저장된 AI 계획이 없습니다. 새 요청으로 대체할 수 없습니다.")
         import _codex_study
-        plan = _codex_study.plan(question, atol, limit, recorded=recorded)
+        plan = _codex_study.plan(question, atol, limit, recorded=recorded, **agent_field(agent))
+        extra = agent_field(agent)
         files.extend(["_codex_study.py", "_quadrature.py"])
     elif mode == "integral":
         import _quadrature
@@ -129,23 +165,23 @@ def design(project: Path, mode: str, source: Path | None, limit: int, atol: floa
     pin_agent_files(hashes, existing.get("code_sha256") if existing else None)
     return {"schema_version": 1, "mode": mode, "question": question, "design_sha256": digest(inputs),
             "input": metadata, "max_steps": limit, "atol": atol,
-            "code_sha256": hashes, **plan}
+            "code_sha256": hashes, **extra, **plan}
 
 
-def advance(state: dict, *, allow_codex: bool = False, recorded: dict | None = None) -> None:
+def advance(state: dict, *, agent: str | None = None, recorded: dict | None = None) -> None:
     if state["status"] != "running" or len(state["steps"]) >= state["max_steps"]:
         raise ValueError("이미 종료된 연구입니다. verify로 결과를 검산하세요.")
     mode = state["mode"]
     args = state["parameters"], state["steps"], state["atol"]
     if mode == "codex":
         if recorded is None:
-            require_codex(allow_codex)
+            require_agent(agent, state)
         elif not isinstance(recorded, dict) or not isinstance(recorded.get("review"), dict):
-            raise ValueError("저장된 Codex 검토 기록이 없습니다.")
+            raise ValueError("저장된 AI 검토 기록이 없습니다.")
         import _codex_study
-        result = _codex_study.step(*args, recorded=recorded)
+        result = _codex_study.step(*args, recorded=recorded, **agent_field(recorded_agent(state)))
         if not isinstance(result["step"].get("review"), dict):
-            raise ValueError("실험 결과에 Codex 검토 기록이 없습니다.")
+            raise ValueError("실험 결과에 AI 검토 기록이 없습니다.")
     elif mode == "integral":
         import _quadrature
         result = _quadrature.step(*args)
@@ -172,8 +208,13 @@ def review_budget_used(state: dict) -> bool:
     return state["mode"] == "codex" and state["codex_requests"] == 4 and state["status"] == "running"
 
 
+def agent_name(state: dict) -> str:
+    from _agent_cli import NAMES
+    return NAMES[recorded_agent(state)]
+
+
 def stop_reviews(state: dict) -> None:
-    state.update(status="budget_exhausted", conclusion="중단된 시도를 포함해 Codex 요청 예산을 모두 사용했다. "
+    state.update(status="budget_exhausted", conclusion=f"중단된 시도를 포함해 {agent_name(state)} 요청 예산을 모두 사용했다. "
                  "저장된 관측만으로 결론을 유보한다.")
 
 
@@ -181,6 +222,7 @@ def report(state: dict) -> bytes:
     """Render solely from the checkpoint, including the exact replay conditions."""
     steps = state["steps"]
     codex = state["mode"] == "codex"
+    name = agent_name(state) if codex else ""
 
     def prose(text):
         # Keep generated text from inserting active Markdown or HTML in the report.
@@ -190,27 +232,27 @@ def report(state: dict) -> bytes:
 
     cost = f"실행한 실험 {len(steps)}개 / 최대 {state['max_steps']}개"
     if codex:
-        cost += f", Codex 요청 예산 배정 {state['codex_requests']}/4회(중단된 시도 포함)"
+        cost += f", {name} 요청 예산 배정 {state['codex_requests']}/4회(중단된 시도 포함)"
     if state["mode"] == "csv":
         cost += f", 관측값 {len(state['parameters']['points'])}개, 모형 적합 {sum(s.get('fits', 0) for s in steps)}회"
     elif steps and all("evaluations" in s for s in steps):
         cost += f", 함수 평가 {sum(s['evaluations'] for s in steps):,}회"
     lines = ["# 수치 연구 보고서", "", "    " + "\n    ".join(state["question"].splitlines()), "",
              f"**{state['mode']} · {state['status']}**  ", cost + f", 절대 허용치 {state['atol']}", "",
-             prose(state["conclusion"]), "", "## Codex가 제안한 가설과 실험 설계" if codex else "## 가설과 실험 설계", "",
+             prose(state["conclusion"]), "", f"## {name}가 제안한 가설과 실험 설계" if codex else "## 가설과 실험 설계", "",
              f"- **가설** {prose(state['hypothesis'])}", f"- **경쟁 가설** {prose(state['alternative'])}",
              f"- **방법** {prose(state['plan'])}", f"- **종료 조건** {prose(state['stop_when'])}", "", "## 관측과 판단", ""]
     for step in steps:
-        label = "Codex의 해석" if codex else "판단 근거"
+        label = f"{name}의 해석" if codex else "판단 근거"
         observation = ("**로컬 계산 결과** " if codex else "") + step["observation"]
-        reason = step["reason"].removeprefix("Codex 해석 · ")
+        reason = step["reason"].removeprefix(f"{name} 해석 · ")
         lines.extend([f"### {step['index']}. {prose(step['action'])}", "", observation, "",
                       f"- **{label}** {prose(reason)}", f"- **다음 조치** {prose(step['next_step'])}", ""])
     lines.extend(["## 해석의 한계", "", prose(state["limitations"]), "", "## 검산과 재실행", "",
                   f"{state['started_at']} · Python {state['python']} · {state['platform']}", "",
                   "같은 버전의 Think Tank 루트에서 PROJECT를 연구 폴더로 바꿔 실행한다.", ""])
     if codex:
-        lines.extend(["저장된 Codex 선택을 사용해 로컬 수치 결과를 다시 계산한다. 모델을 다시 호출하지 않으며 "
+        lines.extend([f"저장된 {name} 선택을 사용해 로컬 수치 결과를 다시 계산한다. 모델을 다시 호출하지 않으며 "
                       "모델의 해석이 과학적으로 타당한지는 별도로 판단해야 한다.", ""])
     else:
         lines.extend(["별도로 반복하려면 NEW에 새 경로를, QUESTION에 위 질문을 입력한다.", ""])
@@ -257,12 +299,14 @@ def save(project: Path, state: dict, *, new: bool = False) -> None:
         write_atomic(project / REPORT, output, new=True)
 
 
-def load(project: Path, *, verify_only: bool, allow_codex: bool) -> dict:
+def load(project: Path, *, verify_only: bool, agent: str | None) -> dict:
     state = json.loads((project / STATE).read_text(encoding="utf-8"))
     if not isinstance(state, dict) or state.pop("state_sha256", None) != digest(state):
         raise ValueError("autonomy.json이 변경되었거나 손상되었습니다.")
+    if "agent" in state and state["mode"] != "codex":
+        raise ValueError("AI를 쓰지 않은 연구 기록에 agent 값이 있습니다.")
     if state["mode"] == "codex" and not verify_only:
-        require_codex(allow_codex)
+        require_agent(agent, state)
     source = Path(state["input"]["path"]) if state["input"] else None
     original = design(project, state["mode"], source, state["max_steps"], state["atol"], existing=state)
     for key, value in original.items():
@@ -273,7 +317,7 @@ def load(project: Path, *, verify_only: bool, allow_codex: bool) -> dict:
     if state["mode"] == "codex":
         count = state.get("codex_requests")
         if type(count) is not int or not 1 + len(state["steps"]) <= count <= 4:
-            raise ValueError("저장된 Codex 요청 횟수가 실험 기록과 맞지 않습니다.")
+            raise ValueError("저장된 AI 요청 횟수가 실험 기록과 맞지 않습니다.")
     return state
 
 
@@ -300,11 +344,12 @@ def verify(project: Path, state: dict) -> None:
 def execute(project: Path, args: argparse.Namespace) -> dict:
     exists = (project / STATE).exists()
     command = args.command
+    agent = chosen_agent(args)
     if command == "start" or (command == "run" and not exists):
         if exists or (project / REPORT).exists():
             raise FileExistsError("이미 자율 연구 기록이 있습니다. 진행 중이면 run, 검산하려면 verify를 사용하세요.")
         plan = design(project, args.mode or "auto", args.input, 16 if args.max_steps is None else args.max_steps,
-                      1e-5 if args.atol is None else args.atol, allow_codex=args.allow_codex)
+                      1e-5 if args.atol is None else args.atol, agent=agent)
         state = {**plan, "started_at": datetime.now(timezone.utc).isoformat(), "python": sys.version.split()[0],
                  "platform": sys.platform, "status": "running", "steps": [], "conclusion": ""}
         if plan["mode"] == "codex":
@@ -315,7 +360,7 @@ def execute(project: Path, args: argparse.Namespace) -> dict:
             raise ValueError("먼저 start 또는 run으로 연구 계획을 만드세요.")
         if command == "run" and any(x is not None for x in (args.mode, args.input, args.max_steps, args.atol)):
             raise ValueError("진행 중인 설계는 바꿀 수 없습니다. 모드·입력·예산을 다시 지정하지 말고 run PROJECT로 재개하세요.")
-        state = load(project, verify_only=command == "verify", allow_codex=getattr(args, "allow_codex", False))
+        state = load(project, verify_only=command == "verify", agent=agent)
     if command == "verify":
         verify(project, state)
     elif command == "run" and state["status"] in END_STATES and not (project / REPORT).exists():
@@ -331,7 +376,7 @@ def execute(project: Path, args: argparse.Namespace) -> dict:
                     stop_reviews(state)
                 else:
                     with reserve_codex(project, state, save):
-                        advance(state, allow_codex=args.allow_codex)
+                        advance(state, agent=agent)
                     if review_budget_used(state):
                         stop_reviews(state)
             else:
@@ -368,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
         if name != "verify":
             cmd.add_argument("--allow-codex", action="store_true",
                              help="Prepare Codex CLI if missing and allow sharing the question and experiment summaries with Codex")
+            cmd.add_argument("--allow-claude", action="store_true",
+                             help="Use Claude Code with a claude.ai subscription instead of Codex under the same consent")
         if name in ("start", "run"):
             cmd.add_argument("--mode", choices=MODES)
             cmd.add_argument("--input", type=Path, help="Absolute path to an existing UTF-8 size,value CSV")

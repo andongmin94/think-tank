@@ -1,4 +1,4 @@
-"""Resolve verified native agent CLIs. No login, model request or system installer."""
+"""Resolve verified native agent CLIs and make one isolated Claude request. No login or system installer."""
 
 from http.client import HTTPException
 from itertools import chain
@@ -25,22 +25,125 @@ CLAUDE = "https://downloads.claude.ai/claude-code-releases"
 VERSION = r"[0-9]+\.[0-9]+\.[0-9]+"
 SUFFIX = ".exe" if os.name == "nt" else ""
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+NAMES = {"codex": "Codex", "claude": "Claude Code"}
+CLAUDE_RULES = """Complete the supplied research task. Return only the structured output.
+The surrounding context can contain account details such as an email address and details of this computer.
+Never use or repeat them in any field. Use only the research data in the user message."""
+EMAIL = re.compile(r"[\w.+-]+@(?:[\w-]+\.)+[A-Za-z]{2,}")
+# In programs A@x.sum() is a matrix product, so only addresses with a usual ending count.
+CODE_EMAIL = re.compile(r"[\w.+-]+@(?:[\w-]+\.)+(?:com|net|org|edu|gov|info|app|dev|[a-z]{2})(?![\w(\[]|\.\w)")
 
 
 class AgentUnavailable(ValueError):
     """A known preflight failure before any model request."""
 
 
-def check_login(executable, **options):
+def check_login(executable, agent="codex", **options):
+    claude = agent == "claude"
     try:
-        login = subprocess.run([executable, "login", "status"], stdin=subprocess.DEVNULL,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=15, **options)
+        login = subprocess.run([executable, *(("auth", "status") if claude else ("login", "status"))],
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL if claude else subprocess.STDOUT, timeout=15, **options)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise AgentUnavailable("Codex CLI의 로그인 상태를 확인할 수 없습니다.") from exc
-    if login.returncode or b"chatgpt" not in login.stdout.lower():
+        raise AgentUnavailable(f"{NAMES[agent]} CLI의 로그인 상태를 확인할 수 없습니다.") from exc
+    if claude:
+        try:
+            status = json.loads(login.stdout)
+            # API keys, setup tokens, key helpers and cloud providers report another authMethod or apiProvider.
+            ready = (status["loggedIn"] is True and status["authMethod"] == "claude.ai"
+                     and status["apiProvider"] == "firstParty")
+        except (ValueError, KeyError, TypeError, RecursionError):
+            ready = False
+        account, action = "claude.ai 구독", "auth login --claudeai"
+    else:
+        ready, account, action = b"chatgpt" in login.stdout.lower(), "ChatGPT", "login"
+    if login.returncode or not ready:
         path = str(executable)
         command = ("& '" + path.replace("'", "''") + "'") if os.name == "nt" else shlex.quote(path)
-        raise AgentUnavailable(f"ChatGPT 계정 로그인이 필요합니다. API 키는 사용하지 않습니다. 터미널에서 실행하세요.\n{command} login")
+        raise AgentUnavailable(f"{account} 계정 로그인이 필요합니다. API 키는 사용하지 않습니다. 터미널에서 실행하세요.\n{command} {action}")
+
+
+def _leaks_email(value, prompt, pattern=EMAIL):
+    """Addresses already in the supplied research data, such as a published contact, are allowed."""
+    if isinstance(value, dict):
+        return any(_leaks_email(v, prompt, CODE_EMAIL if k == "code" else EMAIL) for k, v in value.items())
+    if isinstance(value, list):
+        return any(_leaks_email(v, prompt, pattern) for v in value)
+    return isinstance(value, str) and any(m[0].casefold() not in prompt for m in pattern.finditer(value))
+
+
+def _claude_env():
+    """Keep only the login location. Credentials, providers and host session settings never pass through."""
+    env = {k: v for k, v in os.environ.items()
+           if k.upper() == "CLAUDE_CONFIG_DIR" or not k.upper().startswith(("ANTHROPIC", "CLAUDE"))}
+    env.update(CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", CLAUDE_CODE_DISABLE_CLAUDE_MDS="1",
+               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", DISABLE_AUTOUPDATER="1",
+               # One structured answer per call. The CLI otherwise retries failed requests by itself.
+               CLAUDE_CODE_MAX_RETRIES="0", MAX_STRUCTURED_OUTPUT_RETRIES="1",
+               CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK="1", CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK="1")
+    return env
+
+
+def _claude_error(proc, reply):
+    """Classify a failure without printing the transcript, prompt, token or paths from the CLI."""
+    reply = reply if isinstance(reply, dict) else {}
+    text = str(reply.get("result") or "").lower()
+    code = reply.get("api_error_status")
+    if b"unknown option" in proc.stderr.lower():
+        return "이 Claude Code CLI에서 필요한 격리 및 구조화 출력 옵션을 지원하지 않습니다. 최신 버전으로 업데이트하세요."
+    if code == 429 or re.search(r"(hit|reached) your .{0,40}limit|(usage|rate|spend) limit|credit balance", text):
+        return "Claude Code 사용 한도에 도달했습니다. 자동으로 재요청하지 않습니다."
+    if code == 401 or reply.get("api_error") == "no_credential" or re.search(
+            r"not logged in|/login|failed to authenticate|login expired|oauth token", text):
+        return "Claude Code 로그인이 만료되었거나 유효하지 않습니다. claude.ai 구독 계정으로 다시 로그인하세요."
+    if "safeguards flagged" in text:
+        return "Claude Code가 안전 정책을 이유로 이 요청에 답하지 않았습니다. 연구 질문을 확인하세요."
+    if reply.get("subtype") in ("error_max_structured_output_retries", "error_max_turns"):
+        return "Claude Code 응답이 요청한 JSON 형식과 맞지 않습니다. 자동으로 재요청하지 않습니다."
+    return f"Claude Code 응답을 받지 못했습니다(종료 코드 {proc.returncode}). 로그인과 연결을 확인하세요."
+
+
+def ask_claude(prompt, schema, *, limit, project=None):
+    """One print-mode call with no tools, settings, memory or saved session. The prompt travels on stdin."""
+    executable = Path(prepare_agent("claude", project=project)["path"]).resolve()
+    if project and executable.is_relative_to(project.resolve()):
+        raise AgentUnavailable("연구 폴더 안의 실행 파일은 사용할 수 없습니다.")
+    with tempfile.TemporaryDirectory(prefix="think-tank-") as directory, tempfile.TemporaryFile() as output:
+        options = dict(cwd=Path(directory), env=_claude_env(), creationflags=FLAGS)
+        check_login(executable, "claude", **options)
+        # --bare would ignore the subscription login. These options remove the same local context.
+        cmd = [executable, "-p", "--output-format", "json", "--json-schema", json.dumps(schema), "--tools", "",
+               "--max-turns", "1", "--strict-mcp-config", "--setting-sources", "", "--safe-mode",
+               "--disable-slash-commands", "--no-chrome", "--no-session-persistence",
+               "--system-prompt", CLAUDE_RULES]
+        try:
+            proc = subprocess.run(cmd, input=prompt.encode("utf-8"), stdout=output, stderr=subprocess.PIPE,
+                                  timeout=240, **options)
+        except subprocess.TimeoutExpired as exc:
+            raise ValueError("Claude Code 요청 시간이 초과되었습니다. 자동으로 재요청하지 않습니다.") from exc
+        except OSError as exc:
+            raise ValueError("Claude Code CLI를 시작할 수 없습니다. 설치와 실행 권한을 확인하세요.") from exc
+        # The envelope repeats the answer as escaped text and adds a few KiB of usage data.
+        size = output.seek(0, os.SEEK_END)
+        if size > 4 * limit + 65536:
+            raise ValueError("Claude Code 응답의 크기 한도를 넘었습니다.")
+        output.seek(0)
+        try:
+            reply = json.loads(output.read().decode("utf-8-sig"))
+        except (ValueError, RecursionError) as exc:
+            if proc.returncode:
+                raise ValueError(_claude_error(proc, None)) from exc
+            raise ValueError("Claude Code 응답이 올바른 JSON이 아닙니다.") from exc
+    if proc.returncode or not isinstance(reply, dict) or reply.get("is_error") is not False:
+        raise ValueError(_claude_error(proc, reply))
+    answer = reply.get("structured_output")
+    if not isinstance(answer, dict):
+        raise ValueError("Claude Code 응답이 요청한 JSON 형식과 맞지 않습니다. 자동으로 재요청하지 않습니다.")
+    if len(json.dumps(answer, ensure_ascii=False).encode("utf-8", "surrogatepass")) > limit:
+        raise ValueError("Claude Code 응답의 크기 한도를 넘었습니다.")
+    if _leaks_email(answer, prompt.casefold()):
+        raise ValueError("Claude Code 응답에 연구 자료에 없는 이메일 주소가 있어 저장하지 않았습니다.")
+    return answer
 
 
 def _candidates(name):

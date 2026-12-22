@@ -1,4 +1,4 @@
-"""Opt-in Codex design and evidence review with bounded numerical tools.
+"""Opt-in Codex or Claude Code design and evidence review with bounded numerical tools.
 
 The model can choose a mathematical experiment. It cannot supply a command,
 a module, a filename or the measured value. Replays never start a model.
@@ -12,7 +12,7 @@ import re
 import subprocess
 import tempfile
 
-from _agent_cli import check_login, prepare_agent
+from _agent_cli import NAMES, ask_claude, check_login, prepare_agent
 import _quadrature as quad
 
 
@@ -52,10 +52,12 @@ def _executable(project=None) -> Path:
     return Path(prepare_agent("codex", project=project)["path"])
 
 
-def _ask(task: str, context: dict, schema: dict) -> dict:
+def _ask(task: str, context: dict, schema: dict, agent: str = "codex") -> dict:
     """One noninteractive, ephemeral call. No retries or paid provider fallback."""
-    executable = str(_executable())
     prompt = _RULES + "\n" + task + "\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
+    if agent == "claude":
+        return ask_claude(prompt, schema, limit=32768)
+    executable = str(_executable())
     env = {k: v for k, v in os.environ.items()
            if k.upper() not in {"CODEX_API_KEY", "OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_API_BASE"}}
     with tempfile.TemporaryDirectory(prefix="think-tank-") as work:
@@ -94,6 +96,10 @@ def _ask(task: str, context: dict, schema: dict) -> dict:
             raise ValueError("Codex가 유효한 JSON을 반환하지 않았습니다.") from exc
 
 
+def _other(agent):
+    return () if agent == "codex" else (agent,)
+
+
 def _text(value):
     if not isinstance(value, str) or not value.strip() or len(value) > 1500:
         raise ValueError("연구 설계와 판단에는 각각 1~1500자의 설명이 필요합니다.")
@@ -123,23 +129,24 @@ def _key(action):
     return (action["tool"], re.sub(r"\s", "", action["expression"]), action["lower"], action["upper"])
 
 
-def plan(question: str, atol: float, max_steps: int, *, recorded: dict | None = None) -> dict:
+def plan(question: str, atol: float, max_steps: int, *, recorded: dict | None = None, agent: str = "codex") -> dict:
+    name = NAMES[agent]
     if not question.strip() or len(question) > 2000:
-        raise ValueError("Codex 연구 질문은 1~2000자로 입력하세요.")
+        raise ValueError(f"{name} 연구 질문은 1~2000자로 입력하세요.")
     count = min(max_steps, 3)
     if recorded is None:
         task = ("Specify competing predictions, an observable test, a stopping rule, assumptions, and the "
                 "first experiment in next. Plan an independent numerical check. Use null only if infeasible.")
-        design = _ask(task, {"question": question, "atol": atol, "max_experiments": count}, _DESIGN)
+        design = _ask(task, {"question": question, "atol": atol, "max_experiments": count}, _DESIGN, *_other(agent))
     else:
         if not isinstance(recorded, dict):
-            raise ValueError("저장된 Codex 연구 계획이 없습니다.")
+            raise ValueError(f"저장된 {name} 연구 계획이 없습니다.")
         design = recorded.get("design")
     if not isinstance(design, dict) or design.keys() != _DESIGN["properties"].keys():
-        raise ValueError("Codex 연구 설계의 필수 항목을 확인하세요.")
+        raise ValueError(f"{name} 연구 설계의 필수 항목을 확인하세요.")
     _validate_action(design["next"])
     fields = {k: _text(v) for k, v in design.items() if k != "next"}
-    fields["limitations"] += (" Codex가 설계와 해석을 제안하고 로컬 도구가 수치를 계산했다. "
+    fields["limitations"] += (f" {name}가 설계와 해석을 제안하고 로컬 도구가 수치를 계산했다. "
                               "검산은 기록된 실험을 다시 계산하며 모델의 해석이나 가정의 타당성을 보증하지 않는다.")
     fields["stop_when"] += f" 최대 {count}회 실험 후 판정한다."
     return {**fields, "parameters": {"question": question, "max_experiments": count, "design": design}}
@@ -210,7 +217,7 @@ def _measure(action: dict, atol: float) -> dict:
         return result("계산 중 정의역 또는 유한 정밀도 범위를 벗어나 수치를 채택하지 않았다.")
 
 
-def _review(parameters, atol, rows, options):
+def _review(parameters, atol, rows, options, agent):
     schema = _object(decision={"type": "string", "enum": options}, assessment=_TEXT, next=_OPTION)
     facts = [{"experiment": s["experiment"], "observed": s["observation"], "points": s["points"]}
              for s in rows]
@@ -220,14 +227,16 @@ def _review(parameters, atol, rows, options):
             "If only one observation is available, choose another check whenever permitted. Use completed "
             "only if the evidence answers the question. Use inconclusive for insufficient data. "
             "Do not assert global optimality, uniqueness or a theorem from samples.")
-    return _ask(task, {**parameters, "atol": atol, "results": facts}, schema)
+    return _ask(task, {**parameters, "atol": atol, "results": facts}, schema, *_other(agent))
 
 
-def step(parameters: dict, steps: list[dict], atol: float, *, recorded: dict | None = None) -> dict:
+def step(parameters: dict, steps: list[dict], atol: float, *, recorded: dict | None = None,
+         agent: str = "codex") -> dict:
+    name = NAMES[agent]
     index = len(steps) + 1
     limit = parameters["max_experiments"]
     if not 1 <= index <= limit <= 3:
-        raise ValueError("Codex 실험 횟수가 한도를 벗어났습니다.")
+        raise ValueError(f"{name} 실험 횟수가 한도를 벗어났습니다.")
     action = steps[-1]["review"]["next"] if steps else parameters["design"]["next"]
     _validate_action(action)
     if action is None:
@@ -237,7 +246,7 @@ def step(parameters: dict, steps: list[dict], atol: float, *, recorded: dict | N
                "reason": reason, "next_step": "필요한 자료나 모형 조건을 추가해 연구를 다시 설계한다.",
                "review": {"decision": "inconclusive", "assessment": reason, "next": None},
                "evaluations": 0, "points": []}
-        return {"step": row, "status": "inconclusive", "conclusion": f"Codex 판단 · {reason}"}
+        return {"step": row, "status": "inconclusive", "conclusion": f"{name} 판단 · {reason}"}
     a, b = action["lower"], action["upper"]
     label = f"{action['tool']} {action['expression']} [{a}, {b}]"
     row = {"index": index, "action": f"{label} · {_text(action['purpose'])}",
@@ -252,20 +261,20 @@ def step(parameters: dict, steps: list[dict], atol: float, *, recorded: dict | N
         options.append("completed")
 
     if recorded is None:
-        review = _review(parameters, atol, rows, options)
+        review = _review(parameters, atol, rows, options, agent)
     else:
         if not isinstance(recorded, dict):
             raise ValueError("검산할 단계 기록이 없습니다.")
         review = recorded.get("review")
     if not isinstance(review, dict) or set(review) != {"decision", "assessment", "next"}:
-        raise ValueError("저장된 Codex 평가 형식이 잘못되었습니다.")
+        raise ValueError(f"저장된 {name} 평가 형식이 잘못되었습니다.")
     decision, nxt = review["decision"], review["next"]
     if decision not in options or (decision == "continue") != (nxt is not None):
-        raise ValueError("검증 가능한 관측 수 또는 실험 예산과 맞지 않는 Codex 판단입니다.")
+        raise ValueError(f"검증 가능한 관측 수 또는 실험 예산과 맞지 않는 {name} 판단입니다.")
     _validate_action(nxt)
     if nxt is not None and _key(nxt) in seen:
-        raise ValueError("Codex가 앞서 계산한 실험을 다시 제안했습니다. 반복 실행을 중단합니다.")
-    reason = "Codex 해석 · " + _text(review["assessment"])
+        raise ValueError(f"{name}가 앞서 계산한 실험을 다시 제안했습니다. 반복 실행을 중단합니다.")
+    reason = f"{name} 해석 · " + _text(review["assessment"])
     status = "running" if nxt else decision
     if status == "inconclusive" and index == limit and supported < 2:
         status = "budget_exhausted"

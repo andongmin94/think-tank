@@ -9,7 +9,8 @@ import re
 import sys
 
 from _publication_files import digest_file, ensure_unlinked
-from autoresearch import digest, lock_project, pin_agent_files, reserve_codex, write_atomic
+from autoresearch import (agent_field, agent_name, chosen_agent, digest, lock_project, pin_agent_files,
+                          recorded_agent, require_agent, reserve_codex, write_atomic)
 import research
 import _scholar_data as data
 import _scholar_ddp as ddp
@@ -99,11 +100,19 @@ PRE_MATH_MANIFESTS = {
     "c5e945205215d0457cfa542d30fe3cad1f1288a02b6333401a244c96f8f84598",
     "c83726e670af84cf5cc3712362c113fe751a8e2970ff09401679ab3f90b682a8",
 }
+# 0138da3 through 362bbc3 in the same order, before Claude Code studies.
+PRE_CLAUDE_MANIFESTS = {
+    "cdecaf22f2c3aa57694733b875081b70e4f1d984de4cd9a760db32f09d245929",
+    "30ec5a236e28841f15cb2c8f76c2562ea7e3eec787e3b02057b8aba6519044fa",
+    "c7b7cac7645b4193edfa47ec2233e258285e5c8f7a983f8e3ef4e4012249a889",
+    "dfbcc9206bd4f6fb49707161c21dfe6da3e38169558a65dcee45b176d6549cea",
+    "829f7316ea05e30971eb1bb61c76e027c2525dd7e3cd9d91251bdc1fb91100c7",
+}
 FULL_TEXT_NOTICE = ("새 연구의 --allow-full-text는 Europe PMC·PMC와 arXiv의 공개 본문을 조사하고 "
-                    "설계·검토 시 Codex에 본문 전체(최대 2편, 절 텍스트 합계 280,000자)를 전송합니다. "
+                    "설계·검토 시 선택한 AI(Codex 또는 Claude Code)에 본문 전체(최대 2편, 절 텍스트 합계 280,000자)를 전송합니다. "
                     "초안 작성·교정에는 채택한 인용과 주변 문맥만 보냅니다.")
 BATCH_NOTICE = ("--allow-full-text와 --paper-limit N은 전문 1~50편(각 280,000자, 총 1,400만 자 이내)을 나눠 읽고 "
-                "Codex 요청을 최대 N+10회 사용합니다. --allow-data는 공개 CSV 최대 2 GiB를 저장하고 "
+                "선택한 AI(Codex 또는 Claude Code) 요청을 최대 N+10회 사용합니다. --allow-data는 공개 CSV 최대 2 GiB를 저장하고 "
                 "설명과 최대 세 행을 공유합니다. 기본 분석은 로컬 SQLite입니다.")
 PHASE = {"read": "논문 본문 검토", "dataset": "공개 데이터 탐색과 검증", "query": "공개 문헌 검색어 설계", "search": "공개 학술 문헌 검색", "design": "근거 대조와 실험 설계",
          "experiment": "실험 코드 작성", "replicate": "독립 검산 코드 작성", "check": "제한 실행과 지표 검증",
@@ -112,7 +121,7 @@ PHASE = {"read": "논문 본문 검토", "dataset": "공개 데이터 탐색과 
 
 
 def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=None, python_experiment=None,
-            training_budget=None, ddp_config=None):
+            training_budget=None, ddp_config=None, agent="codex"):
     if len(question) > 2000:
         raise ValueError("연구 질문을 2,000자 이내로 줄여 주세요.")
     if type(version) is not int or version not in (1, 2, 3) or type(allow_data) is not bool:
@@ -128,6 +137,7 @@ def initial(question, *, version=2, allow_data=False, legacy=None, paper_limit=N
     state = {"schema_version": version, "question": question, "status": "running", "phase": PHASE["query"],
              "next": "query", "codex_requests": 0, "max_requests": 10, "search_requests": 0,
              "steps": [], "sources": [], "conclusion": ""}
+    state.update(agent_field(agent))
     if version == 1:
         if digest(legacy) != V1_MANIFEST:
             raise ValueError("v1 연구 코드 해시가 기준 버전 6d0d153과 다릅니다.")
@@ -580,7 +590,7 @@ def outputs(state):
         paper, refs = evidence.render(state["question"], state["sources"], plan, checks[-1],
                                       latest(state, "revise"), latest(state, "query")["queries"],
                                       state.get("review_sources"), state.get("dataset"), latest(state, "query").get("origins"),
-                                      python_experiment=device, local_spec=spec, typeset=supports_math(state))
+                                      python_experiment=device, local_spec=spec, typeset=supports_math(state), agent=agent_name(state))
         files.update({"references.bib": refs, "paper.md": paper})
     return {name: text.encode("utf-8") for name, text in files.items()}
 
@@ -693,6 +703,9 @@ def load(project, question, args, *, endpoint=None):
     state = json.loads((project / STATE).read_text(encoding="utf-8"))
     if not isinstance(state, dict) or state.pop("state_sha256", None) != state_digest(state):
         raise ValueError("scholar.json이 손상되었거나 변경되었습니다.")
+    agent = recorded_agent(state)
+    if not verify:
+        require_agent(chosen_agent(args), state)
     device = args.python_experiment
     if ("python_experiment" in state) != bool(device) or state.get("python_experiment") != device:
         raise ValueError("저장된 연구와 같은 --python-experiment cpu, cuda 또는 ddp를 명시하세요. 일반 연구에는 생략하세요.")
@@ -703,14 +716,14 @@ def load(project, question, args, *, endpoint=None):
         raise ValueError("시작할 때와 같은 --training-hours, --gpu-memory-percent, --gpu-ids 순서와 값을 사용하세요.")
     base = initial(question, version=state["schema_version"], allow_data=state.get("allow_data", False),
                    legacy=state["code_sha256"], paper_limit=state.get("paper_limit"), python_experiment=device,
-                   training_budget=budget, ddp_config=args.ddp_config)
+                   training_budget=budget, ddp_config=args.ddp_config, agent=agent)
     batched = state["schema_version"] == 3
     if not verify and args.paper_limit is not None and (not batched or args.paper_limit != state["paper_limit"]):
         raise ValueError("기존 연구의 전문 한도는 바꿀 수 없습니다.")
     compatible = False
     manifest = digest(state["code_sha256"])
     size = len(base["code_sha256"])
-    if manifest in PRE_MATH_MANIFESTS:
+    if manifest in PRE_MATH_MANIFESTS | PRE_CLAUDE_MANIFESTS:
         for name in SCRIPTS[:3]:
             base["code_sha256"][name] = state["code_sha256"][name]
     elif manifest in (PRE_315_MANIFESTS.get(size), PRE_PATCH_MANIFESTS.get(size)):
@@ -799,7 +812,7 @@ def one_step(project, state, *, endpoint=None, local_inputs=None):
         response = None
         if key in model.SCHEMAS:
             with reserve_codex(project, state, save):
-                response = model.ask(key, context(state), project)
+                response = model.ask(key, context(state), project, **agent_field(recorded_agent(state)))
         elif key in ("search", "dataset"):
             query = latest(state, "query")
             if key == "dataset" and not (state.get("allow_data") and query["dataset_queries"]):
@@ -834,10 +847,11 @@ def one_step(project, state, *, endpoint=None, local_inputs=None):
 
 def execute(project, args, *, endpoint=None):
     verify = args.command == "verify"
-    if not verify and not (args.allow_codex and args.allow_search):
-        raise ValueError("질문·공개 근거·생성 자료의 Codex 전송과 OpenAlex·Crossref 검색에 동의할 때만 "
-                         "--allow-codex --allow-search를 사용하세요. " + (BATCH_NOTICE if args.paper_limit is not None else FULL_TEXT_NOTICE) +
-                         " UCI·Zenodo 검색과 Codex에 자료 설명·표본 전송은 --allow-data로 선택하세요. "
+    agent = chosen_agent(args)
+    if not verify and not (agent and args.allow_search):
+        raise ValueError("질문·공개 근거·생성 자료를 AI에 전송하고 OpenAlex·Crossref를 검색하는 데 동의할 때만 "
+                         "--allow-codex 또는 --allow-claude 중 하나와 --allow-search를 사용하세요. " + (BATCH_NOTICE if args.paper_limit is not None else FULL_TEXT_NOTICE) +
+                         " UCI·Zenodo 검색과 AI에 자료 설명·표본 전송은 --allow-data로 선택하세요. "
                          "질문에서 민감한 정보는 빼세요.")
     question = research.read_project(project / "research.json")["question"]
     if args.ddp_inputs and not verify:
@@ -862,7 +876,7 @@ def execute(project, args, *, endpoint=None):
                 raise ValueError("기존 scholar/dataset.csv를 덮어쓰지 않습니다.")
         base = initial(question, version=3 if batched else 2, allow_data=args.allow_data, paper_limit=args.paper_limit,
                        python_experiment=args.python_experiment, training_budget=args.training_budget,
-                       ddp_config=args.ddp_config)
+                       ddp_config=args.ddp_config, agent=agent)
         if args.python_experiment:
             base["experiment_python"] = prepare_python(project, base, new=True, python_version=args.python_version)
         state = {**base, "started_at": datetime.now(timezone.utc).isoformat(),
@@ -914,14 +928,16 @@ def main(argv=None):
         ddp.add_args(cmd)
         if name != "verify":
             cmd.add_argument("--allow-codex", action="store_true", help="Prepare Codex CLI if missing and share this question and study outputs with Codex")
+            cmd.add_argument("--allow-claude", action="store_true",
+                             help="Use Claude Code with a claude.ai subscription instead of Codex under the same consent")
             cmd.add_argument("--allow-search", action="store_true", help="Send search terms to OpenAlex and Crossref")
             cmd.add_argument("--allow-full-text", action="store_true",
-                             help="Share licensed PMC/arXiv bodies with Codex. Default up to two papers, "
+                             help="Share licensed PMC/arXiv bodies with the selected AI. Default up to two papers, "
                                   "280,000 characters total. With --paper-limit share once per reading batch.")
             cmd.add_argument("--paper-limit", type=int, metavar="N",
-                             help="Opt into v3: 1-50 bodies of up to 280,000 characters each, N+10 Codex requests "
+                             help="Opt into v3: 1-50 bodies of up to 280,000 characters each, N+10 AI requests "
                                   "(max 60), optional public CSV up to 2 GiB (read-only SQL by default).")
-            cmd.add_argument("--allow-data", action="store_true", help="Search UCI and Zenodo and share a small preview with Codex")
+            cmd.add_argument("--allow-data", action="store_true", help="Search UCI and Zenodo and share a small preview with the selected AI")
     args = parser.parse_args(argv)
     project = args.project.absolute()
     try:

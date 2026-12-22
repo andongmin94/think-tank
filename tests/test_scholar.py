@@ -38,8 +38,23 @@ def pin_pre_agent(hashes):
     })
 
 
+def pin_pre_claude(state):
+    """Restore the files of 362bbc3, the last version that could only ask Codex."""
+    hashes = state["code_sha256"]
+    hashes.update({
+        "scholar.py": "d3e1ebc4685b587d1dfd5327b78f2c2c19b51380ad6873079e6226d30c6052ff",
+        "_scholar_evidence.py": "0ae20eeb1ea0a8628f63553819bd2e5e1208d4bbfbb1e6291b167c48ed823380",
+        "_scholar_model.py": "f00ea5557d155e0d97b303d4b73282c4a71f2b6346d7b322df8eee726342146b",
+        "autoresearch.py": "bc72ccf2b28d2bd5c68e2a49c5f39b29abfd2812e4cc094cae56913e7090006c",
+        "_codex_study.py": "fc582181e9a634e9860f8ce197e6b2b2064d230cf783e9da6c48a9bb3f56fbfc",
+        "_agent_cli.py": "20315bcb1ab52912ada44aa1f2c6c6a50dc324ddbe0fcab5d4a12dc5be319399",
+    })
+    assert study.digest(hashes) in study.PRE_CLAUDE_MANIFESTS
+
+
 def pin_pre_math(state):
     """Restore the files of 5d7540e, the last version with one block per section."""
+    pin_pre_claude(state)
     hashes = state["code_sha256"]
     del hashes[study.MATH_SCRIPT]
     hashes.update({
@@ -1354,7 +1369,7 @@ def test_b6c9372_manifest_replays_without_a_new_training_budget(offline, monkeyp
 
 
 @pytest.mark.parametrize("mode", ["v2", "v3", "cpu", "cuda", "extended"])
-@pytest.mark.parametrize("revision", ["39d4426", "7a49b24", "988f412", "a7a4c92", "5d7540e"])
+@pytest.mark.parametrize("revision", ["39d4426", "7a49b24", "988f412", "a7a4c92", "5d7540e", "362bbc3"])
 def test_non_ddp_version_replay(offline, monkeypatch, python_runner, mode, revision):
     project, answers, calls, cli = offline if mode == "v2" else batched_study(offline, monkeypatch, 2)
     consent = ALLOW if mode == "v2" else [*ALLOW, "--paper-limit", "2"]
@@ -1367,7 +1382,9 @@ def test_non_ddp_version_replay(offline, monkeypatch, python_runner, mode, revis
     assert "ddp_config" not in state and not set(study.DDP_SCRIPTS) & state["code_sha256"].keys()
     del state["state_sha256"]
     hashes = state["code_sha256"]
-    if revision == "5d7540e":
+    if revision == "362bbc3":
+        pin_pre_claude(state)
+    elif revision == "5d7540e":
         pin_pre_math(state)
     elif revision == "a7a4c92":
         pin_pre_patch(state)
@@ -1573,7 +1590,7 @@ def test_ddp_requires_explicit_configuration_and_permissions(offline, distribute
 
 
 @pytest.mark.parametrize("multi,legacy", [(False, None), (True, None), (False, "7a49b24"), (False, "988f412"),
-                                          (False, "a7a4c92"), (False, "5d7540e")])
+                                          (False, "a7a4c92"), (False, "5d7540e"), (False, "362bbc3")])
 def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, multi, legacy):
     if multi:
         project, answers, calls, cli = v3_csv(offline, monkeypatch, target_column=True)
@@ -1616,7 +1633,9 @@ def test_ddp_json_plans_resume_and_verify(offline, monkeypatch, distributed, mul
         assert state["code_sha256"][name] == study.digest_file(SCRIPTS / name)
     if legacy:
         del state["state_sha256"]
-        if legacy == "5d7540e":
+        if legacy == "362bbc3":
+            pin_pre_claude(state)
+        elif legacy == "5d7540e":
             pin_pre_math(state)
         elif legacy == "a7a4c92":
             pin_pre_patch(state)
