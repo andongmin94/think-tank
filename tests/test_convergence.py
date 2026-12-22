@@ -1,6 +1,7 @@
 """convergence.json: contents, separation from exact answers and read-only verification."""
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -89,8 +90,13 @@ def test_verify_rejects_edits(project):
 
 
 def test_first_use_mistakes_get_a_readable_answer(project, tmp_path):
-    out = call("convergence.py", "verify", project)  # verify before run
-    assert out.returncode == 2 and "\\u" not in out.stderr.decode(errors="replace")
+    # Verify before run. A console without Korean gets escapes, which are the same JSON.
+    for encoding in ("utf-8", "cp1252"):
+        out = subprocess.run([sys.executable, "-s", "-S", "-B", SCRIPTS / "convergence.py", "verify", project],
+                             capture_output=True, timeout=60, env={**os.environ, "PYTHONIOENCODING": encoding})
+        text = out.stderr.decode(encoding)
+        assert out.returncode == 2 and ("\\u" in text) == (encoding == "cp1252")
+        assert "순서로 실행하세요" in json.loads(text)["error"]
     assert json.loads(run(tmp_path / "missing", 0.1, 10).stderr.decode(errors="replace"))["error"].startswith("research.json")
     out = call("convergence.py", "run", project, "--mu", 0.7, "--inverse=-5e-1", "--linear", 0.2, "--r-min", 0.5,
                "--r-max", 5, "--energy-tol", 1e-4, "--radius-tol", 1e-3)

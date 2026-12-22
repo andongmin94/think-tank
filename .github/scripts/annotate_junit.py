@@ -13,6 +13,7 @@ def escape(text: str) -> str:
 
 
 def main(report: str) -> int:
+    sys.stdout.reconfigure(encoding="utf-8")  # Windows runners default to cp1252, which has no Korean.
     path = Path(report)
     if not path.is_file():
         print(f"::error::pytest did not produce {report}")
