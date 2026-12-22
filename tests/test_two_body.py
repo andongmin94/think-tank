@@ -1,0 +1,159 @@
+"""Compare the Gaussian two-body solver and its stopping rules with exact S states."""
+
+import importlib.util
+import json
+import math
+from pathlib import Path
+import sys
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
+import _two_body as tb
+
+spec = importlib.util.spec_from_file_location("two_body_benchmark", ROOT / "dev" / "benchmark" / "two_body.py")
+bench = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(bench)
+
+
+def judge(potential, level, low, high, method="range_checked", **settings):
+    problem, energy, length = bench.build(potential, level)
+    tolerance = {"energy": 1e-4 * energy, "rms_radius": 1e-3 * length}
+    result = tb.judge(problem, low * length, high * length, tolerance, method, **settings)
+    # A judgement has to survive the same disk boundary as the app's files.
+    result = json.loads(json.dumps(result, allow_nan=False))
+    return result, bench.score(result, bench.exact(potential, level, energy, length))
+
+
+def test_reference_airy_zeros_solve_the_airy_equation():
+    def airy(x):
+        f = f_term = 1.0
+        g = g_term = x
+        for k in range(1, 60):
+            f_term *= x**3 / ((3 * k - 1) * (3 * k))
+            g_term *= x**3 / ((3 * k) * (3 * k + 1))
+            f, g = f + f_term, g + g_term
+        return f / (3 ** (2 / 3) * math.gamma(2 / 3)) - g / (3 ** (1 / 3) * math.gamma(1 / 3))
+
+    for zero in bench.AIRY:
+        assert abs(airy(-zero)) < 1e-12
+        assert airy(-zero - 1e-3) * airy(-zero + 1e-3) < 0
+
+
+def test_matrix_elements_match_direct_radial_integrals():
+    problem = {"mu": 0.7, "inverse": -1.3, "linear": 0.4, "square": 0.9, "level": 0}
+    s, h, _, r2 = tb.matrices(problem, 0.8, 2.0, 2)
+    a, b = 0.8**-2, 2.0**-2
+    norm = (4 * a * b / math.pi**2) ** 0.75
+    steps, width = 40000, 12.0
+
+    def integral(weight):  # Simpson rule for 4 pi r² weight(r) phi_a phi_b
+        total = math.fsum((1 if i in (0, steps) else 4 if i % 2 else 2) * weight(i * width / steps)
+                          * math.exp(-(a + b) * (i * width / steps) ** 2) for i in range(steps + 1))
+        return 4 * math.pi * norm * total * width / steps / 3
+
+    assert s[0][1] == pytest.approx(integral(lambda r: r * r), rel=1e-10)
+    assert r2[0][1] == pytest.approx(integral(lambda r: r**4), rel=1e-10)
+    kinetic = integral(lambda r: 4 * a * b * r**4 / (2 * problem["mu"]))
+    potential = integral(lambda r: problem["inverse"] * r + problem["linear"] * r**3 + problem["square"] * r**4)
+    assert h[0][1] == pytest.approx(kinetic + potential, rel=1e-10)
+
+
+@pytest.mark.parametrize("potential", bench.POTENTIALS)
+@pytest.mark.parametrize("level", range(3))
+def test_wide_basis_approaches_the_exact_state_from_above(potential, level):
+    problem, energy, length = bench.build(potential, level, mu=1.7, strength=0.6)
+    reference = bench.exact(potential, level, energy, length)
+    high = 40 if potential == "coulomb" else 6
+    row = tb.solve(problem, 0.1 * length, high * length, 22)
+    assert -row["roundoff"]["energy"] <= row["energy"] - reference["energy"] < 1e-4 * energy
+    assert row["rms_radius"] == pytest.approx(reference["rms_radius"], abs=3e-4 * length)
+
+
+def test_short_width_range_gives_a_false_plateau_that_range_extension_rejects():
+    for method in ("first_small_change", "full_basis"):
+        result, score = judge("coulomb", 0, 0.5, 20, method)
+        assert result["quantities"]["energy"]["verdict"] == "converged"
+        assert score["energy"]["outcome"] == "false_convergence"
+    result, score = judge("coulomb", 0, 0.5, 20)
+    assert {s["outcome"] for s in score.values()} == {"correct"}
+    assert any(row["r_min"] < 0.5 for row in result["calculations"])
+
+
+def test_too_small_largest_width_is_a_false_plateau():
+    result, score = judge("coulomb", 2, 1, 3, "full_basis")
+    assert result["quantities"]["energy"]["verdict"] == "converged"
+    assert score["energy"]["outcome"] == "false_convergence" and score["energy"]["error"] > 0.1
+    result, score = judge("coulomb", 2, 1, 3)
+    assert {s["outcome"] for s in score.values()} == {"correct"}
+    assert result["calculations"][-1]["r_max"] > 3
+
+
+def test_radius_error_can_have_either_sign_but_energy_stays_above():
+    signs = set()
+    for low, high in ((0.1, 2), (0.05, 30), (0.5, 20)):
+        result, score = judge("coulomb", 0, low, high, "full_basis")
+        assert score["energy"]["error"] >= -result["quantities"]["energy"]["evidence"]["roundoff"]
+        signs.add(score["rms_radius"]["error"] > 0)
+    assert signs == {True, False}
+
+
+def test_nearly_dependent_basis_is_reported_instead_of_trusted():
+    problem = bench.build("coulomb", 0)[0]
+    raw = tb.solve(problem, 0.5, 2, 20, cutoff=0)
+    safe = tb.solve(problem, 0.5, 2, 20)
+    assert raw["overlap_min"] < 1e-14 * raw["overlap_max"]
+    assert raw["roundoff"]["rms_radius"] > 0.1 and safe["roundoff"]["rms_radius"] < 1e-6
+    assert safe["kept"] < safe["size"]
+    # With no useful basis limit left, added functions bring no independent direction.
+    result, _ = judge("linear", 1, 0.5, 2)
+    assert {q["verdict"] for q in result["quantities"].values()} == {"inconclusive"}
+    assert all(q["interval"] is None for q in result["quantities"].values())
+    # Keeping noise directions trips the roundoff check.
+    result, _ = judge("coulomb", 0, 0.5, 0.8, overlap_cutoff=0.0, max_basis=12)
+    assert result["quantities"]["rms_radius"]["verdict"] != "converged"
+
+
+def test_quantities_and_costs_are_recorded_separately():
+    result, _ = judge("linear", 1, 0.05, 30)
+    assert [result["quantities"][k]["verdict"] for k in tb.QUANTITIES] == ["converged", "inconclusive"]
+    energy = result["quantities"]["energy"]
+    row = result["calculations"][energy["evidence"]["calculation"] - 1]
+    assert row["energy"] == energy["value"]
+    assert energy["interval"] == [energy["value"] - energy["error_estimate"], energy["value"] + energy["evidence"]["roundoff"]]
+    assert result["cost"]["solves"] == len(result["calculations"])
+    assert result["cost"]["cubic_work"] == sum(r["size"] ** 3 for r in result["calculations"])
+
+
+def test_exhausted_budget_never_claims_convergence():
+    result, _ = judge("coulomb", 0, 0.5, 5, max_solves=11)
+    assert result["cost"]["solves"] <= 11
+    assert all(q["verdict"] != "converged" for q in result["quantities"].values())
+
+
+def test_rules_hold_no_reference_values():
+    source = Path(tb.__file__).read_text(encoding="utf-8")
+    assert "2.338" not in source and "airy" not in source.lower() and "coulomb" not in source.lower()
+    result, _ = judge("oscillator", 0, 0.5, 5)
+    assert "reference" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("change", [
+    {"mu": 0.0}, {"mu": math.nan}, {"inverse": 1.0}, {"linear": -1.0}, {"level": -1}, {"level": True},
+])
+def test_invalid_problems_are_rejected(change):
+    problem = {**bench.build("coulomb", 0)[0], **change}
+    with pytest.raises(ValueError):
+        tb.judge(problem, 0.1, 10, bench.TOLERANCE)
+
+
+def test_invalid_conditions_are_rejected():
+    problem = bench.build("coulomb", 0)[0]
+    for low, high, tolerance, settings in (
+        (2, 1, bench.TOLERANCE, {}), (0.1, 10, {"energy": 1e-4}, {}),
+        (0.1, 10, {**bench.TOLERANCE, "energy": 0}, {}), (0.1, 10, bench.TOLERANCE, {"unknown": 1}),
+        (0.1, 10, bench.TOLERANCE, {"max_basis": 4}),
+    ):
+        with pytest.raises(ValueError):
+            tb.judge(problem, low, high, tolerance, **settings)
