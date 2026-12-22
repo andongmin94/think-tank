@@ -90,6 +90,36 @@ def test_too_small_largest_width_is_a_false_plateau():
     assert result["calculations"][-1]["r_max"] > 3
 
 
+def test_grid_reference_agrees_with_closed_forms_and_bounds_the_mixed_potential():
+    for potential, level in (("linear", 1), ("oscillator", 2)):
+        problem, energy, length = bench.build(potential, level, 1.3, 0.7)
+        value, error = bench.grid_reference(problem, length)
+        known = bench.exact(potential, level, energy, length)
+        assert abs(value["energy"] - known["energy"]) < 1e-9 * energy and error["energy"] < 1e-9 * energy
+        assert abs(value["rms_radius"] - known["rms_radius"]) < 1e-9 * length
+    problem, energy, length = bench.build("cornell", 0, 1.3, 0.7, 1.0)
+    value, error = bench.grid_reference(problem, length)
+    row = tb.solve(problem, 0.04 * length, 8 * length, 24)
+    assert -error["energy"] < row["energy"] - value["energy"] < 1e-5 * energy
+    assert row["rms_radius"] == pytest.approx(value["rms_radius"], abs=1e-4 * length)
+
+
+def test_guided_rule_agrees_at_lower_cost_when_the_first_range_is_too_narrow():
+    guided, score = judge("coulomb", 2, 0.5, 2, "guided")
+    plain, _ = judge("coulomb", 2, 0.5, 2, "range_checked")
+    assert {s["outcome"] for s in score.values()} == {"correct"}
+    assert guided["cost"]["cubic_work"] < 0.6 * plain["cost"]["cubic_work"]
+    for q in guided["quantities"].values():  # The same three checks support the claim.
+        assert set(q["evidence"]["compared"]) == set(tb.CHECKS)
+
+
+def test_one_small_density_change_at_the_basis_limit_is_not_enough():
+    # Sizes 22 and 24 happen to agree while the radius is still off by more than its tolerance.
+    result, score = judge("coulomb", 2, 0.01, 0.04, "guided", scout=10)
+    assert abs(score["rms_radius"]["error"]) > 1e-3
+    assert result["quantities"]["rms_radius"]["verdict"] != "converged"
+
+
 def test_radius_error_can_have_either_sign_but_energy_stays_above():
     signs = set()
     for low, high in ((0.1, 2), (0.05, 30), (0.5, 20)):
@@ -127,9 +157,10 @@ def test_quantities_and_costs_are_recorded_separately():
 
 
 def test_exhausted_budget_never_claims_convergence():
-    result, _ = judge("coulomb", 0, 0.5, 5, max_solves=11)
-    assert result["cost"]["solves"] <= 11
-    assert all(q["verdict"] != "converged" for q in result["quantities"].values())
+    for method in ("range_checked", "guided"):
+        result, _ = judge("coulomb", 0, 0.5, 5, method, max_solves=11)
+        assert result["cost"]["solves"] <= 11
+        assert all(q["verdict"] != "converged" for q in result["quantities"].values())
 
 
 def test_rules_hold_no_reference_values():

@@ -85,7 +85,7 @@ def run(project, args):
     problem = {**{k: getattr(args, k) for k in COEFFICIENTS}, "level": args.level}
     question = research.read_project(project / "research.json")["question"]
     if path.exists():
-        raise FileExistsError(f"기존 파일을 덮어쓸 수 없습니다. {STATE}")
+        raise FileExistsError(f"기존 파일을 덮어쓸 수 없습니다. {STATE}. 조건을 바꾸려면 새 연구 폴더를 만드세요.")
     result = document(question, problem, args.r_min, args.r_max,
                       {"energy": args.energy_tol, "rms_radius": args.radius_tol},
                       {"energy": args.energy_unit, "rms_radius": args.length_unit}, {"max_basis": args.max_basis})
@@ -114,7 +114,8 @@ def main(argv=None):
     start.add_argument("project", type=Path)
     start.add_argument("--mu", type=float, required=True, help="Reduced mass (hbar = 1)")
     for name, term in (("inverse", "1/r"), ("linear", "r"), ("square", "r^2")):
-        start.add_argument(f"--{name}", type=float, default=0.0, help=f"Coefficient of {term} in the potential")
+        start.add_argument(f"--{name}", type=float, default=0.0, help=f"Coefficient of {term} in the potential, for example --{name}=-0.5"
+                           if name == "inverse" else f"Coefficient of {term} in the potential")
     start.add_argument("--level", type=int, default=0, help="Radial excitation, counted from 0")
     for name, meaning in (("r-min", "Smallest Gaussian width"), ("r-max", "Largest Gaussian width"),
                           ("energy-tol", "Absolute energy tolerance"), ("radius-tol", "Absolute radius tolerance")):
@@ -131,7 +132,10 @@ def main(argv=None):
             lock_project(guard)
             result = run(args.project, args) if args.command == "run" else verify(args.project)
     except (OSError, ValueError, TypeError, KeyError, ArithmeticError) as exc:
-        print(json.dumps({"error": str(exc)}), file=sys.stderr)
+        message = str(exc)
+        if isinstance(exc, FileNotFoundError):
+            message = f"{Path(exc.filename or '').name} 파일이 없습니다. research.py init으로 연구를 만든 뒤 run, verify 순서로 실행하세요."
+        sys.stderr.write(json.dumps({"error": message}, ensure_ascii=False) + "\n")
         return 2
     print(json.dumps({"file": str(args.project / STATE), **result}))
     return 0

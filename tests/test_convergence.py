@@ -79,6 +79,15 @@ def test_verify_rejects_edits(project):
     assert call("convergence.py", "verify", project).returncode == 2
 
 
+def test_first_use_mistakes_get_a_readable_answer(project, tmp_path):
+    out = call("convergence.py", "verify", project)  # verify before run
+    assert out.returncode == 2 and "\\u" not in out.stderr.decode(errors="replace")
+    assert json.loads(run(tmp_path / "missing", 0.1, 10).stderr.decode(errors="replace"))["error"].startswith("research.json")
+    out = call("convergence.py", "run", project, "--mu", 0.7, "--inverse=-5e-1", "--linear", 0.2, "--r-min", 0.5,
+               "--r-max", 5, "--energy-tol", 1e-4, "--radius-tol", 1e-3)
+    assert out.returncode == 0, out.stderr
+
+
 def test_invalid_conditions_leave_no_file(project):
     assert run(project, 5, 0.5).returncode == 2
     assert run(project, 0.1, "nan").returncode == 2

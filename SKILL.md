@@ -96,6 +96,7 @@ Use the actual question. On a fresh study, `run` accepts `--mode auto|integral|m
 
 - **Integral.** State a supported real expression in x and finite bounds. Compare grid refinement with independent quadrature. Explain unresolved oscillations, domain issues or weak coverage.
 - **Mixing.** Only for the synthetic two-level model. Separate grid error from cutoff bias against the finite and infinite analytic integrals. Never present it as particle data or a paper replication.
+- **Two-body S state.** For the energy and rms radius of a Coulomb, linear or harmonic potential or their sum, use `python scripts/convergence.py run PROJECT` and `verify PROJECT` instead of `autoresearch.py`. It judges each quantity as converged, not converged or inconclusive and saves `convergence.json`. Read [two-body-convergence.md](references/two-body-convergence.md) for units, starting widths and the limits of the error estimates.
 - **CSV.** Use `--mode csv --input ABSOLUTE_CSV`. Check units, spacing and controlled conditions. The last two sizes test predictions fitted to earlier points. A refit cannot erase a failed prediction. Report ties and insufficient data. Predictive agreement alone cannot bound true error.
 
 `auto` selects only supported local work. For an unsupported question, use other authorized evidence and design an appropriate follow-up. Never silently switch to a demonstration or a model. External project execution and new data collection require the authorization and isolation in [measurement.md](references/measurement.md).
