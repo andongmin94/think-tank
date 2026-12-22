@@ -12,6 +12,7 @@ The energy is an upper bound on the exact one. Distances have no such bound and 
 are deliberately absent from this module: a rule sees only computed values.
 """
 
+from hashlib import sha256
 from itertools import permutations
 import math
 from operator import mul
@@ -176,11 +177,12 @@ class Basis:
         self.functions, self.overlap, self.energies, self.chol, self.shifted = [], [], [], [], []
         self.shift, self.energy, self.state = None, None, []
         self.pivot, self.rejected = 1.0, 0
+        self.choices = []  # Number of every chosen candidate, or -1 - number of a rejected one
 
     def copy(self):
         other = object.__new__(Basis)
         other.__dict__.update(self.__dict__)
-        for name in ("functions", "overlap", "energies", "chol", "shifted", "state"):
+        for name in ("functions", "overlap", "energies", "chol", "shifted", "state", "choices"):
             setattr(other, name, list(getattr(self, name)))
         return other
 
@@ -197,12 +199,14 @@ class Basis:
         coupling = (b - e * a) / math.sqrt(rest)
         other = (h[-1] - 2 * a * b + a * a * e) / rest
         half = (other - e) / 2
-        return e - coupling * coupling / (half + math.hypot(half, coupling)) if coupling else e, new, s, h
+        below = half + math.hypot(half, coupling)
+        # Without coupling the lower root is one of the two energies.
+        return e - coupling * coupling / below if below else e + 2 * half, new, s, h
 
     def add(self, draw):
         """Add the best of `trials` random functions that is independent enough of the present ones."""
-        found = sorted((self._candidate(draw()) for _ in range(self.trials)), key=lambda f: f[0])
-        for value, new, s, h in found:
+        found = sorted(((*self._candidate(draw()), number) for number in range(self.trials)), key=lambda f: f[0])
+        for value, new, s, h, number in found:
             if value < math.inf:
                 row, pivot = _extend(self.chol, s[:-1], s[-1])
                 if pivot > self.cutoff:
@@ -211,9 +215,11 @@ class Basis:
                     self.overlap.append(s)
                     self.energies.append(h)
                     self.chol.append(row)
+                    self.choices.append(number)
                     self._ground(value)
                     return True
             self.rejected += 1
+            self.choices.append(-1 - number)
         return False
 
     def _ground(self, guess):
@@ -243,7 +249,9 @@ class Basis:
                 break
             last = energy
             if turn % 8 == 0:  # A close excited state slows the iteration down. A closer shift speeds it up.
-                self._factor(energy - 0.1 * (energy - self.shift))
+                near = energy - self.shift
+                if not self._factor(energy - 0.1 * near) and turn > 40:  # That may lie above the ground state.
+                    self._factor(energy - 0.5 * near)
             x = _back(self.shifted, [v * norm for v in sx])
         else:
             raise ValueError("바닥상태 반복이 끝나지 않았습니다.")
@@ -272,6 +280,7 @@ class Basis:
         plain = _full([[abs(v) for v in row] for row in self.overlap], size_c)
         noise = [eps * (r + abs(self.energy) * p) for r, p in zip(rough, plain, strict=True)]
         row = {"size": n, "energy": self.energy, "overlap_pivot_min": self.pivot, "rejected": self.rejected,
+               "selection": sha256(repr(self.choices).encode()).hexdigest()[:16],
                "roundoff": {"energy": _dot(size_c, noise)}}
         sc = _full(self.overlap, c)
         for k, name in enumerate(DISTANCES):

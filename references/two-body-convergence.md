@@ -4,7 +4,7 @@ Use this for the S-wave ground state or a radial excitation of two particles in
 
 `V(r) = inverse/r + linear*r + square*r²`, with `hbar = 1` and reduced mass `mu`.
 
-It expands the state in Gaussians, varies the number and widths of the basis functions, and judges the energy and the rms radius separately. It needs only the Python standard library, no account and no network. It does not cover other potentials, spin, higher partial waves, relativistic kinematics or three bodies.
+It expands the state in Gaussians, varies the number and widths of the basis functions, and judges the energy and the rms radius separately. It needs only the Python standard library, no account and no network. It does not cover other potentials, spin, higher partial waves, relativistic kinematics or three bodies. For three bodies see [three-body-convergence.md](three-body-convergence.md).
 
 ## Run
 
