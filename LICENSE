@@ -1,21 +1,40 @@
-MIT License
+Think Tank
 
-Copyright (c) 2026 Paper Factory contributors
+Copyright (c) 2026 안동민 (https://github.com/andongmin94)
+All rights reserved.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+[한국어]
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+이 저장소의 소프트웨어와 문서는 저작권자의 사전 서면 허락을 받은 사람만 쓸 수 있습니다.
+허락 없이 사용, 실행, 복제, 수정, 배포, 재허락, 판매하거나 이를 바탕으로 다른 저작물을
+만들 수 없습니다. 저장소가 공개되어 있다는 사실은 사용 허락이 아닙니다.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+다음 권리는 제한하지 않습니다.
+- GitHub 이용약관에 따라 GitHub 안에서 저장소를 보고 포크할 권리
+- 저작권법 등 법률이 허락 없이도 인정하는 이용
+- 아래 외부 자료에 각 라이선스가 부여한 권리
+- 커밋 5d7540e까지 MIT License로 공개된 버전에 이미 부여된 권리
+
+외부 자료: assets/templates의 투고처 자료에는 각 제공자의 조건이 적용됩니다. 출처와 조건은
+assets/templates/provenance.json과 assets/templates/joss/LICENSE에 있습니다.
+
+이 소프트웨어는 있는 그대로 제공됩니다. 법이 허용하는 범위에서 저작권자는 어떤 보증도 하지
+않으며, 사용으로 생긴 손해를 책임지지 않습니다.
+
+[English]
+
+Only persons with prior written permission from the copyright holder may use this software and its
+documentation. Without that permission you may not use, run, copy, modify, distribute, sublicense or
+sell it, or create derivative works. Public access to this repository is not a grant of permission.
+
+This notice does not limit:
+- the right to view and fork the repository within GitHub under the GitHub Terms of Service
+- uses that the law allows without permission
+- rights granted by the separate licenses of the third-party material below
+- rights already granted under the MIT License for versions published through commit 5d7540e
+
+Third-party material: publisher files in assets/templates remain under their providers' terms. See
+assets/templates/provenance.json and assets/templates/joss/LICENSE.
+
+The software is provided "as is", without warranty of any kind. To the extent permitted by law, the
+copyright holder is not liable for any damages arising from its use.
