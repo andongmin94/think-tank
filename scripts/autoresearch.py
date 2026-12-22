@@ -35,6 +35,8 @@ PRE_CLAUDE_FILES = {
     "_codex_study.py": "fc582181e9a634e9860f8ce197e6b2b2064d230cf783e9da6c48a9bb3f56fbfc",
     "_agent_cli.py": "20315bcb1ab52912ada44aa1f2c6c6a50dc324ddbe0fcab5d4a12dc5be319399",
 }
+# 3afe23a, whose Claude Code reports still showed the mode name in the summary line.
+PRE_LABEL_FILES = {"autoresearch.py": "891382342c926f07cf6cfc8d126d0890b000c809652f4d324c5899510def8ddb"}
 
 
 def pin_agent_files(hashes, previous):
@@ -43,8 +45,9 @@ def pin_agent_files(hashes, previous):
         return True
     if "_codex_study.py" in hashes:
         hashes["_agent_cli.py"] = digest_file(Path(__file__).with_name("_agent_cli.py"))
-    if isinstance(previous, dict) and previous.get("autoresearch.py") == PRE_CLAUDE_FILES["autoresearch.py"]:
-        hashes.update({name: value for name, value in PRE_CLAUDE_FILES.items() if name in hashes})
+    for files in (PRE_CLAUDE_FILES, PRE_LABEL_FILES):
+        if isinstance(previous, dict) and previous.get("autoresearch.py") == files["autoresearch.py"]:
+            hashes.update({name: value for name, value in files.items() if name in hashes})
     return False
 
 
@@ -223,6 +226,9 @@ def report(state: dict) -> bytes:
     steps = state["steps"]
     codex = state["mode"] == "codex"
     name = agent_name(state) if codex else ""
+    title = state["mode"]
+    if "agent" in state and state["code_sha256"]["autoresearch.py"] != PRE_LABEL_FILES["autoresearch.py"]:
+        title = f"{name} 자율 연구"
 
     def prose(text):
         # Keep generated text from inserting active Markdown or HTML in the report.
@@ -238,7 +244,7 @@ def report(state: dict) -> bytes:
     elif steps and all("evaluations" in s for s in steps):
         cost += f", 함수 평가 {sum(s['evaluations'] for s in steps):,}회"
     lines = ["# 수치 연구 보고서", "", "    " + "\n    ".join(state["question"].splitlines()), "",
-             f"**{state['mode']} · {state['status']}**  ", cost + f", 절대 허용치 {state['atol']}", "",
+             f"**{title} · {state['status']}**  ", cost + f", 절대 허용치 {state['atol']}", "",
              prose(state["conclusion"]), "", f"## {name}가 제안한 가설과 실험 설계" if codex else "## 가설과 실험 설계", "",
              f"- **가설** {prose(state['hypothesis'])}", f"- **경쟁 가설** {prose(state['alternative'])}",
              f"- **방법** {prose(state['plan'])}", f"- **종료 조건** {prose(state['stop_when'])}", "", "## 관측과 판단", ""]

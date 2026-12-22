@@ -201,6 +201,7 @@ def test_numerical_study_names_claude_and_replays_offline(claude, tmp_path, monk
     state = json.loads((folder / auto.STATE).read_bytes())
     assert state["agent"] == "claude" and state["mode"] == "codex" and state["codex_requests"] == 3
     report = (folder / auto.REPORT).read_text(encoding="utf-8")
+    assert "**Claude Code 자율 연구 · completed**" in report and "**codex" not in report
     assert "Claude Code가 제안한" in report and "Claude Code의 해석" in report
     # The recorded mode and file names keep their identifiers.
     assert "Codex" not in report and "Codex" not in json.dumps(state, ensure_ascii=False)
@@ -210,6 +211,19 @@ def test_numerical_study_names_claude_and_replays_offline(claude, tmp_path, monk
     del state["agent"], state["state_sha256"]
     (folder / auto.STATE).write_text(research.serialize({**state, "state_sha256": auto.digest(state)}), encoding="utf-8")
     assert auto.main(["verify", str(folder)]) == 2
+
+
+def test_3afe23a_claude_study_keeps_its_report(claude, tmp_path):
+    folder = project_folder(tmp_path)
+    claude.replies(*numeric_replies())
+    assert auto.main(["start", str(folder), "--mode", "codex", "--allow-claude"]) == 0
+    state = json.loads((folder / auto.STATE).read_bytes())
+    del state["state_sha256"]
+    state["code_sha256"].update(auto.PRE_LABEL_FILES)
+    auto.save(folder, state)
+    assert auto.main(["run", str(folder), "--allow-claude"]) == 0
+    assert "**codex · completed**" in (folder / auto.REPORT).read_text(encoding="utf-8")
+    assert auto.main(["verify", str(folder)]) == 0
 
 
 def test_numerical_budget_and_login_failure(claude, tmp_path, capsys):
@@ -274,6 +288,7 @@ def test_362bbc3_numerical_studies_still_verify(tmp_path, monkeypatch, mode):
     assert auto.main(["run", str(folder), *(options if mode == "codex" else [])]) == 0
     assert json.loads((folder / auto.STATE).read_bytes())["code_sha256"] == state["code_sha256"]
     assert auto.main(["verify", str(folder)]) == 0
+    assert f"**{mode} · " in (folder / auto.REPORT).read_text(encoding="utf-8")
     state["code_sha256"]["research.py"] = "0" * 64
     (folder / auto.REPORT).unlink()
     auto.save(folder, state)
