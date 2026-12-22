@@ -47,7 +47,7 @@ def _error(name, q):
 def document(question, problem, r_min, r_max, tolerance, units, settings):
     judged = tb.judge(problem, r_min, r_max, tolerance, **settings)
     rows = judged["calculations"]
-    start = [row for row in rows if row["purpose"] == "grow"][-1]
+    start = [row for row in rows if row["purpose"] == "grow" and (row["r_min"], row["r_max"]) == (r_min, r_max)][-1]
     quantities = []
     for name, q in judged["quantities"].items():
         base, compared = q["evidence"]["calculation"], q["evidence"]["compared"]

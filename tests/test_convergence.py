@@ -70,6 +70,15 @@ def test_unconverged_energy_keeps_only_its_upper_bound(project):
     assert energy["next_step"] and radius["next_step"]
 
 
+def test_first_range_note_names_a_calculation_in_that_range(project):
+    assert run(project, 0.02, 200).returncode == 0
+    saved = json.loads((project / "convergence.json").read_text(encoding="utf-8"))
+    labels = {c["id"]: c["label"] for c in saved["calculations"]}
+    for quantity in saved["quantities"]:
+        noted = [e["calculation"] for e in quantity["evidence"] if e["note"] == "처음 폭 범위에서 얻은 값"]
+        assert len(noted) == 1 and "0.02~200" in labels[noted[0]]
+
+
 def test_verify_rejects_edits(project):
     assert run(project, 0.1, 10).returncode == 0
     path = project / "convergence.json"

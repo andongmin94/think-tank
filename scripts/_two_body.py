@@ -13,7 +13,7 @@ import sys
 
 QUANTITIES = ("energy", "rms_radius")
 CHECKS = {"density": "기저 수 변경", "longer": "최대 폭 확대", "shorter": "최소 폭 축소"}
-METHODS = ("first_small_change", "full_basis", "range_checked", "guided")
+METHODS = ("first_small_change", "full_basis", "range_checked", "guided", "strict")
 DEFAULTS = {"start": 4, "step": 2, "max_basis": 24, "max_solves": 60, "extend": 2.0, "overlap_cutoff": 1e-10, "safety": 2.0,
             "scout": 12}
 _EPS = sys.float_info.epsilon
@@ -255,44 +255,60 @@ def _range_checked(run, r_min, r_max, tolerance):
                                                    for n in QUANTITIES))]
 
 
-def _scouted_growth(run, r_min, r_max, tolerance):
+def _narrower(row, factor):
+    """Both ways to take one factor off the width range, unless too little of it would remain."""
+    low, high = row["r_min"], row["r_max"]
+    return [pair for pair in ((low, high / factor), (low * factor, high)) if pair[1] > 1.5 * pair[0]]
+
+
+def _scouted_growth(run, r_min, r_max, tolerance, strict):
     """Grow until both quantities settle, but first mend the width range while the basis is still small.
 
-    At `scout` functions, double the range at either end as long as the same number of functions gives a
-    lower energy bound and a change above a tolerance. Growth then continues in the mended range.
+    At `scout` functions, widen the range at either end as long as the same number of functions gives a
+    lower energy bound and a change above a tolerance. `strict` also narrows it on the same condition.
+    Growth then continues in the mended range.
     """
     cfg = run.settings
     before, settled, scouted = None, set(), False
     for size in range(cfg["start"], cfg["max_basis"] + 1, cfg["step"]):
-        row = run(r_min, r_max, size, "grow")
+        try:
+            row = run(r_min, r_max, size, "grow")
+        except _Budget:
+            return before  # Scouting used the calculation limit. The checks will report it.
         if before:
             settled |= {n for n in QUANTITIES if abs(row[n] - before[n]) <= tolerance[n]}
         if len(settled) == len(QUANTITIES):
             break
         if size >= cfg["scout"] and not scouted and size + cfg["step"] <= cfg["max_basis"]:
-            scouted, misses, side = True, 0, "longer"
-            while misses < 2:
-                wider = (r_min, r_max * cfg["extend"]) if side == "longer" else (r_min / cfg["extend"], r_max)
-                try:
-                    trial = run(*wider, size, side)
-                except _Budget:
-                    break
-                if trial["energy"] < row["energy"] and _scaled(row, trial, tolerance) > 1:
-                    row, (r_min, r_max), settled, misses = trial, wider, set(), 0
+            scouted, misses, side, factor = True, 0, 0, cfg["extend"]
+            sides = 4 if strict else 2
+            while misses < sides:
+                low, high = ((r_min, r_max * factor), (r_min / factor, r_max),
+                             (r_min, r_max / factor), (r_min * factor, r_max))[side]
+                trial = None
+                if side < 2 or high > 1.5 * low:
+                    try:
+                        trial = run(low, high, size, "scout")
+                    except _Budget:
+                        break
+                if trial and trial["energy"] < row["energy"] and _scaled(row, trial, tolerance) > 1:
+                    row, r_min, r_max, settled, misses = trial, low, high, set(), 0
                 else:
-                    misses, side = misses + 1, "shorter" if side == "longer" else "longer"
+                    misses, side = misses + 1, (side + 1) % sides
         before = row
     return row
 
 
-def _guided(run, r_min, r_max, tolerance):
+def _guided(run, r_min, r_max, tolerance, strict=False):
     """Order the same three checks by the last change each one showed, and move on at the first useful failure.
 
-    Convergence needs everything `range_checked` needs. At the basis limit, where density can only be
-    compared backwards, one more step back must agree as well.
+    Convergence needs everything `range_checked` needs. Two neighbouring sizes can agree by accident, so a
+    second density comparison must agree as well: at the basis limit, or for `strict` at every size.
+    At the limit a range that is too wide leaves the functions too sparse. `strict` then narrows it, again
+    only for a lower energy bound, and repeats all checks there.
     """
     cfg = run.settings
-    row = _scouted_growth(run, r_min, r_max, tolerance)
+    row = _scouted_growth(run, r_min, r_max, tolerance, strict)
     seen = {"longer": math.inf, "shorter": math.inf, "density": math.inf}
     while True:
         probes, following = {}, None
@@ -307,25 +323,40 @@ def _guided(run, r_min, r_max, tolerance):
         if following:
             row = following
             continue
-        found = {n: _verdict(n, row, probes, tolerance[n], cfg["safety"]) for n in QUANTITIES}
+
+        def decide(probes, row=row, earlier=None):
+            return {n: _verdict(n, row, probes, tolerance[n], cfg["safety"], earlier) for n in QUANTITIES}
+
+        found = decide(probes)
         if len(probes) < 3:
             return found
         limit = probes["density"]["size"] < row["size"]
-        if limit and all(q["verdict"] == "converged" for q in found.values()):
-            size = max(2, row["size"] - 2 * cfg["step"])
+        passed = [q["verdict"] == "converged" for q in found.values()]
+        if any(passed) if strict else limit and all(passed):
             try:
-                earlier = run(row["r_min"], row["r_max"], size, "density")
+                earlier = run(row["r_min"], row["r_max"], max(2, row["size"] - (1 + limit) * cfg["step"]), "density")
             except _Budget:
-                probes.pop("density")
-                earlier = None
-            return {n: _verdict(n, row, probes, tolerance[n], cfg["safety"], earlier) for n in QUANTITIES}
+                return decide({k: p for k, p in probes.items() if k != "density"})
+            found = decide(probes, earlier=earlier)
+            if not strict:
+                return found
         if all(q["verdict"] == "converged" for q in found.values()):
             return found
-        # Each change is small but their sum is not. Take the lower bound with the largest change, if any.
+        # Each change is small but the evidence is not enough. Take the lower bound with the largest change, if any.
         lower = [k for k, p in probes.items() if p["energy"] < row["energy"] and p["size"] >= row["size"]]
-        if not lower and limit:
+        if lower or not limit:
+            row = probes[max(lower, key=seen.get) if lower else "density"]
+            continue
+        if not strict:
             return found
-        row = probes[max(lower, key=seen.get) if lower else "density"]
+        try:
+            trials = [run(*pair, row["size"], "narrower") for pair in _narrower(row, cfg["extend"])]
+        except _Budget:
+            return found
+        best = min(trials, key=lambda p: p["energy"], default=row)
+        if best["energy"] >= row["energy"]:
+            return found
+        row = best
 
 
 def _verdict(name, row, probes, tolerance, safety, earlier=None):
@@ -357,7 +388,7 @@ def _verdict(name, row, probes, tolerance, safety, earlier=None):
     return _quantity(name, row, changes, compared, tolerance, verdict, reason, safety)
 
 
-def judge(problem, r_min, r_max, tolerance, method="range_checked", **settings):
+def judge(problem, r_min, r_max, tolerance, method="strict", **settings):
     """Run one stopping rule. The rule receives the problem and tolerances, never a reference value."""
     check_problem(problem)
     if method not in METHODS or set(settings) - set(DEFAULTS):
@@ -370,9 +401,10 @@ def judge(problem, r_min, r_max, tolerance, method="range_checked", **settings):
             or cfg["max_solves"] < (cfg["max_basis"] - cfg["start"]) // cfg["step"] + 1):
         raise ValueError("기저 수, 확장 배율 또는 계산 한도를 확인하세요.")
     run = _Runs(problem, cfg)
-    if method in ("range_checked", "guided"):
-        rule = _guided if method == "guided" else _range_checked
-        quantities = rule(run, r_min, r_max, tolerance)
+    if method == "range_checked":
+        quantities = _range_checked(run, r_min, r_max, tolerance)
+    elif method in ("guided", "strict"):
+        quantities = _guided(run, r_min, r_max, tolerance, method == "strict")
     else:
         quantities = _simple(run, r_min, r_max, tolerance, method == "first_small_change")
     return {"format": "think-tank.two-body-convergence", "version": 1, "method": method,

@@ -17,9 +17,9 @@ bench = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bench)
 
 
-def judge(potential, level, low, high, method="range_checked", **settings):
+def judge(potential, level, low, high, method="strict", loose=1, **settings):
     problem, energy, length = bench.build(potential, level)
-    tolerance = {"energy": 1e-4 * energy, "rms_radius": 1e-3 * length}
+    tolerance = {"energy": 1e-4 * loose * energy, "rms_radius": 1e-3 * loose * length}
     result = tb.judge(problem, low * length, high * length, tolerance, method, **settings)
     # A judgement has to survive the same disk boundary as the app's files.
     result = json.loads(json.dumps(result, allow_nan=False))
@@ -113,6 +113,46 @@ def test_guided_rule_agrees_at_lower_cost_when_the_first_range_is_too_narrow():
         assert set(q["evidence"]["compared"]) == set(tb.CHECKS)
 
 
+def test_accidental_agreement_of_neighbouring_sizes_is_rejected():
+    # At the basis limit the previous default claimed a radius that is off by 1.6 tolerances.
+    old, score = judge("coulomb", 2, 0.01, 40.96, "range_checked")
+    assert old["quantities"]["rms_radius"]["verdict"] == "converged"
+    assert score["rms_radius"]["outcome"] == "false_convergence"
+    # Below the limit the same accident fooled a rule that looks back only at the limit.
+    for level, low, high, loose in ((2, 0.01, 40.96, 1), (1, 0.02209683700918046, 90.69446317344665, 100)):
+        result, score = judge("coulomb", level, low, high, "strict", loose)
+        assert "false_convergence" not in {s["outcome"] for s in score.values()}
+
+
+def test_error_interval_is_an_estimate_that_can_miss():
+    # Documented limit: the claim is right, but the error is larger than its estimate.
+    result, score = judge("oscillator", 0, 0.003645564260612736, 0.03182645177202485, loose=3, max_basis=18)
+    assert score["energy"]["outcome"] == "correct" and score["energy"]["interval_contains_reference"] is False
+    assert result["quantities"]["energy"]["upper_end"] == "variational_bound"
+
+
+def test_second_density_comparison_can_overturn_a_verdict():
+    row = {"index": 3, "size": 16, "kept": 16, "energy": 1.0, "rms_radius": 2.0,
+           "roundoff": {"energy": 0.0, "rms_radius": 0.0}}
+    probes = {k: {**row, "index": i, "size": 18, "kept": 18} for i, k in enumerate(tb.CHECKS, 4)}
+    earlier = {**row, "index": 2, "size": 14, "kept": 14, "rms_radius": 2.1}
+    assert tb._verdict("rms_radius", row, probes, 0.01, 2.0)["verdict"] == "converged"
+    found = tb._verdict("rms_radius", row, probes, 0.01, 2.0, earlier)
+    assert found["verdict"] == "not_converged" and found["evidence"]["compared"]["density"] == 2
+    assert tb._verdict("energy", row, probes, 0.01, 2.0, earlier)["verdict"] == "converged"
+
+
+def test_too_wide_range_is_narrowed_only_for_a_lower_energy_bound():
+    old, _ = judge("linear", 1, 0.05, 30, "range_checked")
+    assert old["quantities"]["rms_radius"]["verdict"] == "inconclusive"
+    result, score = judge("linear", 1, 0.05, 30)
+    assert {s["outcome"] for s in score.values()} == {"correct"}
+    final = result["calculations"][result["quantities"]["energy"]["evidence"]["calculation"] - 1]
+    assert final["r_max"] / final["r_min"] < 200
+    first = [r["energy"] for r in result["calculations"] if r["r_max"] / r["r_min"] > 590]
+    assert first and final["energy"] < min(first)
+
+
 def test_one_small_density_change_at_the_basis_limit_is_not_enough():
     # Sizes 22 and 24 happen to agree while the radius is still off by more than its tolerance.
     result, score = judge("coulomb", 2, 0.01, 0.04, "guided", scout=10)
@@ -137,7 +177,7 @@ def test_nearly_dependent_basis_is_reported_instead_of_trusted():
     assert raw["roundoff"]["rms_radius"] > 0.1 and safe["roundoff"]["rms_radius"] < 1e-6
     assert safe["kept"] < safe["size"]
     # With no useful basis limit left, added functions bring no independent direction.
-    result, _ = judge("linear", 1, 0.5, 2)
+    result, _ = judge("linear", 1, 0.5, 2, "range_checked")
     assert {q["verdict"] for q in result["quantities"].values()} == {"inconclusive"}
     assert all(q["interval"] is None for q in result["quantities"].values())
     # Keeping noise directions trips the roundoff check.
@@ -146,7 +186,7 @@ def test_nearly_dependent_basis_is_reported_instead_of_trusted():
 
 
 def test_quantities_and_costs_are_recorded_separately():
-    result, _ = judge("linear", 1, 0.05, 30)
+    result, _ = judge("linear", 1, 0.05, 30, "range_checked")
     assert [result["quantities"][k]["verdict"] for k in tb.QUANTITIES] == ["converged", "inconclusive"]
     energy = result["quantities"]["energy"]
     row = result["calculations"][energy["evidence"]["calculation"] - 1]
@@ -157,7 +197,7 @@ def test_quantities_and_costs_are_recorded_separately():
 
 
 def test_exhausted_budget_never_claims_convergence():
-    for method in ("range_checked", "guided"):
+    for method in ("range_checked", "guided", "strict"):
         result, _ = judge("coulomb", 0, 0.5, 5, method, max_solves=11)
         assert result["cost"]["solves"] <= 11
         assert all(q["verdict"] != "converged" for q in result["quantities"].values())

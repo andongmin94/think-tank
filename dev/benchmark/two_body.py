@@ -111,6 +111,8 @@ def cases(split):
     `dev` was used while writing the rule. `holdout` was scored once `range_checked` was fixed. `stress` then looked
     for failures with extreme ranges and loose tolerances. All three served to design `guided`, so `fresh` uses new
     random problems, a quarter of them without a closed form, and was scored once after `guided` was fixed.
+    All of these then served to design `strict`. `final` repeats the recipe of `fresh` with new numbers, and
+    `final_wide` starts from ranges that are far too wide. Both were scored once after `strict` was fixed.
     """
     if split == "dev":
         for potential in POTENTIALS:
@@ -123,12 +125,18 @@ def cases(split):
                 POTENTIALS, range(3), (0.001, 0.01, 0.1, 1, 5, 30), (1.5, 4, 20), (1, 30, 300)):
             yield potential, level, 1.0, 1.0, low, low * width, loose, 0.0
         return
-    fresh = split == "fresh"
-    rng = random.Random(20261223 if fresh else 20261222)
+    seed, count = {"holdout": (20261222, 90), "fresh": (20261223, 160),
+                   "final": (20261224, 200), "final_wide": (20261225, 100)}[split]
+    fresh = split != "holdout"
+    rng = random.Random(seed)
     names = (*POTENTIALS, "cornell") if fresh else POTENTIALS
-    for i in range(160 if fresh else 90):
-        low = math.exp(rng.uniform(math.log(0.03), 0))
-        high = max(3 * low, math.exp(rng.uniform(math.log(1.5), math.log(40))))
+    for i in range(count):
+        if split == "final_wide":
+            low = math.exp(rng.uniform(math.log(0.002), math.log(0.1)))
+            high = math.exp(rng.uniform(math.log(15), math.log(120)))
+        else:
+            low = math.exp(rng.uniform(math.log(0.03), 0))
+            high = max(3 * low, math.exp(rng.uniform(math.log(1.5), math.log(40))))
         yield (names[i % len(names)], rng.randrange(3), math.exp(rng.uniform(-1, 1)), math.exp(rng.uniform(-1, 1)),
                low, high, 1, math.exp(rng.uniform(-1, 1)) if fresh and i % 4 == 3 else 0.0)
 
@@ -184,7 +192,7 @@ def summarize(records):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", choices=("dev", "holdout", "stress", "fresh"), default="dev")
+    parser.add_argument("--split", choices=("dev", "holdout", "stress", "fresh", "final", "final_wide"), default="dev")
     parser.add_argument("--output", type=Path, help="New JSON file for every judgement, calculation and score")
     parser.add_argument("--workers", type=int, default=min(8, os.cpu_count() or 1))
     args = parser.parse_args()
