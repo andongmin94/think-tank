@@ -1,16 +1,22 @@
 """Select Git for repository captures. Only explicit bootstrap may install it."""
 
+from http.client import HTTPException
+from io import BytesIO
 import json
+import math
 import os
 from pathlib import Path, PurePosixPath
 import platform
 import re
 import shutil
+import ssl
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 import zipfile
@@ -20,6 +26,14 @@ from _publication_files import digest_file, ensure_unlinked
 
 ROOT = Path(__file__).absolute().parents[1]
 GIT = Path("cmd/git.exe" if os.name == "nt" else "bin/git")
+# The Git builds GitHub Desktop ships, with their SHA-256. These files are not part of the API and its hourly limit.
+# They can be older than the latest release, so they are read only when the API gives no answer.
+LISTS = {"git-for-windows/git": "https://raw.githubusercontent.com/desktop/dugite-native/main/dependencies.json",
+         "desktop/dugite-native": "https://raw.githubusercontent.com/desktop/dugite/main/script/embedded-git.json"}
+
+
+class _Unavailable(OSError):
+    """A server gave no file. A damaged or unexpected answer is a ValueError and never permits a second source."""
 
 
 def _release(system, machine):
@@ -49,14 +63,89 @@ def _asset(release, repository, pattern):
     return url, digest.removeprefix("sha256:")
 
 
+def _listed(data, repository):
+    """Read a list as a release, so that `_asset` checks it like an API response."""
+    try:
+        files = data["git"]["files"] if repository == "git-for-windows/git" else list(data.values())
+        tag = files[0]["url"].removeprefix(f"https://github.com/{repository}/releases/download/").split("/")[0]
+        assets = [{"name": item["filename" if "filename" in item else "name"], "browser_download_url": item["url"],
+                   "digest": f"sha256:{item['checksum']}"} for item in files]
+    except (AttributeError, IndexError, KeyError, TypeError) as exc:
+        raise ValueError("Git 배포 목록을 읽을 수 없습니다.") from exc
+    return {"draft": False, "prerelease": False, "tag_name": tag, "assets": assets}
+
+
+def _refusal(host, error):
+    """Tell a request limit, another refusal, a proxy, a certificate and a lost connection apart."""
+    direct = " 기다리지 않으려면 https://git-scm.com/downloads 에서 Git을 직접 설치한 뒤 다시 실행하세요."
+    if isinstance(error, HTTPError):
+        headers, code = error.headers, error.code
+        try:
+            body = error.read(65536).decode("utf-8", "replace").lower()
+        except (OSError, HTTPException):
+            body = ""
+        if code == 429 or code == 403 and (headers.get("x-ratelimit-remaining") == "0" or headers.get("retry-after")
+                                           or "rate limit" in body):
+            wait = headers.get("retry-after") or ""
+            reset = headers.get("x-ratelimit-reset") or ""
+            seconds = int(wait) if wait.isdecimal() else int(reset) - time.time() if reset.isdecimal() else 0
+            # GitHub counts per hour. Another result means that a clock is wrong.
+            when = f"약 {math.ceil(seconds / 60)}분" if 0 < seconds <= 3660 else "한 시간쯤"
+            return (f"{host}의 요청 횟수 제한에 걸렸습니다. 인터넷 주소를 함께 쓰는 회사나 학교에서는 다른 사람의 요청도 합산됩니다. "
+                    f"{when} 뒤에 다시 실행하세요.{direct}")
+        if code >= 500:
+            return f"{host} 서버에 문제가 있습니다. 잠시 뒤에 다시 실행하세요. (HTTP {code}){direct}"
+        return f"{host}에서 요청을 거부했습니다. 회사나 학교의 인터넷 차단을 확인하세요. (HTTP {code}){direct}"
+    reason = getattr(error, "reason", error)
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return f"{host}의 보안 인증서를 확인하지 못했습니다. PC의 날짜와 시간, 회사나 학교의 보안 프로그램을 확인하세요. ({reason}){direct}"
+    if "Tunnel connection failed" in str(reason):
+        return f"프록시가 {host} 접속을 거부했습니다. 프록시 설정을 확인하세요. ({reason}){direct}"
+    return f"{host}에 연결하지 못했거나 연결이 끊겼습니다. 인터넷 연결을 확인한 뒤 다시 실행하세요. ({reason})"
+
+
 def _open(url):
-    response = urlopen(Request(url, headers={"User-Agent": "Think-Tank-bootstrap"}), timeout=90)
+    try:
+        response = urlopen(Request(url, headers={"User-Agent": "Think-Tank-bootstrap"}), timeout=90)
+    except (URLError, OSError, HTTPException) as exc:
+        raise _Unavailable(_refusal(urlsplit(url).netloc, exc)) from exc
     location = urlsplit(response.geturl())
-    if location.scheme != "https" or location.netloc not in (
-            "api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com"):
+    hosts = ("raw.githubusercontent.com",) if url in LISTS.values() else (
+        "api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com")
+    if location.scheme != "https" or location.netloc not in hosts:
         response.close()
         raise ValueError("Git 다운로드 주소가 GitHub HTTPS 주소가 아닙니다.")
     return response
+
+
+def _save(url, output):
+    """Copy a whole response. A connection that ends early is not a damaged file."""
+    with _open(url) as response:
+        try:
+            shutil.copyfileobj(response, output)
+        except (OSError, HTTPException) as exc:
+            raise _Unavailable(_refusal(urlsplit(url).netloc, exc)) from exc
+        if getattr(response, "length", None):
+            raise _Unavailable(_refusal(urlsplit(url).netloc, OSError("파일을 끝까지 받지 못했습니다.")))
+
+
+def _json(url):
+    data = BytesIO()
+    _save(url, data)
+    return json.loads(data.getvalue())
+
+
+def _find(repository, pattern):
+    """Only a failed request permits the second source. A wrong name, address or checksum stops the installation."""
+    try:
+        release = _json(f"https://api.github.com/repos/{repository}/releases/latest")
+    except _Unavailable as first:
+        print("GitHub API gave no answer. Reading the Git list maintained by GitHub Desktop", file=sys.stderr)
+        try:
+            release = _listed(_json(LISTS[repository]), repository)
+        except _Unavailable as second:
+            raise _Unavailable(f"{first} 예비 목록도 받지 못했습니다. {second}") from first
+    return _asset(release, repository, pattern)
 
 
 def _extract(archive, folder):
@@ -111,12 +200,11 @@ def _install(folder):
         raise ValueError("Git이 없고 UV_OFFLINE 설정으로 다운로드할 수 없습니다.")
     repository, pattern = _release(sys.platform, platform.machine())
     print(f"Downloading the latest stable Git from {repository} to {folder}", file=sys.stderr)
-    with _open(f"https://api.github.com/repos/{repository}/releases/latest") as response:
-        url, digest = _asset(json.load(response), repository, pattern)
+    url, digest = _find(repository, pattern)
     with tempfile.TemporaryDirectory(dir=ROOT, prefix=".git-bin-") as tmp:
         archive, stage = Path(tmp) / url.rsplit("/", 1)[1], Path(tmp) / "git"
-        with _open(url) as response, archive.open("xb") as output:
-            shutil.copyfileobj(response, output)
+        with archive.open("xb") as output:
+            _save(url, output)
         if digest_file(archive) != digest:
             raise ValueError("Git 배포 파일의 SHA-256이 일치하지 않습니다.")
         stage.mkdir()

@@ -38,7 +38,7 @@ sh scripts/bootstrap.sh
 설치 명령은 uv와 Python 3.15.3을 준비한 뒤 Git을 확인하고, 전용 가상환경에 [기본 패키지](requirements.txt)를 설치해 호환성을 검사합니다. 설치 결과의 `python` 값은 가상환경 실행 파일의 절대경로입니다. PowerShell에서는 위 명령이 이 경로를 `$py`에 담습니다. 이후 예시의 `python`은 Windows에서 `& $py`, Linux·macOS에서 출력된 경로(새 설치는 `./.venv/bin/python`)로 바꿔 쓰세요. 별도 활성화나 PATH 변경은 필요 없습니다.
 
 - Git과 uv는 각각 `PATH`에서 찾은 도구를 우선 사용하고, 없으면 이 폴더의 `.git-bin/`과 `.uv-bin/`을 확인합니다. 두 위치에 모두 없는 도구만 공식 최신 안정판으로 받아 SHA-256을 대조합니다. 공용 프로그램과 사용자 PATH, 셸 프로필, 레지스트리는 변경하지 않습니다.
-- [uv](https://github.com/astral-sh/uv/releases/latest)는 실행 파일만 설치합니다. Git은 Windows x64에서 [MinGit](https://github.com/git-for-windows/git/releases/latest)을, Linux·macOS에서 [GitHub Desktop의 휴대용 Git](https://github.com/desktop/dugite-native/releases/latest)을 사용합니다. 저장소 자료·이력 수집 명령은 전용 Git을 자동으로 찾아 쓰므로 시스템에 등록할 필요가 없습니다.
+- [uv](https://github.com/astral-sh/uv/releases/latest)는 실행 파일만 설치합니다. Git은 Windows x64에서 [MinGit](https://github.com/git-for-windows/git/releases/latest)을, Linux·macOS에서 [GitHub Desktop의 휴대용 Git](https://github.com/desktop/dugite-native/releases/latest)을 사용합니다. GitHub API가 횟수 제한 등으로 응답하지 않을 때만 GitHub Desktop 팀의 공식 배포 목록에서 주소와 SHA-256을 읽으며, 이 목록은 최신판보다 조금 늦을 수 있습니다. 저장소 자료·이력 수집 명령은 전용 Git을 자동으로 찾아 쓰므로 시스템에 등록할 필요가 없습니다.
 - Windows x64에서는 기본 PowerShell 기능을 사용합니다. Linux·macOS의 x86_64와 arm64에서 uv를 처음 받을 때는 `curl`, `tar`, `gzip`과 `sha256sum` 또는 `shasum`이 필요합니다.
 - 설치 위치는 스크립트가 들어 있는 Think Tank 폴더입니다. Python은 `.uv-python/`에, 패키지는 `.venv/`에 둡니다. 기존 환경이 다른 Python에 연결돼 있으면 보존하고 `.venv-3.15` 또는 `.venv-3.15.3`을 선택합니다.
 - 준비된 환경을 오프라인에서 재사용하려면 PowerShell에서는 `$env:UV_OFFLINE = '1'`을 설정한 뒤 같은 명령을 실행하고 Linux·macOS에서는 `UV_OFFLINE=1 sh scripts/bootstrap.sh`를 실행하세요. 다운로드가 필요하거나 해시 검증이 실패하면 원인을 표시하고 멈춥니다. 기존 연구를 검산할 때는 기록된 패치의 실행 파일도 보존하세요.

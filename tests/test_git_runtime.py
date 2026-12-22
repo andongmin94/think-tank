@@ -1,12 +1,15 @@
 """Network-free portable Git setup and capture tests."""
 
 from hashlib import sha256
+from email.message import Message
 from io import BytesIO
 import json
 import os
 from pathlib import Path
 import sys
 import tarfile
+import time
+from urllib.error import HTTPError, URLError
 import zipfile
 
 import pytest
@@ -84,6 +87,110 @@ def test_digest_mismatch_and_interrupted_download_leave_no_executable(no_git, mo
     with pytest.raises(error, match="SHA-256|interrupted"):
         runtime.git_executable({}, install=True)
     assert not list(no_git.parent.iterdir())
+
+
+def refused(code, body=b"", **headers):
+    message = Message()
+    for name, value in headers.items():
+        message[name.replace("_", "-")] = str(value)
+    return HTTPError("https://api.github.com/x", code, "refused", message, BytesIO(body))
+
+
+class Response(BytesIO):
+    def __init__(self, data, url, missing=0):
+        super().__init__(data)
+        self.url, self.length = url, missing
+
+    def geturl(self):
+        return self.url
+
+
+LISTED = {
+    "git-for-windows/git": ("MinGit-9.1.0-64-bit.zip", lambda name, url, digest: {"git": {"files": [
+        {"platform": "windows", "filename": "MinGit-9.1.0-32-bit.zip", "url": url + "x", "checksum": "a" * 64},
+        {"platform": "windows", "filename": name, "url": url, "checksum": digest}]}, "git-lfs": {"files": []}}),
+    "desktop/dugite-native": ("dugite-native-v9.1.0-a0bc456-ubuntu-x64.tar.gz", lambda name, url, digest: {
+        "linux-x64": {"name": name, "url": url, "checksum": digest}}),
+}
+
+
+@pytest.mark.parametrize("repo", LISTED)
+def test_the_list_is_read_only_when_the_api_fails_and_checked_like_it(repo, monkeypatch):
+    pattern = runtime._release("win32" if "windows" in repo else "linux", "x86_64")[1]
+    name, build = LISTED[repo]
+    tag = "v9.1.0.windows.1" if "windows" in repo else "v9.1.0-1"
+    url = f"https://github.com/{repo}/releases/download/{tag}/{name}"
+    data, asked = build(name, url, "f" * 64), []
+
+    def opened(request, timeout):
+        asked.append(request.full_url)
+        assert not request.has_header("Authorization")
+        if "api.github.com" in request.full_url:
+            raise refused(403, x_ratelimit_remaining=0)
+        return Response(json.dumps(data).encode(), request.full_url)
+
+    monkeypatch.setattr(runtime, "urlopen", opened)
+    assert runtime._find(repo, pattern) == (url, "f" * 64)
+    assert asked == [f"https://api.github.com/repos/{repo}/releases/latest", runtime.LISTS[repo]]
+    for bad in (build(name, "https://example.org/git/" + name, "f" * 64), build(name, url, "f" * 63),
+                build("source.zip", url, "f" * 64), {}, []):
+        data = bad
+        with pytest.raises(ValueError):
+            runtime._find(repo, pattern)
+
+
+def test_a_wrong_api_answer_never_falls_back_to_the_list(monkeypatch):
+    repo, pattern = runtime._release("win32", "AMD64")
+    info = release(repo, "MinGit-9.1.0.2-64-bit.zip", "f" * 64)
+    info["assets"][0]["browser_download_url"] = "https://example.org/git"
+    for body in (json.dumps(info).encode(), b"<html>"):
+        asked = []
+
+        def opened(request, timeout, body=body, asked=asked):
+            asked.append(request.full_url)
+            return Response(body, request.full_url)
+
+        monkeypatch.setattr(runtime, "urlopen", opened)
+        with pytest.raises(ValueError):
+            runtime._find(repo, pattern)
+        assert len(asked) == 1
+
+
+def test_raw_addresses_are_allowed_only_for_the_lists(monkeypatch):
+    listed = next(iter(runtime.LISTS.values()))
+    final = [listed]
+    monkeypatch.setattr(runtime, "urlopen", lambda request, timeout: Response(b"", final[0]))
+    assert runtime._open(listed).geturl() == listed
+    for asked, final[0] in ((listed, "https://github.com/x"), ("https://github.com/git.zip", listed),
+                            (runtime.LISTS["desktop/dugite-native"], "http://raw.githubusercontent.com/x")):
+        with pytest.raises(ValueError, match="HTTPS"):
+            runtime._open(asked)
+
+
+@pytest.mark.parametrize(("error", "expected"), [
+    (lambda: refused(403, x_ratelimit_remaining=0, x_ratelimit_reset=int(time.time()) + 600), "횟수 제한.*약 10분"),
+    (lambda: refused(429, retry_after=61), "횟수 제한.*약 2분"),
+    (lambda: refused(403, b"API rate limit exceeded"), "횟수 제한.*한 시간쯤"),
+    (lambda: refused(403), "거부.*HTTP 403"),
+    (lambda: refused(503), "서버에 문제.*HTTP 503"),
+    (lambda: URLError(OSError("getaddrinfo failed")), "인터넷 연결을 확인"),
+    (lambda: TimeoutError("timed out"), "인터넷 연결을 확인"),
+    (lambda: URLError(OSError("Tunnel connection failed: 407")), "프록시"),
+])
+def test_failures_say_what_happened_and_what_to_do(monkeypatch, error, expected):
+    def opened(request, timeout):
+        raise error()
+
+    monkeypatch.setattr(runtime, "urlopen", opened)
+    with pytest.raises(OSError, match=expected) as caught:
+        runtime._find(*runtime._release("win32", "AMD64"))
+    assert "예비 목록도" in str(caught.value) and "raw.githubusercontent.com" in str(caught.value)
+
+
+def test_a_file_that_ends_early_is_a_lost_connection(monkeypatch):
+    monkeypatch.setattr(runtime, "urlopen", lambda request, timeout: Response(b"part", request.full_url, missing=9))
+    with pytest.raises(OSError, match="끝까지 받지 못했습니다"):
+        runtime._save("https://github.com/git.zip", BytesIO())
 
 
 def add_file(package, name, target=None):
