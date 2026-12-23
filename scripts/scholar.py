@@ -30,6 +30,12 @@ SCRIPTS = ("scholar.py", "_scholar_evidence.py", "_scholar_model.py", "_scholar_
 DEEP_SCRIPTS = ("_scholar_public.py", "_scholar_reading.py", "_scholar_data.py")
 # Studies that recorded this file keep paragraphs and formulas. All others keep their original manuscript rules.
 MATH_SCRIPT = "_scholar_math.py"
+# 3afe23a and 48ae4e4 used the same first-error, symbol-only formula policy.
+PRE_CONSTANT_FILES = {
+    "scholar.py": "72dbdba21a15145c59563344c1c162e0cde094ccee807afd7edccd49d5c34cf4",
+    "_scholar_evidence.py": "e371f7e97daffa6009fe785c4064b5a82ed8cc3eccd8a70d72dc8cb568455128",
+    MATH_SCRIPT: "ea834180d13bd3941ee527b4846f4e29c56198d3d16fb9d2d6c18951b5ae384b",
+}
 # Canonical SHA-256 of the complete 11-file manifest in Git 6d0d153.
 V1_MANIFEST = "dddcf65275e07d02bc60c7011f51588ab39a79b21696f4a1c0e49dda0c71362b"
 # Only completed studies from Git d77d6bc used the legacy excerpt policy.
@@ -187,6 +193,10 @@ def supports_math(state):
     return MATH_SCRIPT in state.get("code_sha256", ())
 
 
+def legacy_formulas(state):
+    return state["code_sha256"].get(MATH_SCRIPT) == PRE_CONSTANT_FILES[MATH_SCRIPT]
+
+
 def read_notes(state):
     return [note for step in state["steps"] if step["key"] == "read" for note in step["response"]["notes"]]
 
@@ -259,6 +269,10 @@ def context(state):
     design = latest(state, "design")
     if supports_math(state) and key in ("design", "draft", "review", "revise"):
         payload["formulas"] = {"registered_in": "design"} if key == "design" else formulas.describe(design)
+        if design and key != "design" and not legacy_formulas(state):
+            payload["formulas"]["standalone"] = (
+                "A number, fraction or power may stand alone if exactly equal to a registered value. "
+                "Do not attach it to an unregistered expression, including a limit or chained equality.")
     if key in ("design", "experiment", "replicate"):
         guide = runtime.GUIDE
         if device == "ddp":
@@ -308,7 +322,8 @@ def context(state):
 
 
 def article_issue(state, article):
-    issue = evidence.check_article(article, latest(state, "design"), typeset=supports_math(state))
+    issue = evidence.check_article(article, latest(state, "design"), typeset=supports_math(state),
+                                   legacy=legacy_formulas(state))
     if not issue and state.get("python_experiment") and latest(state, "check")["passed"]:
         for field in ("abstract", "methods", "results", "discussion", "limitations", "conclusion"):
             if re.search(r"\b(?:programs?|implementations?|scripts?|code)\s+"
@@ -723,9 +738,13 @@ def load(project, question, args, *, endpoint=None):
     compatible = False
     manifest = digest(state["code_sha256"])
     size = len(base["code_sha256"])
-    if manifest in PRE_MATH_MANIFESTS | PRE_CLAUDE_MANIFESTS:
+    if state["code_sha256"]["scholar.py"] == PRE_CONSTANT_FILES["scholar.py"]:
+        base["code_sha256"].update(PRE_CONSTANT_FILES)
+    elif manifest in PRE_MATH_MANIFESTS | PRE_CLAUDE_MANIFESTS:
         for name in SCRIPTS[:3]:
             base["code_sha256"][name] = state["code_sha256"][name]
+        if manifest in PRE_CLAUDE_MANIFESTS:
+            base["code_sha256"][MATH_SCRIPT] = PRE_CONSTANT_FILES[MATH_SCRIPT]
     elif manifest in (PRE_315_MANIFESTS.get(size), PRE_PATCH_MANIFESTS.get(size)):
         changed = DDP_CORE if manifest == PRE_315_MANIFESTS.get(size) else ("_scholar_ddp.py",)
         for name in (*SCRIPTS[:2], *PYTHON_SCRIPTS, *changed):

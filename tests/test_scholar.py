@@ -43,6 +43,7 @@ def pin_pre_claude(state):
     hashes = state["code_sha256"]
     hashes.update({
         "scholar.py": "d3e1ebc4685b587d1dfd5327b78f2c2c19b51380ad6873079e6226d30c6052ff",
+        "_scholar_math.py": "ea834180d13bd3941ee527b4846f4e29c56198d3d16fb9d2d6c18951b5ae384b",
         "_scholar_evidence.py": "0ae20eeb1ea0a8628f63553819bd2e5e1208d4bbfbb1e6291b167c48ed823380",
         "_scholar_model.py": "f00ea5557d155e0d97b303d4b73282c4a71f2b6346d7b322df8eee726342146b",
         "autoresearch.py": "bc72ccf2b28d2bd5c68e2a49c5f39b29abfd2812e4cc094cae56913e7090006c",
@@ -1875,12 +1876,13 @@ def test_ddp_model_requests_declarative_plans_only(tmp_path, monkeypatch, task):
 
 def test_verified_python_rejects_stale_execution_claim_after_numeric_correction():
     data = responses()
-    state = {"status": "running", "schema_version": 3, "python_experiment": "cuda",
-             "next": "revise", "steps": [{"key": "design", "response": data["design"]},
-                                         {"key": "check", "response": {"passed": True, "values": {
-                                             "experiment": {"count": 4}}}}]}
+    state = study.initial("Test execution claims", version=3, paper_limit=1, python_experiment="cuda")
+    state.update(next="revise", steps=[
+        {"key": "design", "response": data["design"]},
+        {"key": "check", "response": {"passed": True, "values": {"experiment": {"count": 4}}}},
+    ])
     study.advance(state, {**data["revise"], "methods": "The code used float32."})
-    assert state["next"] == "revise"
+    assert state["next"] == "revise" and "Numbers outside formulas" in state["steps"][-1]["summary"]
     study.advance(state, {**data["revise"], "abstract": "Authors describe both programs as unexecuted."})
     assert state["next"] == "revise" and "ran locally" in state["steps"][-1]["summary"]
     study.advance(state, {**data["revise"], "limitations": "External replication remains unverified."})

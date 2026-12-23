@@ -1,5 +1,6 @@
 """Paragraphs and checked $...$ formulas for manuscripts, with numbers bound to the registered design."""
 
+from fractions import Fraction
 import html
 from html.entities import codepoint2name
 import re
@@ -293,6 +294,47 @@ ASSIGNMENT = re.compile(
     rf"\s*(?:=|∈|≈)\s*[\[{{]?\s*({QUANTITY}(?:\s*,?\s*(?:and\s+)?{QUANTITY})*)")
 
 
+def _rational(text):
+    """Evaluate a design constant exactly, with bounded exponents on model input."""
+    match = re.fullmatch(rf"(-?)(?:({NUMBER})([/*]))?({NUMBER})(?:\^(-?\d{{1,3}}))?", text)
+    if not match or len(text) > MAX_LENGTH:
+        return None
+    sign, factor, op, base, exponent = match.groups()
+    value = Fraction(base)
+    if exponent is not None:
+        if not value and int(exponent) <= 0:
+            return None
+        value **= int(exponent)
+    if op == "/":
+        if not value:
+            return None
+        value = Fraction(factor) / value
+    elif op == "*":  # Scientific notation in the registry.
+        value *= Fraction(factor)
+    return -value if sign else value
+
+
+def _standalone(source, known):
+    """Recognize only a complete literal, fraction or power, never a piece of an equation."""
+    text = source.strip()
+    frac = re.fullmatch(rf"(-?)\\[dt]?frac\s*\{{\s*({NUMBER})\s*\}}\s*\{{\s*(.+?)\s*\}}", text)
+    if frac:
+        text = f"{frac[1]}{frac[2]}/{frac[3]}"
+    match = re.fullmatch(rf"(-?(?:{NUMBER}\s*/\s*)?{NUMBER})(?:\s*\^\s*(?:\{{(-?\d{{1,3}})\}}|(\d)))?", text)
+    if not match:
+        return False
+    literal, power, digit = match.groups()
+    text = re.sub(r"\s", "", literal)
+    # A quotient such as 7.82/7.82 must not smuggle in an unregistered measurement.
+    if "/" in text and not set(text.lstrip("-").split("/")) <= known["numbers"] | STRUCTURAL:
+        return False
+    if power or digit:
+        if int(power or digit) == 0 or Fraction(text.split("/")[-1]) in (0, 1, -1):
+            return False
+        text += "^" + (power or digit)
+    return _rational(text) in known["constants"]
+
+
 def _plain_scripts(text):
     """Write Unicode superscripts and subscripts of the design with ASCII markers."""
     def convert(match):
@@ -301,7 +343,7 @@ def _plain_scripts(text):
     return re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁻]+|[₀-₉]+", convert, text)
 
 
-def registry(plan):
+def registry(plan, *, legacy=False):
     """Collect the numbers and symbol=value definitions fixed before any experiment ran."""
     numbers, values = set(), {}
     fields = [plan[k] for k in ("hypothesis", "alternative", "method", "decision_rule")]
@@ -318,7 +360,9 @@ def registry(plan):
                 continue
             found = re.findall(QUANTITY, match[3])
             values.setdefault(_identifier(match[1] + match[2]), set()).update(_value(v) for v in found)
-    return {"numbers": numbers, "values": values}
+    constants = set() if legacy else {_rational(v) for group in values.values() for v in group}
+    constants.discard(None)
+    return {"numbers": numbers, "values": values, "constants": constants}
 
 
 def describe(plan):
@@ -335,36 +379,45 @@ def check_formula(source, known):
         raise FormulaError(f"it exceeds {MAX_LENGTH} characters")
     if not source.isascii() or re.search(r"\n\s*\n|[^\x20-\x7e\s]", source):
         raise FormulaError("only ASCII LaTeX within one paragraph is allowed")
+    if known["constants"] and _standalone(source, known):
+        return
     items = Parser(source, known).row(0)
     if any(i.digit for i in items) and not any(i.variable or i.kind in ("equality", "inequality") for i in items):
         raise FormulaError("numbers cannot stand without a symbol")
 
 
-def check_text(text, known, *, formulas=True):
-    """Return a correction for the writing model, or an empty string."""
+def _issues(text, known, formulas):
     parts = text.split("$")
     if len(parts) > 1 and not formulas:
-        return "Formulas are not allowed in this field."
+        yield "Formulas are not allowed in this field."
+        return
     if len(parts) % 2 == 0:
-        return "Every formula needs one opening and one closing dollar sign."
+        yield "Every formula needs one opening and one closing dollar sign."
+        return
     for index, part in enumerate(parts):
         if index % 2:
             if TOKEN.search(part):
-                return "Keep metric placeholders outside formulas."
+                yield "Keep metric placeholders outside formulas."
+                continue
             try:
                 check_formula(part, known)
             except FormulaError as exc:
-                return f"Correct the formula ${' '.join(part.split())[:120]}$, because {exc}."
+                yield f"Correct the formula ${' '.join(part.split())[:120]}$, because {exc}."
         else:
             # A neighbouring factor or exponent would change the measured value.
             if ((index and re.match(r"\s*\{\{", part))
                     or (index < len(parts) - 1 and re.search(r"\}\}\s*$", part))):
-                return "Separate metric placeholders and formulas with words."
+                yield "Separate metric placeholders and formulas with words."
             if "\\" in part:
-                return "Put LaTeX commands inside a formula between single dollar signs."
+                yield "Put LaTeX commands inside a formula between single dollar signs."
             if any(unicodedata.category(c) in ("Nd", "Nl", "No") for c in TOKEN.sub("", part)):
-                return "Numbers outside formulas must be registered metric placeholders."
-    return ""
+                yield "Numbers outside formulas must be registered metric placeholders."
+
+
+def check_text(text, known, *, formulas=True, legacy=False):
+    """Return distinct corrections, preserving the first-only policy for earlier studies."""
+    issues = _issues(text, known, formulas)
+    return next(issues, "") if legacy else " ".join(dict.fromkeys(issues))
 
 
 ESCAPES = {**{c: "\\" + c for c in "\\[]*_|#~^@"}, "$": "&#36;", "`": "&#96;"}

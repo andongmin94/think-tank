@@ -195,28 +195,33 @@ def compare(plan, records, primary, replica, dataset=None):
     return {"passed": not errors, "code_sha256": hashes, "values": results, "errors": errors}
 
 
-def check_article(article, plan, *, typeset=False):
-    """Without typeset the rules match studies saved before formulas and paragraphs were supported."""
+def check_article(article, plan, *, typeset=False, legacy=False):
+    """Older records contain only the first rejection, including its exact wording."""
+    issues = _article_issues(article, plan, typeset, legacy)
+    return next(issues, "") if legacy or not typeset else "\n".join(issues)
+
+
+def _article_issues(article, plan, typeset, legacy):
     expected = {i["source_id"] for i in plan["evidence"]}
     cited = [entry["source_id"] for entry in article["related_work"]]
     if set(cited) != expected or len(cited) != len(expected):
-        return "Use each selected evidence source exactly once in related_work, and no other ID."
+        yield "Use each selected evidence source exactly once in related_work, and no other ID."
     allowed = {m["key"] for m in plan["metrics"]}
     if not TOKEN.search(article["results"]):
-        return "Use at least one {{metric_key}} from the design in results."
-    known = formulas.registry(plan) if typeset else None
+        yield "Use at least one {{metric_key}} from the design in results."
+    known = formulas.registry(plan, legacy=legacy) if typeset else None
     fields = [(k, v) for k, v in article.items() if k != "related_work"]
     fields.extend(("related_work", row["discussion"]) for row in article["related_work"])
     for section, text in fields:
         if not set(TOKEN.findall(text)) <= allowed:
-            return f"Unregistered metric in {section}."
+            yield f"Unregistered metric in {section}."
         if typeset:
-            if issue := formulas.check_text(text, known, formulas=section != "title"):
-                return f"{section}: {issue}"
+            if issue := formulas.check_text(text, known, formulas=section != "title", legacy=legacy):
+                yield f"{section}: {issue}"
+                continue
             text = "".join(text.split("$")[::2])
         if re.search(r"\d|[\[\]{}]|https?://|www\.|doi\s*:", TOKEN.sub("", text), re.I):
-            return f"Remove raw numbers, citation markers and links in {section}. Use only registered metric tokens."
-    return ""
+            yield f"Remove raw numbers, citation markers and links in {section}. Use only registered metric tokens."
 
 
 def legacy_plain(text):
