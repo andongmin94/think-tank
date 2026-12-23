@@ -94,6 +94,24 @@ The 96 two-body and 96 three-body inputs vary the potential, starting range and 
 Several are rescalings of the same physics. Read the counts as a test suite, not
 independent observations. Exclude missing and uncertain references from claims.
 
+## Width retries and basis size in two-electron ions
+
+`python dev/benchmark/ion_check.py` compares one strict run at 120 functions,
+up to two width retries at that limit, and one strict run at 160 functions.
+All start at 0.03–25 bohr and require the same absolute tolerances of 0.001
+hartree and 0.02 bohr. The 120-function schedules share the first calculation
+and both pay its full cost. The larger run alternates order with the retries.
+Compare CPU time and matrix elements alongside the counts. Costs can differ.
+
+Four fixed-nucleus systems (H⁻, He, Li⁺ and Be²⁺) use seeds 11, 29 and 47.
+The JSON on stdout reports each pair of charge and seed. `within` counts
+all values within tolerance of the published references. `correct` counts
+the subset also accepted by the solver and `all_four` counts complete cases.
+The two nuclear distances coincide by symmetry. These are repeated checks on
+four physical systems, not 48 independent problems. Reference values enter
+only the final scoring. A false acceptance, a disputed observable or an
+unresolved tolerance boundary on an accepted value gives exit code 1.
+
 ## Rules for changing the skill
 
 - Write a new rule without the subject's vocabulary (no tool names, versions or package names from the case that prompted it), so it applies to the next subject too.
