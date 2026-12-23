@@ -124,6 +124,8 @@ Only for a requested manuscript, link the relevant run or step, source lines and
 
 ## Manuscript evidence and writing
 
+For a revision of a checked manuscript, keep the original intact. Use `python scripts/revision_check.py ORIGINAL EDITED` to locate changes to numbers, formulas, citations, links and Markdown table rows. Check changed passages against the underlying evidence. The comparison cannot detect a reversal in prose that leaves the markers unchanged.
+
 - Before claiming, read consequential code, README, tests, retained experiments and nearby primary literature. Retain the inspected commit, exact source witnesses, URLs, dates and hashes.
 - Flag partial reading and inaccessible sources; an abstract is not a full paper.
 - Text extraction mangles tables, charts and equations. When a claim depends on one in a source PDF, render that page with `scripts/render_pages.py paper.pdf --pages N --output-dir NEW` and read the image; transcribe the values you use with their page numbers into a notes file and cite it in the evidence ledger.
