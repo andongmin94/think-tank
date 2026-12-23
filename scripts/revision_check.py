@@ -13,22 +13,44 @@ from pathlib import Path
 import re
 import sys
 
-# Keep a whole Markdown table row together: a changed label can swap the meaning
-# of two measurements even if the sequence of numbers did not change.
+UNIT = r"(?:°[CF]|K|min|mol|h|[TGMkcmμµunp]?(?:eV|Hz|Pa|W|J|N|s|g|m|L|A|V|B))(?![A-Za-z])"
+RELATION = r"(?:[<>!=]=|[=<>≤≥≈≠≲≳])"
 SIGNALS = re.compile(
     r"(?P<table>^[ \t]*\|[^\n]*\|[ \t]*$)"
     r"|(?P<formula>(?<!\\)\$\$(?s:.*?)\$\$|(?<!\\)\$(?:\\[^\n]|[^\\$\n])+\$"
-    r"|\\\((?s:.*?)\\\)|\\\[(?s:.*?)\\\])"
+    r"|\\\((?s:.*?)\\\)|\\\[(?s:.*?)\\\]"
+    r"|\\begin\{(?P<env>(?:equation|align|gather|multline)\*?)\}(?s:.*?)\\end\{(?P=env)\})"
     r"|(?P<citation>\[(?:[Ss]?\d+(?:\s*[,;–-]\s*[Ss]?\d+)*|-?@[^\]\n]+|\^[^\]\n]+)\]"
     r"|\\(?:cite[pt]?|autocite|parencite|ref|eqref)\*?(?:\[[^\]\n]*\]){0,2}\{[^}\n]+\})"
     r"|(?P<link>https?://[^\s<>\]]+|10\.\d{4,9}/[^\s<>\]]+)"
-    r"|(?P<operator>(?<=\d)[ \t]*(?:<=|>=|!=|[+−×÷±*/=:^<>≤≥≈≠~-])(?=[ \t]*\d))"
+    r"|(?P<operator>(?<=\d)[ \t]*[+−×÷±*/:^~-](?=[ \t]*\d)"
+    rf"|{RELATION}(?=[ \t]*[+−-]?(?:\d|\.\d))|(?<=\d)[ \t]*{RELATION}(?=[ \t]*[A-Za-zΑ-ω]))"
     r"|(?P<number>[+−-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:[eE][+−-]?\d+)?"
-    r"(?:[ \t]*(?:[%‰]|(?:°[CF]|K|min|mol|[TGMkcmμµunp]?(?:eV|Hz|Pa|W|J|N|s|g|m|L|A|V|B))"
-    r"(?![a-zA-Z])))?|[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹₀-₉]+)",
+    rf"(?:[ \t]*(?:[%‰]|{UNIT}(?:[ \t]*[·/][ \t]*{UNIT})*))?"
+    r"(?:[ \t]*(?:미만|이상|이하|초과))?|[⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹₀-₉]+)",
     re.MULTILINE,
 )
 LIMIT = 100
+
+
+def _table_edges(text):
+    """Treat whole rows alike with or without optional Markdown edge pipes."""
+    if "|" not in text:
+        return text
+    rows = text.split("\n")
+    end = 0
+    for i, row in enumerate(rows):
+        if i <= end or "|" not in row or "|" not in rows[i - 1]:
+            continue
+        divider = row.strip().strip("|").split("|")
+        if not all(re.fullmatch(r":?-+:?", cell.strip()) for cell in divider):
+            continue
+        for j in range(i - 1, len(rows)):
+            if "|" not in rows[j]:
+                break
+            rows[j] = "|" + rows[j].strip().removeprefix("|").removesuffix("|") + "|"
+            end = j
+    return "\n".join(rows)
 
 
 def _markers(text):
@@ -37,6 +59,7 @@ def _markers(text):
     text = text.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     signals, lines = [], []
     last, line = 0, 1
+    text = _table_edges(text)
     for match in SIGNALS.finditer(text):
         line += text.count("\n", last, match.start())
         last = match.start()

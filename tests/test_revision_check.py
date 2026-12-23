@@ -26,6 +26,12 @@ def test_wrapping_and_line_endings_do_not_change_marks():
     ("https://example.org/aa", "https://example.org/bb", "link"),
     ("10.1000/alpha", "10.1000/beta", "link"),
     ("3.5 mg", "3.5 kg", "number"), ("3.5 °C", "3.5 K", "number"),
+    ("5 cm/s", "5 cm/min", "number"), ("1.2 m/s²", "1.2 km/s²", "number"),
+    ("5% 미만", "5% 이상", "number"), ("10 mg 이하", "10 mg 초과", "number"),
+    ("p < 0.05", "p > 0.05", "operator"), ("0.05 < p", "0.05 > p", "operator"),
+    ("오차 ≤ 10⁻⁸", "오차 ≥ 10⁻⁸", "operator"), ("t >= -3", "t <= -3", "operator"),
+    (r"\begin{equation}x=a+b\end{equation}", r"\begin{equation}x=a-b\end{equation}", "formula"),
+    (r"\begin{align*}a &> b\end{align*}", r"\begin{align*}a &< b\end{align*}", "formula"),
     ("12 ÷ 4", "12 × 4", "operator"), ("2 < 3", "2 ≥ 3", "operator"),
     ("| 온도 | 10 | K |", "| 시간 | 10 | K |", "table"),
     ("| A | 3 | 5 |", "| A | 5 | 3 |", "table"),
@@ -42,6 +48,20 @@ def test_unpaired_edits_are_not_assigned_to_unrelated_lines():
     assert removed == [{"kind": "citation", "old": "[S42]", "new": None, "old_line": 2, "new_line": None}]
     added = review.compare("", "0.01\n0.02")["changes"]
     assert added[0]["old_line"] is None and added[1]["new_line"] == 2
+
+
+def test_pipe_table_without_outer_edges_is_still_a_table():
+    source = "변수 | 측정값\n--- | ---:\n왼쪽 | 10\n오른쪽 | 20\n\n보통 | 문장"
+    edited = source.replace("왼쪽", "가운데").replace("보통", "다른")
+    change, = review.compare(source, edited)["changes"]
+    assert (change["kind"], change["old_line"], change["new_line"]) == ("table", 3, 3)
+    assert review.compare(source, "|변수|측정값|\n|---|---:|\n|왼쪽|10|\n|오른쪽|20|")["total"] == 0
+
+
+def test_space_changes_in_bounds_are_not_changes_to_measurements():
+    assert review.compare("p < 0.05, 2 km / h 이하", "p<0.05, 2km/h이하")["total"] == 0
+    assert review.compare("질량 2 kg, 3 iterations", "질량 2 kg, 3 iterations completed")["total"] == 0
+    assert review.compare("0.5 효과", "0.5 미만")["total"] == 1
 
 
 def test_compact_output_retains_change_and_total():
