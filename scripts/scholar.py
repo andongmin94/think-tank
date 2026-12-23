@@ -34,7 +34,13 @@ MATH_SCRIPT = "_scholar_math.py"
 PRE_CONSTANT_FILES = {
     "scholar.py": "72dbdba21a15145c59563344c1c162e0cde094ccee807afd7edccd49d5c34cf4",
     "_scholar_evidence.py": "e371f7e97daffa6009fe785c4064b5a82ed8cc3eccd8a70d72dc8cb568455128",
+    "_scholar_model.py": "a82eb572627a25972ec9e235f0cb710dac52a571972fd10e26da69243a0095e7",
     MATH_SCRIPT: "ea834180d13bd3941ee527b4846f4e29c56198d3d16fb9d2d6c18951b5ae384b",
+}
+# 291a79b changed formula checks before separate design and manuscript prompts.
+PRE_PARAPHRASE_FILES = {
+    "scholar.py": "42567b83a8b32813d682761475025c7dfd9a0fc09571c5f4d6a3f6614ea5b60f",
+    "_scholar_model.py": PRE_CONSTANT_FILES["_scholar_model.py"],
 }
 # Canonical SHA-256 of the complete 11-file manifest in Git 6d0d153.
 V1_MANIFEST = "dddcf65275e07d02bc60c7011f51588ab39a79b21696f4a1c0e49dda0c71362b"
@@ -740,6 +746,8 @@ def load(project, question, args, *, endpoint=None):
     size = len(base["code_sha256"])
     if state["code_sha256"]["scholar.py"] == PRE_CONSTANT_FILES["scholar.py"]:
         base["code_sha256"].update(PRE_CONSTANT_FILES)
+    elif state["code_sha256"]["scholar.py"] == PRE_PARAPHRASE_FILES["scholar.py"]:
+        base["code_sha256"].update(PRE_PARAPHRASE_FILES)
     elif manifest in PRE_MATH_MANIFESTS | PRE_CLAUDE_MANIFESTS:
         for name in SCRIPTS[:3]:
             base["code_sha256"][name] = state["code_sha256"][name]

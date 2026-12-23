@@ -305,13 +305,16 @@ def ask(stage: str, context: dict, project: Path, agent: str = "codex") -> dict:
             instructions[1] = TASKS[stage].replace("Prefer abstracts.", "") + "\n" + DEEP_DESIGN
         if stage in ("draft", "review", "revise"):
             instructions.append(DEEP_WRITING)
-    if batched and stage in ("design", "draft", "review", "revise"):
+    if batched and stage == "design":
+        instructions[1] = instructions[1].replace("1 to 6 pertinent evidence", "1 to 50 pertinent evidence")
+        instructions.append("""Select relevant papers, including primary evidence when supported. For full_text
+evidence copy the supplied nonempty note quote EXACTLY with the matching ID. No quote means no body
+claim. Use at least one verified body passage.""")
+    if batched and stage in ("draft", "review", "revise"):
         instructions.append("""Synthesize the verified reading notes across papers. Compare conflicting
-findings and limitations. For full_text evidence copy the supplied nonempty note quote EXACTLY with
-the matching ID. Select relevant papers, including primary evidence when supported. No quote means
-no body claim. Use at least one verified body passage. Keep each discussion concise.""")
-        if stage == "design":
-            instructions[1] = instructions[1].replace("1 to 6 pertinent evidence", "1 to 50 pertinent evidence")
+findings and limitations. Keep exact quotes in the design only. Paraphrase the selected evidence in
+related_work. Keep each discussion concise and omit the original citation markers, equation numbers
+and verbatim passages. The renderer adds the source ID and location.""")
     if local:
         instructions.append(DDP_LOCAL)
     if device == "ddp":

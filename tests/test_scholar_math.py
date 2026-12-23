@@ -295,6 +295,11 @@ def test_writing_prompts_follow_the_study_version(tmp_path, monkeypatch):
         for new in (False, True):
             context = {"schema_version": 2, "question": "q", **({"formulas": {}} if new else {})}
             model.ask(stage, context, folder)
+        new = "batched"
+        model.ask(stage, {**context, "schema_version": 3}, folder)
+        batched = prompts[stage, new]
+        assert ("note quote EXACTLY" in batched) == (stage == "design")
+        assert ("Paraphrase the selected evidence" in batched) == (stage != "design")
         assert ("dollar signs" in prompts[stage, True] or "symbol=value" in prompts[stage, True])
         assert not any(word in prompts[stage, False] for word in ("dollar signs", "symbol=value", "formulas as"))
     assert model.WRITING in prompts["draft", False] and "plain text, no Markdown," in prompts["draft", False]
