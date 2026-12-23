@@ -121,6 +121,16 @@ def test_already_resolved_does_no_extra_work_or_request(tmp_path, monkeypatch):
     assert report["stop"] == "resolved" and report["gate"] == "unneeded" and len(report["attempts"]) == 1
 
 
+def test_no_attractive_or_confining_pair_for_one_particle_stops_retries(tmp_path, monkeypatch):
+    assert research.main(["init", str(tmp_path), "--question", "세 번째 입자"]) == 0
+    args = ("--m1 1 --m2 1 --m3 2 --inverse12=-1 --inverse13=.5 --inverse23=.5 --r-min .1 --r-max 5 "
+            "--energy-tol .001 --distance-tol .01 --max-basis 30").split()
+    assert three_body_convergence.main(["run", str(tmp_path), *args]) == 0
+    monkeypatch.setattr(engine.choice, "ask", forbidden)
+    report = refinement.study(tmp_path, 3, allow_codex=True)
+    assert report["stop"] == "free_particle" and len(report["attempts"]) == 1
+
+
 def test_no_mixing_of_trials_and_incompatible_results_trigger_review():
     def trial(e, r, passed):
         return {"quantities": {k: {"value": v, "tolerance": .01, "evidence": {"roundoff": 1e-8},
@@ -146,8 +156,9 @@ def test_benchmark_keeps_costs_and_scores_separate(monkeypatch):
     inputs = list(bench.cases())
     assert len(inputs) == 192 and inputs == list(bench.cases())
     _, row = bench.evaluate(inputs[3])
-    strict, _, once, twice = row["scores"].values()
+    strict, _, once, twice, fixed = row["scores"].values()
     assert strict["solves"] <= once["solves"] <= twice["solves"]
+    assert fixed["solves"] >= strict["solves"]
     for result in row["scores"].values():
         assert sum(result.get(key, 0) for key in
                    ("correct", "false", "not_converged", "inconclusive", "uncertain", "conflict")) == 2

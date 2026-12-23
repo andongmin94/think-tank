@@ -79,9 +79,16 @@ on unseen cases.
 
 ## Following up unresolved quantities
 
-`python dev/benchmark/refinement_local.py --workers 4 --output ../refinement.json` uses no model.
-It compares strict checking, the pilot rule and up to one or two extra strict runs.
-The latter two share the same first attempts and are charged for all their work.
+`python dev/benchmark/refinement_local.py --suite check --workers 4 --output ../refinement.json` uses no model.
+Use `--suite development` for the inputs used to choose the order of the two ranges.
+The check suite uses a different seed and the same families and tolerances. It compares
+strict checking, the pilot rule, up to one or two extra strict runs and a control with
+the same two-retry budget. That control always tries the narrower range followed
+by the wider one, each from the latest observed distances. It also tries both ranges
+for a particle with only repulsive interactions. The adaptive method stops in that case.
+On the check suite these six inputs accounted for about half the CPU saving over
+the control. Without them the reduction was 5.2%. Identical solves are reused
+and charged in full to every schedule that uses them.
 The seed, input digest, code digests and per-problem scores are in the output.
 The 96 two-body and 96 three-body inputs vary the potential, starting range and scale.
 Several are rescalings of the same physics. Read the counts as a test suite, not

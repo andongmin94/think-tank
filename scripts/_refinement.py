@@ -20,6 +20,25 @@ def passed(quantities):
     return {k for k, q in quantities.items() if q["verdict"] == "converged"}
 
 
+def _free_particle(case):
+    """One particle has no attractive or confining interaction with either of the others."""
+    if case["bodies"] == 2:
+        return False
+    pairs = case["problem"]["potentials"].values()
+    return sum(p["inverse"] < 0 or p["linear"] > 0 or p["square"] > 0 for p in pairs) < 2
+
+
+def _spread(case):
+    """Heuristic ordering of the same two ranges. Never used to decide convergence."""
+    problem = case["problem"]
+    if case["bodies"] == 2:
+        # The Gaussian basis can become nearly redundant around a single oscillator scale.
+        return problem["square"] > 0 and not (problem["linear"] or problem["inverse"])
+    pairs = problem["potentials"].values()
+    # A short-distance cusp inside a trap can need a range wider than the observed distances.
+    return all(any(p.values()) for p in pairs) and any(p["inverse"] for p in pairs) and any(p["square"] for p in pairs)
+
+
 def _diagnose(quantities):
     """Choose the largest measured instability relative to the requested accuracy."""
     candidates = [(change / q["tolerance"], name, check)
@@ -42,7 +61,8 @@ def _propose(case, trial, diagnosis, used):
         index = quantities[diagnosis["quantity"]]["evidence"]["compared"][check]
         if trial["calculations"][index - 1]["energy"] < values["energy"] and check in opts:
             return opts, check
-    for key in ("balanced", "wide", "shorter", "longer"):
+    centered = ("wide", "balanced") if _spread(case) else ("balanced", "wide")
+    for key in (*centered, "shorter", "longer"):
         if key in opts and key not in used.values():
             return opts, key
     return opts, next(iter(opts), None)
@@ -130,6 +150,9 @@ def refine(case, *, rounds=2, allow_codex=False, project=None, replay=None, chec
         used[(bounds["r_min"], bounds["r_max"])] = proposal["choice"] if proposal else "keep"
         if disputed:
             stop = "conflict"
+            break
+        if _free_particle(case):
+            stop = "free_particle"
             break
         if len(passed(values)) == len(values):
             stop = "resolved"

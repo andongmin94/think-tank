@@ -19,12 +19,12 @@ import two_body
 import _refinement as engine
 import refinement
 
-SEED = 8273619
-METHODS = ("strict", "rule", "one", "two")
+SEEDS = {"development": 8273619, "check": 5289347}
+METHODS = ("strict", "rule", "one", "two", "fixed")
 
 
-def cases():
-    rng = random.Random(SEED)
+def cases(seed=SEEDS["development"]):
+    rng = random.Random(seed)
 
     def span():
         lower = math.exp(rng.uniform(math.log(0.015), math.log(0.65)))
@@ -37,7 +37,7 @@ def cases():
         yield 2, i, (family, i // 4 % 3, rng.uniform(0.5, 2), rng.uniform(0.5, 2), *span(), 1, mix)
     for i in range(96):
         family = ("harmonic", "separable", "trap")[i % 3] if i < 90 else "escape"
-        yield 3, i, (family, three_body._random_problem(rng, family), *span(), SEED + i, 1)
+        yield 3, i, (family, three_body._random_problem(rng, family), *span(), seed + i, 1)
 
 
 def score(attempts, case, reference, error):
@@ -66,6 +66,23 @@ def score(attempts, case, reference, error):
     return dict(counts)
 
 
+def fixed_order(case, attempts):
+    """Equal retry allowance, always try balanced then wide. Reuse and charge identical solves."""
+    rows = [attempts[0]]
+    for key in ("balanced", "wide"):
+        current = rows[-1]["quantities"]
+        if len(engine.passed(current)) == len(current) or engine.select(rows)[1]:
+            break
+        values = {k: q["value"] for k, q in current.items()}
+        bounds = engine.basis.options(case, values)[key]
+        entry = next((a for a in attempts if a["bounds"] == bounds), None)
+        if entry is None:
+            outcome, timing = engine.basis.trial({**case, **bounds}, "baseline")
+            entry = {**outcome, "timing": timing}
+        rows.append(entry)
+    return rows
+
+
 def evaluate(item):
     bodies, i, _ = item
     case, row, reference, error = selection_local.inputs(item)
@@ -76,7 +93,7 @@ def evaluate(item):
     if not i % 2:
         rule, timing = engine.basis.trial(case, "rule")
     attempts = report["attempts"]
-    schedules = ([attempts[0]], [{**rule, "timing": timing}], attempts[:2], attempts)
+    schedules = ([attempts[0]], [{**rule, "timing": timing}], attempts[:2], attempts, fixed_order(case, attempts))
     row["choices"] = [a["proposal"]["choice"] for a in attempts[1:]]
     row["selected"] = report["selected"]
     row["stop"] = report["stop"]
@@ -85,12 +102,12 @@ def evaluate(item):
     return bodies, row
 
 
-def run(workers):
-    inputs = list(cases())
+def run(workers, seed):
+    inputs = list(cases(seed))
     paths = (Path(__file__), Path(three_body.__file__), Path(two_body.__file__), Path(selection_local.__file__))
     hashes = {**refinement.code_hashes(2), **refinement.code_hashes(3),
               **{p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}}
-    output = {"seed": SEED, "inputs_sha256": hashlib.sha256(json.dumps(inputs).encode()).hexdigest(),
+    output = {"seed": seed, "inputs_sha256": hashlib.sha256(json.dumps(inputs).encode()).hexdigest(),
               "code_sha256": hashes, "totals": {}, "cases": {}}
     with ProcessPoolExecutor(max_workers=workers) as pool:
         for bodies, row in pool.map(evaluate, inputs):
@@ -107,11 +124,12 @@ def run(workers):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--suite", choices=SEEDS, default="development")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.exists() or args.output.is_symlink():
         parser.error("Use a new output path")
-    output = run(args.workers)
+    output = run(args.workers, SEEDS[args.suite])
     with args.output.open("x", encoding="utf-8") as out:
         json.dump(output, out, ensure_ascii=False, allow_nan=False, indent=2)
     print(json.dumps(output["totals"], indent=2))
