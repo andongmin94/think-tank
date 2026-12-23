@@ -167,3 +167,24 @@ def test_benchmark_freezes_sources_and_caps_requests_before_starting(tmp_path, m
     (tmp_path / "case-02" / selection.SOURCES[2]).write_text("changed", encoding="utf-8")
     with pytest.raises(ValueError, match="Changed source"):
         bench.run(tmp_path, True, 2)
+
+
+def test_local_comparison_uses_the_original_problems_and_references(monkeypatch):
+    monkeypatch.syspath_prepend(str(ROOT / "dev" / "benchmark"))
+    monkeypatch.setattr(model, "ask", no_request)
+    import selection_local as local
+
+    # A Coulomb case where stopping at the first small change misses a large radius error.
+    case = list(local.two_body.cases("final"))[40]
+    row = local.evaluate((2, 40, case))
+    assert row["index"] == row["problem"] == 41 and row["family"] == "coulomb"
+    assert row["baseline"]["correct"] == 2 and row["baseline"]["solves"] == 16
+    assert row["choice"] in planner.LABELS
+    # A literature case with no independent reference for the electron-electron distance.
+    cases = list(local.three_body.cases("final"))
+    row = local.evaluate((3, 1, cases[1]))
+    assert row["problem"] == 1 and row["index"] == 2 and row["family"] == "ion"
+    for key in ("baseline", "rule"):
+        assert row[key]["no_reference"] == 1
+        assert sum(row[key].get(outcome, 0) for outcome in
+                   ("correct", "false_convergence", "unclaimed_but_within", "unclaimed_and_off")) == 3

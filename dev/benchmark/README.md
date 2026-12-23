@@ -69,6 +69,14 @@ Only with prior authorization, add `--allow-codex --max-requests 20` to the firs
 
 The local rule and Codex see the same options. Both pay for the pilot and use the original solver to test the chosen range. Verification replays saved choices offline, scores against independent references, and also runs the first-small-change and full-basis controls. It writes the summary to stdout. Treat missing counter entries as zero. Check false convergence, correct convergence, abstentions and interval coverage together. Compare the solver's CPU time with elapsed time including the model wait. Times are single observations, and quantities within a problem are correlated.
 
+For a separate offline check on the previously examined `final` suites, use
+`python dev/benchmark/selection_local.py --workers 4`. The JSON on stdout pairs the
+original cross-check with the pilot rule. It retains the original tolerances and
+references, flags missing answers, and groups the three starts of each three-body
+problem. The two methods alternate order. Compare CPU time and matrix elements
+within a suite. These problems have already been used and do not establish performance
+on unseen cases.
+
 ## Rules for changing the skill
 
 - Write a new rule without the subject's vocabulary (no tool names, versions or package names from the case that prompted it), so it applies to the next subject too.
