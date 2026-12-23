@@ -101,6 +101,12 @@ def test_local_default_and_changed_source_are_safe(tmp_path, monkeypatch):
         selection.compare(tmp_path, 2, verify=True)
 
 
+def test_console_error_keeps_korean_portable(tmp_path, capsys):
+    assert selection.main(["verify", str(tmp_path), "--bodies", "2"]) == 2
+    error = capsys.readouterr().err
+    assert error.isascii() and "연구 폴더" in json.loads(error)["error"]
+
+
 def test_bad_inputs_never_reach_the_agent(tmp_path, monkeypatch):
     monkeypatch.setattr(model, "ask", no_request)
     path = make(tmp_path, 3)

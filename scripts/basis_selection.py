@@ -179,7 +179,7 @@ def main(argv=None):
         return 0
     except (OSError, ValueError, ArithmeticError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         message = str(exc) if not isinstance(exc, FileNotFoundError) else "연구 폴더와 기존 수렴 검증 파일을 확인하세요."
-        print(json.dumps({"error": message}, ensure_ascii=False), file=sys.stderr)
+        print(json.dumps({"error": message}), file=sys.stderr)
         return 2
 
 
