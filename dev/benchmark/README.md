@@ -55,6 +55,20 @@ python dev/benchmark/benchmark.py verifier-score ../verifier-2026-12-15
 
 `verifier-score.json` reports the catch rate, the missed cases and false alarms on correct claims. Add a case whenever a review finds a new factual error, with its evidence.
 
+## Choosing the next basis range
+
+Use a new folder outside the checkout. Preparation records the code and input hashes for 12 two-body and 8 three-body problems (seed 3172027). No model is needed for the following commands.
+
+```sh
+python dev/benchmark/selection.py prepare ../widths
+python dev/benchmark/selection.py run ../widths
+python dev/benchmark/selection.py verify ../widths
+```
+
+Only with prior authorization, add `--allow-codex --max-requests 20` to the first `run` to include signed-in Codex. This sends numeric conditions, two pilot measurements and candidate ranges once per problem. A failed call may still count. The run stops on failure and skips completed studies on a subsequent run. Check the remaining authorization before resuming. Keep the same mode for the entire folder.
+
+The local rule and Codex see the same options. Both pay for the pilot and use the original solver to test the chosen range. Verification replays saved choices offline, scores against independent references, and also runs the first-small-change and full-basis controls. It writes the summary to stdout. Treat missing counter entries as zero. Check false convergence, correct convergence, abstentions and interval coverage together. Compare the solver's CPU time with elapsed time including the model wait. Times are single observations, and quantities within a problem are correlated.
+
 ## Rules for changing the skill
 
 - Write a new rule without the subject's vocabulary (no tool names, versions or package names from the case that prompted it), so it applies to the next subject too.
