@@ -51,6 +51,12 @@ If a particle can leave, the exact distance to it is infinite and the energy app
 
 In 144 tests on six unbound problems, none of the 336 infinite distances was judged converged. This is not a guarantee. A particle so weakly bound or repelled that it needs widths far beyond the tested range can look settled.
 
+Run `python scripts/dissociation.py PROJECT` to replay the study and check all three possible separations. With `--refined` it replays the saved follow-up and uses its adopted calculation. The command leaves the files untouched. It reports the lowest open threshold for free, attractive Coulomb and pure harmonic pairs. A confining cross term closes that separation. All paths closed gives `confined`. A remaining linear or mixed pair needs a separate calculation (`unsolved`).
+
+Both `below` and `upper_only` support binding by the [variational argument](https://arxiv.org/pdf/physics/0411204#page=7), subject to estimated floating-point error. Only `below` also passed the energy convergence criterion. The gap must exceed eight times the largest unit in the last place of the quantities being compared. Neither `inconclusive` nor `unresolved` establishes that a particle escapes.
+
+With a fixed nucleus and exact two-electron singlet parameters for H⁻, He, Li⁺ or Be²⁺, label atomic units as `Eh` or `Ha` and `a0` or `a₀`. The optional check uses energies and mean-square separations from [Frolov, tables I and III](https://arxiv.org/pdf/1509.05940#page=15) and [Drake, table 11.6](https://users.physics.ox.ac.uk/~palmerc/FQMfiles/DrakeHeliumReview.pdf#page=6). It takes the square root before comparing rms distances. Differences within 1e-13 in energy or 1e-10 in distance of the tolerance boundary yield `within: null`. Published values never enter basis selection or change any convergence verdict.
+
 ## Verify in another environment
 
 `verify` recalculates from the saved conditions and seed. It shows repeatability, not physical correctness, and refuses a file written by another version of the two scripts.
