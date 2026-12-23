@@ -14,11 +14,15 @@ import two_body
 import _basis_selection as planner
 
 
-def evaluate(item):
+def inputs(item):
     bodies, index, args = item
     if bodies == 2:
         family, level, mu, strength, lo, hi, scale, mix = args
         problem, energy, length = two_body.build(family, level, mu, strength, mix)
+        if family == "cornell":
+            reference, error = two_body.grid_reference(problem, length)
+        else:
+            reference, error = two_body.exact(family, level, energy, length), None
         cfg, study = {}, index
         limits = {"rms_radius": two_body.TOLERANCE["rms_radius"] * scale * length,
                   "energy": two_body.TOLERANCE["energy"] * scale * energy}
@@ -32,13 +36,14 @@ def evaluate(item):
     case = {"bodies": bodies, "problem": problem, "settings": cfg, "tolerance": limits,
             "r_min": lo * length, "r_max": hi * length}
     row = {"index": index + 1, "problem": study + 1, "family": family}
+    return case, row, reference, error
+
+
+def evaluate(item):
+    bodies, index, _ = item
+    case, row, reference, error = inputs(item)
     methods = ("baseline", "rule") if index % 2 == 0 else ("rule", "baseline")
     results = {name: planner.trial(case, name) for name in methods}
-    if bodies == 2:
-        if family == "cornell":
-            reference, error = two_body.grid_reference(problem, length)
-        else:
-            reference, error = two_body.exact(family, level, energy, length), None
     score = two_body.score if bodies == 2 else three_body.score
     for method, (result, timing) in results.items():
         scores = score(result, reference, error)
@@ -49,7 +54,7 @@ def evaluate(item):
             if s["outcome"] in ("correct", "false_convergence"):
                 counts["covered"] += int(s["interval_contains_reference"])
                 if not s.get("outcome_certain", True) or (bodies == 3 and key == "energy" and
-                        abs(abs(s["error"]) - limits[key]) <= error):
+                        abs(abs(s["error"]) - case["tolerance"][key]) <= error):
                     raise ValueError(f"Uncertain score in {bodies}-body case {index + 1}, {key}")
             counts["inconclusive"] += int(result["quantities"][key]["verdict"] == "inconclusive")
         row[method] = {**counts, "cpu_ns": timing["cpu_ns"], "matrix_elements": result["cost"]["matrix_elements"],

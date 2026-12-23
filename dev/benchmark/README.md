@@ -77,6 +77,16 @@ problem. The two methods alternate order. Compare CPU time and matrix elements
 within a suite. These problems have already been used and do not establish performance
 on unseen cases.
 
+## Following up unresolved quantities
+
+`python dev/benchmark/refinement_local.py --workers 4 --output ../refinement.json` uses no model.
+It compares strict checking, the pilot rule and up to one or two extra strict runs.
+The latter two share the same first attempts and are charged for all their work.
+The seed, input digest, code digests and per-problem scores are in the output.
+The 96 two-body and 96 three-body inputs vary the potential, starting range and scale.
+Several are rescalings of the same physics. Read the counts as a test suite, not
+independent observations. Exclude missing and uncertain references from claims.
+
 ## Rules for changing the skill
 
 - Write a new rule without the subject's vocabulary (no tool names, versions or package names from the case that prompted it), so it applies to the next subject too.
