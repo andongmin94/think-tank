@@ -30,6 +30,8 @@ SCRIPTS = ("scholar.py", "_scholar_evidence.py", "_scholar_model.py", "_scholar_
 DEEP_SCRIPTS = ("_scholar_public.py", "_scholar_reading.py", "_scholar_data.py")
 # Studies that recorded this file keep paragraphs and formulas. All others keep their original manuscript rules.
 MATH_SCRIPT = "_scholar_math.py"
+# f78e69d recorded only original-title searches already within the index limit.
+PRE_LONG_TITLE = "ce8ff2dca7df7a270194b4ad34d8e68d53b66bc03f8c139612c79da947f3e2cd"
 # 3afe23a and 48ae4e4 used the same first-error, symbol-only formula policy.
 PRE_CONSTANT_FILES = {
     "scholar.py": "72dbdba21a15145c59563344c1c162e0cde094ccee807afd7edccd49d5c34cf4",
@@ -402,6 +404,28 @@ def phase(state, key):
     return PHASE[key]
 
 
+def origin_terms(origins, question):
+    """Keep the raw model answer, but search only whole words within the 120-character limit."""
+    if not 1 <= len(origins) <= 2:
+        raise ValueError("원논문 검색어 1~2개가 필요합니다.")
+    result = []
+    for title in origins:
+        # Validate the full string before shortening, including any discarded suffix.
+        if (not 2 <= len(title.strip()) <= 240 or not title.isprintable()
+                or re.search(r"[@\\/:?]|www\.|\d{8,}", title, re.I)):
+            raise ValueError("원논문 검색어에 주소나 식별 정보를 넣을 수 없습니다. 길이는 2~240자입니다.")
+        term = title
+        if len(title.strip()) > 120:
+            term = " ".join(title.split())
+            if len(term) > 120:
+                term = term[:121].rpartition(" ")[0]
+        if (len(term.strip()) < 2 or not any(c.isalpha() for c in term)
+                or question.strip().casefold() in (title.strip().casefold(), term.strip().casefold())):
+            raise ValueError("질문 원문 대신 짧은 원논문 검색어를 지정하세요.")
+        result.append(term)
+    return result
+
+
 def advance(state, response=None, *, project=None, verify=False, endpoint=None, local_inputs=None):
     """Replay uses recorded responses. Only an explicit DDP endpoint enables peer communication."""
     key = state["next"]
@@ -421,11 +445,11 @@ def advance(state, response=None, *, project=None, verify=False, endpoint=None, 
             raise ValueError("식별 정보와 경로를 제외한 공개 검색어 1~3개가 필요합니다.")
         summary, following = " · ".join(queries), "search"
         if deep:
-            origins, terms = response["origins"], response["dataset_queries"]
-            if (not 1 <= len(origins) <= 2 or len(terms) > 3
+            origins, terms = origin_terms(response["origins"], state["question"]), response["dataset_queries"]
+            if (len(terms) > 3
                     or any(not 2 <= len(q.strip()) <= 120 or not q.isprintable()
                            or q.strip().casefold() == state["question"].strip().casefold()
-                           or re.search(r"[@\\/:?]|www\.|\d{8,}", q, re.I) for q in origins + terms)):
+                           or re.search(r"[@\\/:?]|www\.|\d{8,}", q, re.I) for q in terms)):
                 raise ValueError("원논문 검색어 1~2개와 필요한 공개 데이터 검색어만 입력하세요.")
             summary += " / 원논문 " + " · ".join(origins)
             if terms:
@@ -748,6 +772,13 @@ def load(project, question, args, *, endpoint=None):
         base["code_sha256"].update(PRE_CONSTANT_FILES)
     elif state["code_sha256"]["scholar.py"] == PRE_PARAPHRASE_FILES["scholar.py"]:
         base["code_sha256"].update(PRE_PARAPHRASE_FILES)
+    elif state["code_sha256"]["scholar.py"] == PRE_LONG_TITLE:
+        # Before the first accepted response nothing has been searched or computed.
+        # Keep all reserved requests and pin the code that will run the first step.
+        if not verify and not state["steps"] and not state["search_requests"] and state["next"] == "query":
+            state["code_sha256"]["scholar.py"] = base["code_sha256"]["scholar.py"]
+        else:
+            base["code_sha256"]["scholar.py"] = PRE_LONG_TITLE
     elif manifest in PRE_MATH_MANIFESTS | PRE_CLAUDE_MANIFESTS:
         for name in SCRIPTS[:3]:
             base["code_sha256"][name] = state["code_sha256"][name]
@@ -852,7 +883,8 @@ def one_step(project, state, *, endpoint=None, local_inputs=None):
                 try:
                     if key == "search":
                         options = {"paper_limit": state["paper_limit"]} if state["schema_version"] == 3 else {}
-                        records, review = reading.search(query["queries"], query["origins"], **options)
+                        origins = origin_terms(query["origins"], state["question"])
+                        records, review = reading.search(query["queries"], origins, **options)
                         reading.validate(records, review)
                         state.update(sources=records, review_sources=review)
                     elif state["schema_version"] == 3:

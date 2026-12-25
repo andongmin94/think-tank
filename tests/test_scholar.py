@@ -217,6 +217,47 @@ def offline(tmp_path, monkeypatch, capsys):
     return project, answers, calls, cli
 
 
+def test_original_title_keeps_the_full_answer_but_searches_whole_words(offline, monkeypatch):
+    project, answers, calls, cli = offline
+    title = "precision recall " * 6 + "binary classifiers in rare events"
+    assert 120 < len(title) <= 240
+    prefix = title[:121].rpartition(" ")[0]
+    answers["query"]["origins"] = [title]
+    read = study.reading.search
+
+    def search(queries, origins):
+        assert origins == [prefix] and len(prefix) <= 120
+        return read(queries, [title])
+
+    monkeypatch.setattr(study.reading, "search", search)
+    start = cli("start")
+    del start["state_sha256"]
+    start["code_sha256"]["scholar.py"] = study.PRE_LONG_TITLE
+    start["codex_requests"] = 3
+    study.checkpoint(project, start)
+    final = cli("run")
+    assert final["status"] == "completed" and final["codex_requests"] == 3 + len(calls) - 1
+    assert final["code_sha256"]["scholar.py"] == study.digest_file(SCRIPTS / "scholar.py")
+    assert final["steps"][0]["response"]["origins"] == [title]
+    assert prefix in final["steps"][0]["summary"] and title not in final["steps"][0]["summary"]
+    assert cli("verify") == final
+
+
+@pytest.mark.parametrize("suffix", ["@site", ":443", "www.example.org", "/path", "12345678", "\nline", "x"*130])
+def test_original_title_checks_the_whole_input_before_shortening(suffix):
+    with pytest.raises(ValueError):
+        study.origin_terms(["terms " * 22 + suffix], "study question")
+
+
+def test_original_title_search_boundary_and_private_question():
+    text = "a" * 120
+    assert study.origin_terms([text, text + " with results"], "other") == [text, text]
+    with pytest.raises(ValueError):
+        study.origin_terms([text + " with results"], text)
+    with pytest.raises(ValueError):
+        study.origin_terms([text + "x"], "other")
+
+
 def test_complete_track_on_existing_project_and_offline_replay(offline, monkeypatch):
     project, answers, calls, cli = offline
     before = {p: p.read_bytes() for p in project.iterdir()}
