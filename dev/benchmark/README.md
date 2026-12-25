@@ -94,6 +94,17 @@ The 96 two-body and 96 three-body inputs vary the potential, starting range and 
 Several are rescalings of the same physics. Read the counts as a test suite, not
 independent observations. Exclude missing and uncertain references from claims.
 
+## Native column comparison
+
+Build the [optional module](../../references/three-body-convergence.md#optional-native-columns) and run
+`python dev/benchmark/column_speed.py > ../columns.json` from the repository root.
+This uses the check inputs above and up to two adaptive retries. It requires no model.
+The 96 three-body problems run twice, alternating which implementation goes first.
+The script fails on any difference in the serialized calculations, selected bases,
+work counts or verdicts after excluding timing. It runs each of the 96 unchanged
+two-body cases once and charges the same time to both totals. Compare the paired
+CPU and elapsed nanoseconds within this run. The timings cover the solves only.
+
 ## Width retries and basis size in two-electron ions
 
 `python dev/benchmark/ion_check.py` compares one strict run at 120 functions,

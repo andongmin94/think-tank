@@ -24,6 +24,33 @@ python scripts/three_body_convergence.py verify PROJECT
 - **Basis limit.** `--max-basis` is 120 by default, which usually takes seconds, and at most 200.
 - **Seed.** `--seed` is 1 by default and saved. The rule itself compares with the next seed.
 
+## Optional native columns
+
+The ordinary command always uses Python. For repeated three-body calculations, build the optional C extension once. Use your trusted checkout, a standard 64-bit CPython 3.15 environment and an x64 Visual Studio Developer PowerShell at the repository root. Keep strict floating-point evaluation and preserve any module used by a saved study.
+
+```powershell
+$py = '.\.venv-3.15\Scripts\python.exe'
+& $py -c "import sys; print(sys.version, sys.executable)"
+$base = & $py -c "import sys; print(sys.base_prefix)"
+if (Test-Path -LiteralPath scripts\_tt3.pyd) { throw 'Keep the existing module for replay.' }
+New-Item -ItemType Directory -Force -Path tmp | Out-Null
+cl.exe /nologo /O2 /fp:strict /MD /LD /W3 /WX /std:c11 /utf-8 "/I$base\include" /Fotmp\tt3.obj scripts\_tt3.c /link /Brepro "/LIBPATH:$base\libs" /IMPLIB:tmp\tt3.lib /OUT:scripts\_tt3.pyd
+if ($LASTEXITCODE) { throw 'Build failed.' }
+& $py -m pytest -q tests/test_three_body_fast.py
+```
+
+For a new study, replace `three_body_convergence.py` with `three_body_fast.py convergence` in both commands above. Keep the same arguments. The launcher records digests of itself, the C source and the local binary alongside the solver. To compare ranges or follow up, use the same launcher and omit `--bodies 3`.
+
+```sh
+python scripts/three_body_fast.py selection run PROJECT
+python scripts/three_body_fast.py selection verify PROJECT
+python scripts/three_body_fast.py refinement run PROJECT
+python scripts/three_body_fast.py refinement verify PROJECT
+python scripts/three_body_fast.py dissociation PROJECT --refined
+```
+
+Rebuilding with a different compiler may change the binary digest. Use a fresh study to compare a new build. The [offline benchmark](../dev/benchmark/README.md#native-column-comparison) checks the intermediate values as well as the verdicts.
+
 ## Identical particles
 
 Particles with equal masses and equal potentials are treated as identical, and the spatial state is taken as symmetric under their exchange.

@@ -672,6 +672,8 @@ python dev/benchmark/two_body.py --split final --output output/two-body/final.js
 
 세 입자의 전체 각운동량 0 바닥상태를 상관 가우스 기저로 계산하고, 에너지와 세 쌍의 제곱평균제곱근 거리를 따로 판정합니다. 추가 패키지가 필요하지 않습니다. 단위와 폭을 고르는 방법은 [사용 안내](references/three-body-convergence.md)에 있습니다.
 
+반복 계산이 많으면 [선택형 3체 가속 모듈](references/three-body-convergence.md#optional-native-columns)을 직접 빌드할 수 있습니다. 행렬의 한 열을 계산하는 부분만 C로 실행합니다. 가속 연구는 시작부터 재검산까지 같은 모듈을 사용해야 합니다. 아래 기본 명령은 모듈이 있어도 Python으로 계산합니다.
+
 연구 폴더에서는 다음과 같이 실행합니다. 예시는 핵의 질량을 무한대로 둔 헬륨이며 입자 1과 2가 전자, 3이 핵입니다. 결과는 `three-body-convergence.json`에 저장하며 기존 파일은 덮어쓰지 않습니다.
 
 ```sh
@@ -796,6 +798,8 @@ python scripts/refinement.py verify "../헬륨 연구" --bodies 3
 | 조건별 추가 검산 최대 2회 | 530 | 0 | 33 | 13 | 314.9초 |
 
 원래 계산을 재현한 비용을 포함했습니다. 고정 순서보다 옳은 수렴이 많았던 입력은 3개, 적었던 입력은 1개였습니다. 이 차이만으로 다른 문제에도 유리하다고 판단하기 어렵습니다. 추가 검산의 목적은 미해결 값을 줄이는 것입니다. [입력 구성과 재현 방법](dev/benchmark/README.md#following-up-unresolved-quantities)을 참고하세요.
+
+**가속 모듈 대조**에서는 위 192문제의 조건별 추가 검산을 최대 2회까지 다시 실행했습니다. 같은 PC에서 3체 96문제를 두 방식으로 번갈아 실행해 계산 시간 합계가 255.5초에서 144.7초로 줄었습니다(43.4%). 3체의 중간 계산값과 기저 선택, 판정이 모두 일치했습니다. 2체는 같은 측정값을 양쪽에 더했습니다. 이때 192문제 합계는 276.5초와 165.6초입니다. 문헌 검색이나 원고 작성 시간은 제외했습니다. [재현 방법](dev/benchmark/README.md#native-column-comparison)
 
 ## 수렴성 분석과 재검증
 
