@@ -27,6 +27,8 @@ V2_DEPENDENCIES = {
 
 def pin_pre_agent(hashes):
     # Exact hashes before local CLI setup (7963787), independent of current source files.
+    if "_scholar_public.py" in hashes:
+        hashes.update(study.PRE_FOCUS_FILES)
     hashes.pop("_agent_cli.py", None)
     hashes.pop(study.MATH_SCRIPT, None)
     hashes.update({
@@ -41,6 +43,7 @@ def pin_pre_agent(hashes):
 def pin_pre_claude(state):
     """Restore the files of 362bbc3, the last version that could only ask Codex."""
     hashes = state["code_sha256"]
+    hashes.update(study.PRE_FOCUS_FILES)
     hashes.update({
         "scholar.py": "d3e1ebc4685b587d1dfd5327b78f2c2c19b51380ad6873079e6226d30c6052ff",
         "_scholar_math.py": "ea834180d13bd3941ee527b4846f4e29c56198d3d16fb9d2d6c18951b5ae384b",
@@ -217,6 +220,21 @@ def offline(tmp_path, monkeypatch, capsys):
     return project, answers, calls, cli
 
 
+def test_focus_change_preserves_saved_search_and_refuses_mixed_versions(offline):
+    project, _, calls, cli = offline
+    state = cli("run")
+    del state["state_sha256"]
+    state["code_sha256"]["scholar.py"] = study.PRE_FOCUS
+    state["code_sha256"].update(study.PRE_FOCUS_FILES)
+    study.checkpoint(project, state)
+    calls.clear()
+    assert cli("verify")["code_sha256"] == state["code_sha256"]
+    state["code_sha256"]["_scholar_reading.py"] = study.digest_file(SCRIPTS / "_scholar_reading.py")
+    study.checkpoint(project, state)
+    assert "code_sha256" in cli("verify", fail=True)
+    assert not calls
+
+
 def test_original_title_keeps_the_full_answer_but_searches_whole_words(offline, monkeypatch):
     project, answers, calls, cli = offline
     title = "precision recall " * 6 + "binary classifiers in rare events"
@@ -232,12 +250,14 @@ def test_original_title_keeps_the_full_answer_but_searches_whole_words(offline, 
     monkeypatch.setattr(study.reading, "search", search)
     start = cli("start")
     del start["state_sha256"]
+    start["code_sha256"].update(study.PRE_FOCUS_FILES)
     start["code_sha256"]["scholar.py"] = study.PRE_LONG_TITLE
     start["codex_requests"] = 3
     study.checkpoint(project, start)
     final = cli("run")
     assert final["status"] == "completed" and final["codex_requests"] == 3 + len(calls) - 1
     assert final["code_sha256"]["scholar.py"] == study.digest_file(SCRIPTS / "scholar.py")
+    assert all(final["code_sha256"][f] == study.digest_file(SCRIPTS / f) for f in study.PRE_FOCUS_FILES)
     assert final["steps"][0]["response"]["origins"] == [title]
     assert prefix in final["steps"][0]["summary"] and title not in final["steps"][0]["summary"]
     assert cli("verify") == final

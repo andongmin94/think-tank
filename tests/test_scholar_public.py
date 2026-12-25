@@ -30,6 +30,37 @@ def test_approved_destinations_and_query_encoding(monkeypatch):
     assert captured == ["https://api.openalex.org/works?search=public+title+%26+author"]
 
 
+def test_europe_search_bounds_both_wire_size_and_decompressed_size(monkeypatch):
+    import gzip
+    from io import BytesIO
+
+    address = public.EUROPE + "/europepmc/webservices/rest/search"
+    content = b"a" * 128
+    body = gzip.compress(content)
+    headers = {"Content-Encoding": "GZip"}
+
+    class Client:
+        def open(self, request, timeout):
+            assert request.get_header("Accept-encoding") == "gzip"
+            response = BytesIO(body)
+            response.headers = headers
+            return response
+
+    monkeypatch.setattr(public, "build_opener", lambda *handlers: Client())
+    assert public.get(address, limit=128) == content
+    with pytest.raises(ValueError):
+        public.get(address, limit=127)
+    body = gzip.compress(b"ok")
+    with pytest.raises(ValueError):
+        public.get(address, limit=3)
+    body = body[:-1]
+    with pytest.raises(ValueError):
+        public.get(address)
+    headers.clear()
+    body = content
+    assert public.get(address, limit=128) == content
+
+
 def test_response_size_and_public_phrases(monkeypatch):
     from io import BytesIO
 

@@ -1,12 +1,15 @@
 """Shared transport for public scholarly indexes, PMC and open CSV repositories."""
 
 from datetime import datetime, timezone
+import gzip
 import hashlib
 import http.client
+from io import BytesIO
 import json
 import re
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, build_opener
+import zlib
 
 from _scholar_sources import _NoRedirect
 
@@ -48,14 +51,19 @@ def get(url, params=None, *, limit=3_000_000):
     if (dest.scheme != "https" or dest.netloc not in _HOSTS or dest.query or dest.fragment
             or "\\" in url or ".." in dest.path.split("/")):
         raise ValueError("허용된 공개 저장소의 자료 요청만 가능합니다.")
+    # Large Europe PMC result pages contain abstracts and repeated metadata.
+    compress = url == EUROPE + "/europepmc/webservices/rest/search"
     req = Request(url + ("?" + urlencode(params) if params else ""), headers={
         "User-Agent": "ThinkTank/2.0 (https://github.com/andongmin94/think-tank)",
-        "Accept-Encoding": "identity",
+        "Accept-Encoding": "gzip" if compress else "identity",
     })
     try:
         with build_opener(_NoRedirect()).open(req, timeout=15) as response:
             raw = response.read(limit + 1)
-    except (OSError, http.client.HTTPException) as exc:
+            if compress and len(raw) <= limit and response.headers.get("Content-Encoding", "").lower() == "gzip":
+                with gzip.GzipFile(fileobj=BytesIO(raw), mode="rb") as stream:
+                    raw = stream.read(limit + 1)
+    except (OSError, http.client.HTTPException, EOFError, zlib.error) as exc:
         raise ValueError(f"{dest.netloc} 조회 실패 ({getattr(exc, 'code', type(exc).__name__)})") from exc
     if not raw or len(raw) > limit:
         raise ValueError(f"{dest.netloc} 응답이 비었거나 크기 한도를 넘었습니다.")

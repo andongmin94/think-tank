@@ -630,8 +630,9 @@ class _Index:
         return records, review
 
 
-def _focus_phrases(queries):
-    """One compact expression per long query. Prefer phrases repeated across searches."""
+def _focus_phrases(queries, origins=()):
+    """Prefer shared phrases, then words from the requested original papers."""
+    title_words = _words(" ".join(origins))
     spans = []
     for query in queries:
         tokens = re.findall(r"[^\W_]+", query.casefold())
@@ -643,7 +644,8 @@ def _focus_phrases(queries):
                     choices[phrase] = abs(2 * i + 3 - len(tokens))
         spans.append(choices)
     frequency = Counter(p for choices in spans for p in choices)
-    selected = [min(c, key=lambda p, c=c: (-frequency[p], c[p])) for c in spans if c]
+    selected = [min(c, key=lambda p, c=c: (-frequency[p], -len(_words(p) & title_words), c[p]))
+                for c in spans if c]
     existing = {q.casefold() for q in queries}
     return [p for p in dict.fromkeys(selected) if p not in existing]
 
@@ -653,7 +655,7 @@ def search(queries: list[str], origins: list[str], *, paper_limit=None) -> tuple
     queries, origins = public.terms(queries), public.terms(origins, 2)
     if paper_limit is not None and (type(paper_limit) is not int or not 1 <= paper_limit <= 50):
         raise ValueError("전문 수는 1~50편입니다.")
-    focus = _focus_phrases(queries) if paper_limit else []
+    focus = _focus_phrases(queries, origins) if paper_limit else []
     topics = queries + focus
     index = _Index(topics, origins, paper_limit)
     if focus:

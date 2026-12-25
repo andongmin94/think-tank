@@ -32,6 +32,11 @@ DEEP_SCRIPTS = ("_scholar_public.py", "_scholar_reading.py", "_scholar_data.py")
 MATH_SCRIPT = "_scholar_math.py"
 # f78e69d recorded only original-title searches already within the index limit.
 PRE_LONG_TITLE = "ce8ff2dca7df7a270194b4ad34d8e68d53b66bc03f8c139612c79da947f3e2cd"
+PRE_FOCUS = "996b6d2edfce8c74f527470a73846d9a03a347df431da769fb318b6ea30aef18"
+PRE_FOCUS_FILES = {
+    "_scholar_reading.py": "12628adfd626bbd2ee784da3cfcada07afe5e62086b9e64e295d7e31508eb7f1",
+    "_scholar_public.py": "4fcd6b225a22a1bb365913ccc6fd3c8a6c0c9a6ed862723561555f207e2ab7f5",
+}
 # 3afe23a and 48ae4e4 used the same first-error, symbol-only formula policy.
 PRE_CONSTANT_FILES = {
     "scholar.py": "72dbdba21a15145c59563344c1c162e0cde094ccee807afd7edccd49d5c34cf4",
@@ -768,17 +773,17 @@ def load(project, question, args, *, endpoint=None):
     compatible = False
     manifest = digest(state["code_sha256"])
     size = len(base["code_sha256"])
+    # Replay uses the saved search results. Older releases share the previous
+    # index client unless an exact manifest below identifies an earlier one.
+    driver = state["code_sha256"]["scholar.py"]
+    if state["schema_version"] >= 2 and driver != digest_file(Path(__file__)):
+        base["code_sha256"].update(PRE_FOCUS_FILES)
     if state["code_sha256"]["scholar.py"] == PRE_CONSTANT_FILES["scholar.py"]:
         base["code_sha256"].update(PRE_CONSTANT_FILES)
     elif state["code_sha256"]["scholar.py"] == PRE_PARAPHRASE_FILES["scholar.py"]:
         base["code_sha256"].update(PRE_PARAPHRASE_FILES)
-    elif state["code_sha256"]["scholar.py"] == PRE_LONG_TITLE:
-        # Before the first accepted response nothing has been searched or computed.
-        # Keep all reserved requests and pin the code that will run the first step.
-        if not verify and not state["steps"] and not state["search_requests"] and state["next"] == "query":
-            state["code_sha256"]["scholar.py"] = base["code_sha256"]["scholar.py"]
-        else:
-            base["code_sha256"]["scholar.py"] = PRE_LONG_TITLE
+    elif driver in (PRE_LONG_TITLE, PRE_FOCUS):
+        base["code_sha256"]["scholar.py"] = driver
     elif manifest in PRE_MATH_MANIFESTS | PRE_CLAUDE_MANIFESTS:
         for name in SCRIPTS[:3]:
             base["code_sha256"][name] = state["code_sha256"][name]
@@ -815,6 +820,11 @@ def load(project, question, args, *, endpoint=None):
     for key in ("schema_version", "question", "code_sha256", "max_requests"):
         if state[key] != base[key]:
             raise ValueError(f"연구 질문, 도구 버전 또는 예산이 변경되었습니다. {key}")
+    if (not verify and driver in (PRE_LONG_TITLE, PRE_FOCUS) and not state["steps"]
+            and not state["search_requests"] and state["next"] == "query"):
+        # Only before the first accepted answer. Keep all previously charged attempts.
+        for name in ("scholar.py", *PRE_FOCUS_FILES):
+            state["code_sha256"][name] = base["code_sha256"][name] = digest_file(Path(__file__).with_name(name))
     if not verify:
         if state["schema_version"] >= 2:
             if not args.allow_full_text or args.allow_data != state["allow_data"]:

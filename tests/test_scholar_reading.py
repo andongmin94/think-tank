@@ -297,6 +297,16 @@ def test_arxiv_checks_version_and_license_and_never_fetches_links(monkeypatch):
     assert len(requests) == 1
 
 
+def test_compact_phrases_prefer_original_title_terms_over_an_ambiguous_middle():
+    queries = ["binary classification prevalence shift fixed sensitivity specificity"]
+    origins = ["precision and recall for binary classifiers"]
+    assert reading._focus_phrases(queries, origins) == ["binary classification prevalence"]
+    assert reading._focus_phrases(queries, ["other topic"]) == ["prevalence shift fixed"]
+    repeated = ["forest cover classification scale sensor seasonal elevation",
+                "imagery calibration satellite data forest cover classification"]
+    assert reading._focus_phrases(repeated, ["scale sensor seasonal"]) == ["forest cover classification"]
+
+
 def test_batched_long_search_also_uses_compact_phrases_with_body_checks(monkeypatch):
     phrases = ["terrain forest cover classification cartography transfer",
                "elevation gradient forest cover classification satellite survey",

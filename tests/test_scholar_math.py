@@ -230,6 +230,7 @@ def test_prior_formula_rules_replay_only_the_first_rejection(typeset):
     state = cli("start")
     del state["state_sha256"]
     state["code_sha256"].update(study.PRE_CONSTANT_FILES)
+    state["code_sha256"].update(study.PRE_FOCUS_FILES)
     study.checkpoint(project, state)
     answers["revise"] = {**answers["revise"], "abstract": "Use $2021$ and $K=2021$."}
     result = cli("run")
