@@ -229,6 +229,7 @@ def test_focus_change_preserves_saved_search_and_refuses_mixed_versions(offline)
     state = cli("run")
     del state["state_sha256"]
     state["code_sha256"]["scholar.py"] = study.PRE_FOCUS
+    state["code_sha256"]["_scholar_model.py"] = study.PRE_CLASSIFY_MODEL
     state["code_sha256"].update(study.PRE_FOCUS_FILES)
     study.checkpoint(project, state)
     calls.clear()
@@ -256,6 +257,7 @@ def test_original_title_keeps_the_full_answer_but_searches_whole_words(offline, 
     del start["state_sha256"]
     start["code_sha256"].update(study.PRE_FOCUS_FILES)
     start["code_sha256"]["scholar.py"] = study.PRE_LONG_TITLE
+    start["code_sha256"]["_scholar_model.py"] = study.PRE_CLASSIFY_MODEL
     start["codex_requests"] = 3
     study.checkpoint(project, start)
     final = cli("run")
@@ -1237,6 +1239,7 @@ def test_pre_matrix_replay_rejects_mixed_sql_versions(offline, monkeypatch):
     state = cli("step", *flags)
     del state["state_sha256"]
     state["code_sha256"].update({"scholar.py": study.PRE_MATRIX, "_scholar_large.py": study.PRE_MATRIX_SQL})
+    state["code_sha256"]["_scholar_model.py"] = study.PRE_CLASSIFY_MODEL
     study.checkpoint(project, state)
     answers["design"]["method"] = "Describe a binary confusion matrix and measure the mean."
     final = cli("run", *flags)

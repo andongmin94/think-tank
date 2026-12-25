@@ -264,6 +264,10 @@ with the supplied columns, measurements and access limits. Flag gaps instead of 
 
 def validate(stage: str, response: dict, *, deep=False, batched=False, local=False) -> None:
     """Validate the local copy too, including responses supplied for an offline replay."""
+    validate_response(response, _schema(stage, deep, batched and local), batched=batched)
+
+
+def validate_response(response, schema, *, batched=False):
     def check(value, spec):
         if spec["type"] == "object":
             if not isinstance(value, dict) or value.keys() != spec["properties"].keys():
@@ -280,7 +284,7 @@ def validate(stage: str, response: dict, *, deep=False, batched=False, local=Fal
         elif (not isinstance(value, str) or not value.strip() or len(value) > 16000
               or ("enum" in spec and value not in spec["enum"])):
             raise ValueError("연구 응답에 비어 있거나 허용되지 않은 값이 있습니다.")
-    check(response, _schema(stage, deep, batched and local))
+    check(response, schema)
 
 
 def ask(stage: str, context: dict, project: Path, agent: str = "codex") -> dict:
@@ -373,10 +377,15 @@ and verbatim passages. The renderer adds the source ID and location.""")
     elif math and stage in ("design", "review"):
         instructions.append(FORMULA_DESIGN if stage == "design" else FORMULA_REVIEW)
     prompt = "\n\n".join(instructions) + "\n\nDATA\n" + json.dumps(context, ensure_ascii=False, allow_nan=False)
+    return request(prompt, schema, project, agent=agent, batched=batched)
+
+
+def request(prompt, schema, project, *, agent="codex", batched=False):
+    """Use the same stateless transport and schema checks for each research workflow."""
     limit = 131072 if batched else 65536
     if agent == "claude":
         response = ask_claude(prompt, schema, limit=limit, project=project)
-        validate(stage, response, deep=deep, batched=batched, local=local)
+        validate_response(response, schema, batched=batched)
         return response
     executable = _executable(project).resolve()
     if executable.is_relative_to(project.resolve()):
@@ -413,5 +422,5 @@ and verbatim passages. The renderer adds the source ID and location.""")
             response = json.loads(output.read_text(encoding="utf-8-sig"))
         except (ValueError, RecursionError) as exc:
             raise ValueError("Codex 응답이 올바른 JSON이 아닙니다.") from exc
-        validate(stage, response, deep=deep, batched=batched, local=local)
+        validate_response(response, schema, batched=batched)
         return response

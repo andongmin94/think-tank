@@ -218,6 +218,42 @@ Windows에서 [UCI Covertype](https://archive.ics.uci.edu/dataset/31/covertype)�
 
 별도 로컬 검사에서 2 GiB(2,147,483,648바이트) 합성 CSV 1천만 행·3열의 전체 행 수, 결측 제외 건수, 식별자 합계, 텍스트 길이 합계를 두 SQL과 미리 계산한 값으로 대조했습니다. Windows, Python 3.15.3, SQLite 3.55.0에서 생성과 열 검사에 167초, 적재와 검산에 227초가 걸렸고 Python 프로세스의 최대 작업 집합은 65.65 MiB였습니다. 네트워크와 모델 호출을 제외한 단일 실행 결과입니다. 열 수는 별도 표로 256번째 열의 집계 성공과 257열의 입력 거절을 확인했습니다.
 
+### 이진 분류 결과가 집단마다 다른지 조사하기
+
+완료된 v3 공개 CSV 연구를 바탕으로 수치 기준에 따라 두 집단의 양성 비율을 비교할 수 있습니다. 이 기능은 기존 연구를 그대로 두고 새 폴더를 만듭니다. Python 실험이나 DDP로 만든 연구는 지원하지 않습니다. 분석과 검산에는 SciPy가 필요합니다.
+
+1. CSV의 전체 행을 Python과 SQLite로 각각 집계합니다. 집단별 건수와 점수 종류 수를 먼저 확인합니다.
+2. AI가 잠정 가설을 비판하고 다른 설명, 반증 조건, 첫 추가 실험을 정합니다.
+3. 주 기준값과 다른 기준값에서 각각 두 집단의 양성 비율 차이를 구합니다. 기준값과 같은 관측치는 높은 쪽입니다.
+4. 각 차이에 Newcombe 95% 구간을 붙이고 전체 격자의 Fisher 검정은 Holm 방식으로 보정합니다. 주 기준에서 집단 간 오즈비의 차이는 별도로 검사합니다.
+5. 기존 연구에서 확인한 구절과 새 서지·초록을 대조합니다. 제목만 있는 자료와 검색 실패는 구분합니다.
+6. AI가 초안을 검토하고 첫 실험과 다른 추가 실험을 고릅니다. 선택지는 점수 순위 비교, 한 집단씩 제외, 지정한 하위 집단 재분석입니다. 그 결과로 한 차례 수정하고 앞선 판정을 가린 채 수정 원고를 심사합니다.
+
+아래 예의 열 이름과 값은 실제 CSV에 맞춰 바꾸고 UTF-8 `plan.json`으로 저장하세요. 집단은 2~24개, 오름차순 기준값은 2~12개입니다. 분석 열에 결측이나 지정하지 않은 집단·결과가 있으면 중단합니다. 하위 집단이 없으면 `stratum`에 `null`을 사용하세요.
+
+```json
+{
+  "group": "period", "groups": ["early", "middle", "late"],
+  "score": "count", "outcome": "purchased", "positive": "yes", "negative": "no",
+  "primary": 10, "thresholds": [5, 10, 15],
+  "question": "How does the purchase rate gap vary across observed periods?",
+  "hypothesis": "Higher counts accompany a higher purchase rate in each period.",
+  "queries": ["online purchase browsing depth conversion"],
+  "stratum": {"column": "visitor", "value": "returning"}
+}
+```
+
+```sh
+python scripts/scholar.py classify start PROJECT OUTPUT --plan plan.json --allow-search --max-requests 8 --compare late early middle --other-level new
+python scripts/scholar.py classify run PROJECT OUTPUT --allow-codex
+python scripts/scholar.py classify verify PROJECT OUTPUT
+```
+
+- `start`는 확인한 공개 검색어만 Crossref와 OpenAlex에 보냅니다. 검색어는 최대 3개입니다. 색인별·검색어별로 중복을 제외하고 초록이 있는 문헌을 우선해 최대 4편을 저장합니다. 새로 얻은 문헌이 없으면 중단합니다.
+- `run`은 로그인된 Codex CLI에 계획, 자료 설명, 기존 연구의 문헌 근거, 새 공개 서지·초록, 이번 집계·원고·심사를 보냅니다. 원본 행은 보내지 않습니다. 기본 6단계이며 실패를 포함한 총 요청 상한은 시작할 때 6~10회로 정합니다. 원고의 숫자 형식 오류는 해당 단계에서 한 번 자동 교정합니다. 재개하려면 남은 사용 동의를 확인하고 같은 `run` 명령을 쓰세요.
+- 선택 사항인 `--compare`는 첫 집단과 나머지 집단의 비율 차이 및 AUC를 직접 비교합니다. `--other-level`을 함께 쓰면 하위 집단 두 종류의 구성비를 동일하게 맞춰 비교합니다. 시작할 때 지정하면 수정과 심사에 반영합니다. 지정하지 않은 연구는 심사가 끝난 뒤 `python scripts/scholar.py classify supplement PROJECT OUTPUT --compare late early middle --other-level new`로 한 번 보완할 수 있습니다. 이때는 별도 `supplement.md`만 추가하고 심사받은 원고와 판정을 유지합니다.
+- `verify`는 외부 호출 없이 원본 연구와 CSV, `study.json`의 계산 및 단계 순서, 영문 `paper.md`, 한국어 `review.md`와 추가 표를 대조합니다. 검산 성공은 계산과 저장된 기록의 일치를 뜻합니다. 가설 선택에 사용한 자료를 다시 분석한 결과는 탐색적입니다. 같은 AI의 별도 호출은 사람의 독립 심사를 대체할 수 없습니다.
+
 ### Windows에서 Python 실험과 GPU 학습 선택하기
 
 Windows x64의 v3 연구에서 `--python-experiment cpu` 또는 `--python-experiment cuda`로 **생성된 Python 코드의 로컬 실행**을 허용할 수 있습니다. 실험은 네트워크 권한을 주지 않은 AppContainer와 Job Object 안에서 실행합니다.

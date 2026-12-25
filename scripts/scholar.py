@@ -30,6 +30,9 @@ SCRIPTS = ("scholar.py", "_scholar_evidence.py", "_scholar_model.py", "_scholar_
 DEEP_SCRIPTS = ("_scholar_public.py", "_scholar_reading.py", "_scholar_data.py")
 # Studies that recorded this file keep paragraphs and formulas. All others keep their original manuscript rules.
 MATH_SCRIPT = "_scholar_math.py"
+# d4d638c used the same model protocol before classification follow-ups shared its transport.
+PRE_CLASSIFY = "8a31c1d8c141c0aeec3b4e2b02fe466a676a52173f28105fe80efaf9422d8dd9"
+PRE_CLASSIFY_MODEL = "5a099ac54f5375f98f28fadc576dbfe1a4fb92f0df45338c6b37472a2cfe20ef"
 # ac38971 and earlier checked SQL metrics without a separate confusion-matrix audit.
 PRE_MATRIX = "37e4f28f3602bc160bd25f9241dde3d5a8010fd8ddfc582e4f5060d02838242c"
 PRE_MATRIX_SQL = "ec6f09cb6e228ea95663f1d4540944116b0a77f2e8fcda025e4d6fd6db48e94c"
@@ -783,16 +786,17 @@ def load(project, question, args, *, endpoint=None):
     # index client unless an exact manifest below identifies an earlier one.
     driver = state["code_sha256"]["scholar.py"]
     if state["schema_version"] >= 2 and driver != digest_file(Path(__file__)):
-        if batched:
+        if batched and driver != PRE_CLASSIFY:
             base["code_sha256"]["_scholar_large.py"] = PRE_MATRIX_SQL
-        if driver != PRE_MATRIX:
+        if driver not in (PRE_MATRIX, PRE_CLASSIFY):
             base["code_sha256"].update(PRE_FOCUS_FILES)
     if state["code_sha256"]["scholar.py"] == PRE_CONSTANT_FILES["scholar.py"]:
         base["code_sha256"].update(PRE_CONSTANT_FILES)
     elif state["code_sha256"]["scholar.py"] == PRE_PARAPHRASE_FILES["scholar.py"]:
         base["code_sha256"].update(PRE_PARAPHRASE_FILES)
-    elif driver in (PRE_LONG_TITLE, PRE_FOCUS, PRE_MATRIX):
+    elif driver in (PRE_LONG_TITLE, PRE_FOCUS, PRE_MATRIX, PRE_CLASSIFY):
         base["code_sha256"]["scholar.py"] = driver
+        base["code_sha256"]["_scholar_model.py"] = PRE_CLASSIFY_MODEL
     elif manifest in PRE_MATH_MANIFESTS | PRE_CLAUDE_MANIFESTS:
         for name in SCRIPTS[:3]:
             base["code_sha256"][name] = state["code_sha256"][name]
@@ -832,7 +836,7 @@ def load(project, question, args, *, endpoint=None):
     if (not verify and driver in (PRE_LONG_TITLE, PRE_FOCUS, PRE_MATRIX) and not state["steps"]
             and not state["search_requests"] and state["next"] == "query"):
         # Only before the first accepted answer. Keep all previously charged attempts.
-        for name in ("scholar.py", "_scholar_large.py", *PRE_FOCUS_FILES):
+        for name in ("scholar.py", "_scholar_model.py", "_scholar_large.py", *PRE_FOCUS_FILES):
             if name not in base["code_sha256"]:
                 continue
             state["code_sha256"][name] = base["code_sha256"][name] = digest_file(Path(__file__).with_name(name))
@@ -993,7 +997,12 @@ class Parser(argparse.ArgumentParser):
 
 
 def main(argv=None):
-    parser = Parser(description=__doc__, allow_abbrev=False)
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "classify":
+        import classification
+        return classification.main(argv[1:])
+    parser = Parser(description=__doc__, allow_abbrev=False,
+                    epilog="For subgroup analysis of a saved CSV use scholar.py classify --help.")
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("start", "step", "run", "verify"):
         cmd = commands.add_parser(name, allow_abbrev=False)

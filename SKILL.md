@@ -46,6 +46,19 @@ python scripts/scholar.py verify PROJECT
 - Read `scholar.json`, `scholar/results.json` when available, and the verification result. For `inconclusive` or `budget_exhausted`, report the reason and missing evidence. For `completed`, deliver `scholar/paper.md`, `scholar/references.bib` and the two checked implementations with the decisive values, assumptions and remaining limitations. Automated review and replay cannot establish scientific validity, full-text support or human approval. Keep the checked artifacts intact. Apply the manuscript guidance below for a requested venue-specific revision.
 - New studies keep paragraphs in `paper.md` and accept LaTeX formulas between single dollar signs. Formula numbers must come from the registered design, and a symbol may equal a bare number only as the design states it. Measurements appear only through registered metrics outside formulas. The checker cannot judge whether a formula built from design numbers is true, whether an inequality matches the results, or whether a number spelled in words is supported. Check these yourself before delivery. Studies started with `5d7540e` or earlier resume and verify with their original single-block, formula-free manuscripts.
 
+### Compare a binary rule across groups
+
+For a completed v3 public CSV study with a numeric score, a binary outcome and disjoint groups, use
+[`scholar.py classify`](README.md#이진-분류-결과가-집단마다-다른지-조사하기) with SciPy and a separate output directory.
+Confirm permission for public keyword searches and the bounded signed-in Codex requests separately.
+Use an explicit plan with the observed groups, cutoffs, question, provisional hypothesis, queries and optional stratum.
+Record any earlier inspection of these data. Include `--compare REFERENCE GROUP ...` at start for direct
+intervals in the revision. An optional `--other-level` standardizes the two levels to their pooled mix.
+Keep the row data local. Send only the public plan and description, verified excerpts and notes, indexed
+metadata and abstracts, aggregate results, draft and critique. Keep adverse assessments. A later offline
+`supplement` leaves the assessed manuscript and verdict intact. Use `classify verify PROJECT OUTPUT`
+before delivery. Report the assessment separately from replay and identify unreviewed additions.
+
 ### Larger studies
 
 - On a new study, `--paper-limit N` selects v3 with a cap of 1–50 complete papers. Explain the maximum of N+10 Codex requests (up to 60) and the transfer scope before approval. Use the same scope on resume. Without this option the v2 limits above apply.
