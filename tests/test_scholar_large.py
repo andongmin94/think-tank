@@ -63,6 +63,58 @@ def evaluate(tmp_path, table, sql, other, *keys):
     return large.compare(plan, [], {"code": sql}, {"code": other}, table, tmp_path)
 
 
+def test_sum_count_swap_does_not_qualify_even_without_matrix_design(tmp_path, monkeypatch):
+    install(monkeypatch, b"v\n0\n1\n1\n0\n1\n", 5)
+    table = large.search(["Measurements"], tmp_path)
+    first = "SELECT sum(CASE WHEN v=1 THEN 1 ELSE 0 END) AS n FROM observations"
+    second = "SELECT count(CASE WHEN v=1 THEN 1 END) AS n FROM observations"
+    assert "GROUP BY" in evaluate(tmp_path, table, first, second, "n")["errors"]["replicate"]
+    grouped = "WITH t AS (SELECT v,count(*) k FROM observations GROUP BY v) SELECT sum(v*k) n FROM t"
+    assert evaluate(tmp_path, table, first, grouped, "n")["passed"]
+    # Older records retain their original opcode comparison.
+    result = large.compare({"kind": "dataset", "metrics": [{"key": "n"}]}, [], {"code": first},
+                           {"code": second}, table, tmp_path, legacy=True)
+    assert result["passed"] and "counts" not in result
+
+
+def test_matrix_checks_actual_grouping_and_integer_cells(tmp_path, monkeypatch):
+    install(monkeypatch, b"v\n0\n2\n1\n3\nMISSING\n-1\n3\n0\n", 8)
+    table = large.search(["Measurements"], tmp_path)
+    plan = {"kind": "dataset", "method": "Compare the binary confusion matrix.", "metrics": [{"key": "n"}]}
+    direct = """SELECT count(CASE WHEN v>=0 THEN 1 END) AS n,
+        sum(v=3) __tp1, sum(v=1) __fp1, sum(v=2) __fn1, sum(v=0) __tn1,
+        sum(v IS NULL) __missing_v, sum(v<0) __invalid_v, sum(v IS NULL OR v<0) __excluded
+        FROM observations"""
+    grouped = """WITH cells AS (
+        SELECT v>=2 AS actual, v%2 AS predicted, count(*) k
+        FROM observations WHERE v>=0 GROUP BY 1,2),
+        audit AS (SELECT sum(v IS NULL) m,sum(v<0) i FROM observations)
+        SELECT sum(k) n, sum(k*actual*predicted) __tp1, sum(k*(1-actual)*predicted) __fp1,
+        sum(k*actual*(1-predicted)) __fn1, sum(k*(1-actual)*(1-predicted)) __tn1,
+        m __missing_v, i __invalid_v, m+i __excluded FROM cells CROSS JOIN audit"""
+
+    def check(sql):
+        return large.compare(plan, [], {"code": direct}, {"code": sql}, table, tmp_path)
+
+    result = check(grouped)
+    assert result["passed"] and result["values"]["replicate"] == {"n": 6}
+    assert result["counts"]["experiment"] == result["counts"]["replicate"] == {
+        "__tp1": 2, "__fp1": 1, "__fn1": 1, "__tn1": 2, "__excluded": 2, "__missing_v": 1, "__invalid_v": 1}
+    fake = direct.replace("count(CASE WHEN v>=0 THEN 1 END)", "sum(CASE WHEN v>=0 THEN 1 ELSE 0 END)")
+    for sql in (fake + " /* GROUP BY truth, prediction */",
+                "WITH unused AS (SELECT count(*) FROM observations GROUP BY v,v%2) " + fake,
+                grouped.replace("GROUP BY 1,2", "GROUP BY v")):
+        assert "GROUP BY" in check(sql)["errors"]["replicate"]
+    # Matching metrics and even matching totals do not establish equal cell counts.
+    moved = grouped.replace(") __tp1", ")-1 __tp1").replace(") __fp1", ")+1 __fp1")
+    assert "건수가 다릅니다" in check(moved)["errors"]["replicate"]
+    for broken in ("m+i+1 __excluded", "1.0*(m+i) __excluded", "2 __excluded"):
+        assert not check(grouped.replace("m+i __excluded", broken))["passed"]
+    assert not check(grouped.replace("m __missing_v", "0 __missing_v"))["passed"]
+    assert not check(grouped.replace("i __invalid_v", "i __invalid_other"))["passed"]
+    assert "experiment" in large.compare(plan, [], {"code": grouped}, {"code": direct}, table, tmp_path)["errors"]
+
+
 def test_wide_complete_download_and_repeatable_sql(tmp_path, monkeypatch):
     count = 12_345
     header = ['"a""b"', "code", "class", "description"] + [f"col{i}" for i in range(51)]

@@ -35,7 +35,40 @@ recursive queries, joins between individual observations or external tables. No 
 Use CASE WHEN, CAST and arithmetic as needed. Force real division with 1.0, guard zero denominators.
 Permitted functions: """ + ", ".join(_FUNCTIONS) + """. Derive each metric from observations. Prefer direct
 conditional aggregates for the primary and a distinct algebraic or grouped calculation for replication.
-Both implementations must agree before presentation rounding. A smaller subset must change each metric."""
+For a binary confusion matrix design, explicitly name the confusion matrix and its TP, FP, FN and TN
+in the method. Define disjoint groups in metric order and state the required input columns.
+The runner verifies the full row count and hashes separately. Do not gate results on a fixed row count
+or full-data totals. The same SQL must also return one row on smaller subsets. On repair, retain the
+assigned strategy and fix the failing condition. Each metric must vary on at least one subset.
+Both implementations must agree before rounding."""
+
+
+def binary_matrix(plan):
+    """Apply the cell-count contract to designs that specify a binary confusion matrix."""
+    method = plan.get("method", "")
+    return bool(re.search(r"confusion[\s-]+matri(?:x|ces)\b|혼동\s*행렬", method, re.I)
+                and (re.search(r"\bbinary\b|이진|이항", method, re.I)
+                     or {"tp", "fp", "fn", "tn"} <= set(re.findall(r"\b\w+\b", method.lower()))))
+
+
+def guide(role, plan):
+    if not plan or not binary_matrix(plan):
+        return GUIDE
+    strategy = (
+        "Primary: use direct conditional aggregates on input rows without GROUP BY. Derive cells "
+        "from the group total, actual positives, predicted positives and true positives."
+        if role == "experiment" else
+        "Verifier: first GROUP BY the group (if multiple), actual label and predicted label as separate "
+        "keys, with COUNT(*) per cell. Compute every metric from those frequencies. Preserve this GROUP BY "
+        "on repair. Never substitute direct conditional counts over observations, even with another function."
+    )
+    return GUIDE + "\n" + strategy + """
+In the SAME single result row, also return these exact integer audit columns, separate from the metrics:
+__excluded (distinct input rows excluded, counted once each), __tp1, __fp1, __fn1, __tn1 for the first
+group in registered metric order, __tp2, __fp2, __fn2, __tn2 for the second if present, and so on.
+Count each retained row once. Use zero for absent cells. For each required source column X, also return
+"__missing_X" and "__invalid_X" with X replaced by the exact column name. Count NULLs and invalid non-NULLs
+separately over all input rows before filtering. No other columns. Keep all audit outputs on subsets."""
 
 
 def _path(project):
@@ -254,7 +287,50 @@ def _authorize(action, table, arg, database, source):
     return sqlite3.SQLITE_DENY
 
 
-def _run(db, code, keys, n, *, probe=False):
+def _direct_counts(ops):
+    # SUM(CASE ... THEN 1 ELSE 0 END) and COUNT(CASE ... THEN 1 END) compile
+    # to the same indicator calculation except for the last Integer/Null.
+    steps = [i for i, op in enumerate(ops) if op[1] == "AggStep"]
+    if (any(op[1] == "Compare" for op in ops)
+            or any(ops[i][5] not in {"sum(1)", "total(1)", "count(1)", "count(0)"} for i in steps)):
+        return False
+    return any(ops[i-3][1:3] == ("Integer", 1) and ops[i-2][1] == "Goto"
+               and ops[i-1][1:3] in (("Integer", 0), ("Null", 0)) for i in steps if i >= 3)
+
+
+def _matrix_strategy(db, code, ops, role):
+    # The scratch table has no indexes. Inspect the compiled query, not comments or an unused CTE.
+    grouped = any(row[3].endswith(" FOR GROUP BY") for row in db.execute("EXPLAIN QUERY PLAN " + code))
+    if role == "experiment":
+        if grouped:
+            raise ValueError("첫 SQL은 GROUP BY 없이 원본 행을 조건별로 직접 집계하세요.")
+        return 0
+    width = max((row[4] for row in ops if row[1] == "Compare"), default=0)
+    if not grouped or width < 2 or not any(row[1] == "AggStep" and row[5] == "count(0)" for row in ops):
+        raise ValueError("검산 SQL은 실제·예측 값을 별도 열로 GROUP BY 하고 COUNT(*)로 센 혼동행렬을 사용하세요.")
+    return width
+
+
+def _matrix_counts(counts, table, n, *, probe):
+    if any(type(v) is not int or not 0 <= v <= n for v in counts.values()):
+        raise ValueError("혼동행렬과 제외·결측·무효 건수는 음수가 아닌 정수여야 합니다.")
+    groups = sum(k.startswith("__tp") for k in counts)
+    cells = {f"__{cell}{i}" for i in range(1, groups + 1) for cell in ("tp", "fp", "fn", "tn")}
+    cols = [c for c in table["columns"] if "__missing_" + c in counts]
+    quality = {prefix + c for c in cols for prefix in ("__missing_", "__invalid_")}
+    if not groups or not cols or counts.keys() != cells | quality | {"__excluded"}:
+        raise ValueError("집단별 혼동행렬 네 칸과 제외 건수, 각 입력 열의 결측·무효 건수를 모두 반환하세요.")
+    excluded = counts["__excluded"]
+    if sum(counts[k] for k in cells) + excluded != n:
+        raise ValueError("혼동행렬과 제외 건수의 합이 입력 행 수와 다릅니다. 부분 표에서도 직접 세세요.")
+    for col in cols:
+        missing = counts["__missing_" + col]
+        if (missing + counts["__invalid_" + col] > excluded
+                or (not probe and missing != table["missing_values"][col])):
+            raise ValueError("열별 결측·무효 건수를 제외 전 자료와 대조하세요.")
+
+
+def _run(db, code, keys, n, *, probe=False, matrix=None):
     if not re.match(r"\s*(SELECT|WITH)\b", code, re.I) or len(code) > 16_000:
         raise ValueError("하나의 SQLite SELECT 또는 WITH 집계 쿼리가 필요합니다.")
     budget = max(200, min(n // 20, 200_000))
@@ -269,16 +345,21 @@ def _run(db, code, keys, n, *, probe=False):
     db.set_progress_handler(tick, 10_000)
     try:
         # Ignore formatting, comments and alias changes when comparing the two plans.
-        shape = tuple(op[1] for op in db.execute("EXPLAIN " + code)) if not probe else None
+        ops = list(db.execute("EXPLAIN " + code)) if not probe else []
+        shape = tuple(op[1] for op in ops)
+        width = _matrix_strategy(db, code, ops, matrix) if matrix and not probe else 0
         result = db.execute(code)
         fields = [item[0] for item in result.description]
         records = result.fetchmany(2)
-        if len(records) != 1 or len(fields) != len(keys) or set(fields) != set(keys):
+        metrics = [f for f in fields if not (matrix and f.startswith("__"))]
+        if len(records) != 1 or len(fields) != len(set(fields)) or set(metrics) != set(keys):
             raise ValueError("등록한 지표 이름과 정확히 일치하는 한 행만 반환하세요.")
         values = dict(zip(fields, records[0], strict=True))
+        if width == 2 and "__tp2" in values:
+            raise ValueError("검산 SQL은 집단·실제·예측 세 열을 함께 GROUP BY 하세요.")
         if not probe and any(type(v) not in (int, float) or not math.isfinite(v) for v in values.values()):
             raise ValueError("모든 지표에 유한한 숫자가 필요합니다. NULL과 분모를 확인하세요.")
-        return values, shape
+        return values, shape, _direct_counts(ops)
     except (sqlite3.Error, MemoryError, OverflowError) as exc:
         reason = str(exc).split(":", 1)[0]
         if reason not in {"no such column", "no such function", "no such table", "ambiguous column name",
@@ -291,30 +372,38 @@ def _run(db, code, keys, n, *, probe=False):
         db.execute("PRAGMA query_only=OFF")
 
 
-def _calculate(db, code, keys, table):
+def _calculate(db, code, keys, table, *, matrix=None):
     n = table["row_count"]
-    values, shape = _run(db, code, keys, n)
-    if _run(db, code, keys, n)[0] != values:
+    values, shape, direct = _run(db, code, keys, n, matrix=matrix)
+    if _run(db, code, keys, n, matrix=matrix)[0] != values:
         raise ValueError("같은 표 전체를 두 번 계산한 결과가 다릅니다.")
+    if matrix:
+        _matrix_counts({k: v for k, v in values.items() if k not in keys}, table, n, probe=False)
     # A temporary view shadows the table only during dependence checks.
     id_column = next(c for c in ("rowid", "_rowid_", "oid")
                      if c not in {k.casefold() for k in table["columns"]})
     unchanged = set(keys)
-    for subset in ("% 2 = 0", f"<= {max(1, n // 3)}", f"> {n - max(1, n // 5)}"):
+    first, last = max(1, n // 3), max(1, n // 5)
+    for subset, size in (("% 2 = 0", n // 2), (f"<= {first}", first), (f"> {n - last}", last)):
         if n < 2:
             break
         db.execute(f"CREATE TEMP VIEW observations AS SELECT * FROM main.observations WHERE {id_column} {subset}")
         try:
-            sample, _ = _run(db, code, keys, n, probe=True)
+            sample = _run(db, code, keys, n, probe=True, matrix=matrix)[0]
+            if matrix:
+                _matrix_counts({k: v for k, v in sample.items() if k not in keys}, table, size, probe=True)
             unchanged = {k for k in unchanged if sample[k] is None or sample[k] == values[k]}
         finally:
             db.execute("DROP VIEW temp.observations")
         if not unchanged:
-            return values, shape
+            return values, shape, direct
+    if matrix:
+        raise ValueError("부분 표에서 지표가 모두 NULL이거나 변하지 않습니다. 전체 행 수 고정 조건을 빼고 집계 방식은 유지하세요. "
+                         + ", ".join(sorted(unchanged)))
     raise ValueError("부분집합에서도 입력 의존성을 확인하지 못한 지표입니다. " + ", ".join(sorted(unchanged)))
 
 
-def compare(plan, records, primary, replica, dataset, project):
+def compare(plan, records, primary, replica, dataset, project, *, legacy=False):
     """Repeat each query and compare the metrics on one complete, verified snapshot."""
     from _scholar_evidence import TOLERANCE
 
@@ -322,7 +411,9 @@ def compare(plan, records, primary, replica, dataset, project):
         raise ValueError("공개 데이터 분석 설계가 필요합니다.")
     validate(dataset, project, verify=True)
     keys = [metric["key"] for metric in plan["metrics"]]
-    results, errors, hashes, shapes = {}, {}, {}, {}
+    matrix = not legacy and binary_matrix(plan)
+    audits = {}
+    results, errors, hashes, shapes, direct = {}, {}, {}, {}, {}
     with closing(sqlite3.connect("", cached_statements=0)) as db:
         try:
             _load(db, _path(project), dataset)
@@ -332,15 +423,25 @@ def compare(plan, records, primary, replica, dataset, project):
             code = item["code"]
             hashes[name] = hashlib.sha256(code.encode()).hexdigest()
             try:
-                results[name], shapes[name] = _calculate(db, code, keys, dataset)
+                values, shapes[name], direct[name] = _calculate(db, code, keys, dataset, matrix=name if matrix else None)
+                results[name] = {k: v for k, v in values.items() if k in keys}
+                if matrix:
+                    audits[name] = {k: v for k, v in values.items() if k not in keys}
             except ValueError as exc:
                 errors[name] = str(exc)[:400]
     if not errors and shapes["experiment"] == shapes["replicate"]:
         errors["replicate"] = "두 SQL의 연산 구조가 같습니다. 별도의 집계 방식으로 검산하세요."
+    elif not errors and not legacy and all(direct.values()):
+        errors["replicate"] = "두 SQL 모두 조건을 직접 세고 있습니다. 함수만 바꾸지 말고 GROUP BY로 묶은 건수에서 계산하세요."
+    if not errors and matrix and audits["experiment"] != audits["replicate"]:
+        errors["experiment"] = errors["replicate"] = "혼동행렬 또는 제외·결측·무효 건수가 다릅니다. 집단 순서와 분류 기준을 확인하세요."
     if not errors:
         for key in keys:
             a, b = results["experiment"][key], results["replicate"][key]
             if not (a == b if type(a) is type(b) is int else math.isclose(a, b, **TOLERANCE)):
                 errors["experiment"] = errors["replicate"] = f"{key} 불일치. 집계 대상·결측 처리와 계산을 재검토하세요."
                 break
-    return {"passed": not errors, "code_sha256": hashes, "values": results, "errors": errors}
+    result = {"passed": not errors, "code_sha256": hashes, "values": results, "errors": errors}
+    if matrix:
+        result["counts"] = audits
+    return result

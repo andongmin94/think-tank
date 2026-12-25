@@ -27,6 +27,8 @@ V2_DEPENDENCIES = {
 
 def pin_pre_agent(hashes):
     # Exact hashes before local CLI setup (7963787), independent of current source files.
+    if "_scholar_large.py" in hashes:
+        hashes["_scholar_large.py"] = study.PRE_MATRIX_SQL
     if "_scholar_public.py" in hashes:
         hashes.update(study.PRE_FOCUS_FILES)
     hashes.pop("_agent_cli.py", None)
@@ -44,6 +46,8 @@ def pin_pre_claude(state):
     """Restore the files of 362bbc3, the last version that could only ask Codex."""
     hashes = state["code_sha256"]
     hashes.update(study.PRE_FOCUS_FILES)
+    if "_scholar_large.py" in hashes:
+        hashes["_scholar_large.py"] = study.PRE_MATRIX_SQL
     hashes.update({
         "scholar.py": "d3e1ebc4685b587d1dfd5327b78f2c2c19b51380ad6873079e6226d30c6052ff",
         "_scholar_math.py": "ea834180d13bd3941ee527b4846f4e29c56198d3d16fb9d2d6c18951b5ae384b",
@@ -1175,6 +1179,75 @@ def test_v3_sql_uses_complete_csv_and_rechecks_original(offline, monkeypatch):
     csv = folder / "dataset.csv"
     csv.write_bytes(csv.read_bytes().replace(b"9999\n", b"8888\n"))
     assert "dataset.csv" in cli("verify", fail=True)
+
+
+def test_v3_matrix_repair_stays_blind_and_keeps_grouped_strategy(offline, monkeypatch):
+    project, answers, calls, cli = v3_csv(offline, monkeypatch, target_column=True)
+    answers["design"]["method"] = "Use a binary confusion matrix. Measure the sample size and precision."
+    answers["experiment"]["code"] = """SELECT count(*) n, avg(CASE WHEN a%3=0 THEN label END) x,
+        sum(label*(a%3=0)) __tp1, sum((1-label)*(a%3=0)) __fp1,
+        sum(label*(a%3!=0)) __fn1, sum((1-label)*(a%3!=0)) __tn1,
+        0 __excluded, 0 __missing_a, 0 __invalid_a, 0 __missing_label, 0 __invalid_label FROM observations"""
+    grouped = """WITH cells AS (SELECT label AS actual, a%3=0 AS pred, count(*) AS k
+        FROM observations GROUP BY actual,pred)
+        SELECT sum(k) n, 1.0*sum(k*actual*pred)/sum(k*pred) x,
+        sum(k*actual*pred) __tp1, sum(k*(1-actual)*pred) __fp1,
+        sum(k*actual*(1-pred)) __fn1, sum(k*(1-actual)*(1-pred)) __tn1,
+        0 __excluded, 0 __missing_a, 0 __invalid_a, 0 __missing_label, 0 __invalid_label FROM cells"""
+    gated = grouped.replace("sum(k) n", "CASE WHEN sum(k)=10001 THEN sum(k) END n")
+
+    def reply(context):
+        assert "Preserve this GROUP BY" in context["language"]
+        assert "experiment" not in context and "comparison" not in context
+        if calls.count("replicate") == 1:
+            return {"approach": "Grouped with size gate", "code": gated}
+        assert context["previous_implementation"]["code"] == gated
+        assert "전체 행 수" in context["error"]
+        return {"approach": "Grouped without size gate", "code": grouped}
+
+    original = study.model.ask
+
+    def ask(stage, context, folder):
+        if stage == "replicate":
+            calls.append(stage)
+            return reply(context)
+        if stage == "experiment":
+            assert "without GROUP BY" in context["language"]
+        if stage in ("draft", "review", "revise"):
+            assert context["comparison"]["counts"]["replicate"]["__tp1"] == 1667
+            assert all(context[role].keys() == {"code"} for role in ("experiment", "replicate"))
+        return original(stage, context, folder)
+
+    monkeypatch.setattr(study.model, "ask", ask)
+    state = cli("run", *DATA, "--paper-limit", "30")
+    assert state["status"] == "completed" and calls.count("replicate") == 2 and calls.count("experiment") == 1
+    assert (project / "scholar" / "replicate.sql").read_text(encoding="utf-8") == grouped
+    saved = json.loads((project / "scholar" / "results.json").read_bytes())["attempts"]
+    assert not saved[0]["passed"] and saved[1]["passed"]
+    assert saved[1]["counts"]["replicate"] == saved[1]["counts"]["experiment"]
+    assert saved[1]["values"]["replicate"].keys() == {"n", "x"}
+    monkeypatch.setattr(study.model, "ask", blocked)
+    assert cli("verify") == state
+
+
+def test_pre_matrix_replay_rejects_mixed_sql_versions(offline, monkeypatch):
+    project, answers, calls, cli = v3_csv(offline, monkeypatch)
+    flags = [*DATA, "--paper-limit", "30"]
+    cli("start", *flags)
+    state = cli("step", *flags)
+    del state["state_sha256"]
+    state["code_sha256"].update({"scholar.py": study.PRE_MATRIX, "_scholar_large.py": study.PRE_MATRIX_SQL})
+    study.checkpoint(project, state)
+    answers["design"]["method"] = "Describe a binary confusion matrix and measure the mean."
+    final = cli("run", *flags)
+    assert final["status"] == "completed" and "counts" not in study.latest(final, "check")
+    calls.clear()
+    assert cli("verify") == final
+    del final["state_sha256"]
+    final["code_sha256"]["_scholar_large.py"] = study.digest_file(SCRIPTS / "_scholar_large.py")
+    study.checkpoint(project, final)
+    assert "code_sha256" in cli("verify", fail=True)
+    assert not calls
 
 
 def pre_python_checkpoint(project, state, *, older=False):

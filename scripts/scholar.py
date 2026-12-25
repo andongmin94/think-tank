@@ -30,6 +30,9 @@ SCRIPTS = ("scholar.py", "_scholar_evidence.py", "_scholar_model.py", "_scholar_
 DEEP_SCRIPTS = ("_scholar_public.py", "_scholar_reading.py", "_scholar_data.py")
 # Studies that recorded this file keep paragraphs and formulas. All others keep their original manuscript rules.
 MATH_SCRIPT = "_scholar_math.py"
+# ac38971 and earlier checked SQL metrics without a separate confusion-matrix audit.
+PRE_MATRIX = "37e4f28f3602bc160bd25f9241dde3d5a8010fd8ddfc582e4f5060d02838242c"
+PRE_MATRIX_SQL = "ec6f09cb6e228ea95663f1d4540944116b0a77f2e8fcda025e4d6fd6db48e94c"
 # f78e69d recorded only original-title searches already within the index limit.
 PRE_LONG_TITLE = "ce8ff2dca7df7a270194b4ad34d8e68d53b66bc03f8c139612c79da947f3e2cd"
 PRE_FOCUS = "996b6d2edfce8c74f527470a73846d9a03a347df431da769fb318b6ea30aef18"
@@ -295,7 +298,8 @@ def context(state):
                                 python_version=state.get("experiment_python"))
         elif batched and "dataset" in payload:
             import _scholar_large as large
-            guide = large.GUIDE
+            guide = (large.GUIDE if state["code_sha256"]["_scholar_large.py"] == PRE_MATRIX_SQL
+                     else large.guide(key, design if key != "design" else None))
         elif "dataset" in payload:
             guide = guide.replace("experiment(papers)", "experiment(papers, rows)")
         payload.update(language=guide, tolerance=evidence.TOLERANCE)
@@ -322,7 +326,7 @@ def context(state):
         comparison = {k: comparison[k] for k in ("passed", "values")}
     payload.update(design=design, comparison=comparison, experiment=latest(state, "experiment"),
                    replicate=latest(state, "replicate"))
-    if device:
+    if device or (comparison and "counts" in comparison):
         # Author notes describe proposed programs and predate the actual local run.
         for role in ("experiment", "replicate"):
             payload[role] = {"code": payload[role]["code"]}
@@ -553,8 +557,10 @@ def advance(state, response=None, *, project=None, verify=False, endpoint=None, 
                         "두 CPU Python 실험의 지표를 대조했습니다. ")
         elif batched and state["dataset"] is not None:
             import _scholar_large as large
-            result = large.compare(*inputs, state["dataset"], project)
-            measured = "두 SQL 집계 결과를 대조했습니다. "
+            result = large.compare(*inputs, state["dataset"], project,
+                                   legacy=state["code_sha256"]["_scholar_large.py"] == PRE_MATRIX_SQL)
+            measured = ("두 SQL의 혼동행렬과 제외·결측·무효 건수, 지표를 대조했습니다. "
+                        if "counts" in result else "두 SQL 집계 결과를 대조했습니다. ")
         else:
             result = evidence.compare(*inputs, state.get("dataset"))
             measured = "두 구현을 각각 두 번 실행해 지표를 대조했습니다. "
@@ -777,12 +783,15 @@ def load(project, question, args, *, endpoint=None):
     # index client unless an exact manifest below identifies an earlier one.
     driver = state["code_sha256"]["scholar.py"]
     if state["schema_version"] >= 2 and driver != digest_file(Path(__file__)):
-        base["code_sha256"].update(PRE_FOCUS_FILES)
+        if batched:
+            base["code_sha256"]["_scholar_large.py"] = PRE_MATRIX_SQL
+        if driver != PRE_MATRIX:
+            base["code_sha256"].update(PRE_FOCUS_FILES)
     if state["code_sha256"]["scholar.py"] == PRE_CONSTANT_FILES["scholar.py"]:
         base["code_sha256"].update(PRE_CONSTANT_FILES)
     elif state["code_sha256"]["scholar.py"] == PRE_PARAPHRASE_FILES["scholar.py"]:
         base["code_sha256"].update(PRE_PARAPHRASE_FILES)
-    elif driver in (PRE_LONG_TITLE, PRE_FOCUS):
+    elif driver in (PRE_LONG_TITLE, PRE_FOCUS, PRE_MATRIX):
         base["code_sha256"]["scholar.py"] = driver
     elif manifest in PRE_MATH_MANIFESTS | PRE_CLAUDE_MANIFESTS:
         for name in SCRIPTS[:3]:
@@ -820,10 +829,12 @@ def load(project, question, args, *, endpoint=None):
     for key in ("schema_version", "question", "code_sha256", "max_requests"):
         if state[key] != base[key]:
             raise ValueError(f"연구 질문, 도구 버전 또는 예산이 변경되었습니다. {key}")
-    if (not verify and driver in (PRE_LONG_TITLE, PRE_FOCUS) and not state["steps"]
+    if (not verify and driver in (PRE_LONG_TITLE, PRE_FOCUS, PRE_MATRIX) and not state["steps"]
             and not state["search_requests"] and state["next"] == "query"):
         # Only before the first accepted answer. Keep all previously charged attempts.
-        for name in ("scholar.py", *PRE_FOCUS_FILES):
+        for name in ("scholar.py", "_scholar_large.py", *PRE_FOCUS_FILES):
+            if name not in base["code_sha256"]:
+                continue
             state["code_sha256"][name] = base["code_sha256"][name] = digest_file(Path(__file__).with_name(name))
     if not verify:
         if state["schema_version"] >= 2:
