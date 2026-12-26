@@ -88,9 +88,12 @@ def current(folder,kind,source,*,replayed=False):
     active=code(kind)
     if source["code"]==active:
         return True
-    proof=folder/"replay.json"
+    return replay_matches(folder/"replay.json",source["sha256"],active,replayed)
+
+
+def replay_matches(proof,observations,active,replayed):
     ensure_unlinked(proof)
-    match=dict(observations=source["sha256"],code=active)
+    match=dict(observations=observations,code=active)
     if proof.exists():
         saved=checked(proof)
         if all(saved[k]==v for k,v in match.items()):

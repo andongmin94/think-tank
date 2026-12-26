@@ -91,8 +91,8 @@ def split(path,columns,matrices):
             name=row[0]
             require(name and name not in selected,"Repeated additional unit")
             selected.add(name)
-            for field,table in zip(columns,matrices,strict=True):
-                require(name in table and abs(average(table[name])-Fraction(row[header.index(field)]))<=Fraction(1,10**6),
+            for field,scores in zip(columns,matrices,strict=True):
+                require(name in scores and abs(average(scores[name])-Fraction(row[header.index(field)]))<=Fraction(1,10**6),
                         "Published row mean differs. Reconcile the corrected archive before proceeding.")
     return selected
 

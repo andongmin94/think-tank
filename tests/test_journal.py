@@ -480,7 +480,8 @@ def test_preserve_numbers_in_a_processing_note():
             app.edit(content,record,[table],apply=True)
 
 
-def test_scores_match_rows_and_columns_before_selecting_alternatives(tmp_path):
+@pytest.fixture
+def score_files(tmp_path):
     plan=save(tmp_path/"selection.json",dict(scores=[dict(label=k,published=k,file=k+".csv") for k in "AB"],
                                            membership="more.csv",fixed="A",omit="0"))
     (tmp_path/"A.csv").write_text("Unit,0,1,2\ns,1,0,1\nt,0,0,1\nu,1,1,1\nv,1,0,0\n",encoding="utf8")
@@ -488,6 +489,54 @@ def test_scores_match_rows_and_columns_before_selecting_alternatives(tmp_path):
     (tmp_path/"B.csv").write_text(alt,encoding="utf8")
     membership=tmp_path/"more.csv"
     membership.write_text("Unit,A,B\nu,1,0\nv,0.333333,0.666667\n",encoding="utf8")
+    return plan,membership,alt
+
+
+def test_score_replay_keeps_the_original_method_and_requires_matching_results(tmp_path,score_files,monkeypatch):
+    matrix=score_files[0]
+    for panel in ("original","additional"):
+        selection.run(matrix,panel,tmp_path/(panel+".csv"))
+    cfg=dict(design="paired",data=dict(unit="task",group="policy",groups=["Single","Pooled"],value="accuracy",
+             measure="percentage points",references=[],sources=[dict(label="First",files=["original.csv"])]))
+    original=dict(kind="measurements",config=cfg)
+    primary=save(tmp_path/"original.json",original)
+    reg=dict(plan=original,files=analysis.adapter("measurements").validate(cfg,tmp_path))
+    path=save(tmp_path/"new.json",dict(kind="measurements",hypothesis="Accuracy increases on average.",
+         criterion="We require a positive difference.",limits="Only the selected tasks.",
+         config=dict(original=str(primary),selection=matrix.name,direction="increase",
+                     sources=[dict(label="Other",files=["additional.csv"])])))
+    def step(name):
+        return app.followup.prepare(tmp_path,reg,dict(sha256="original"),"Primary.",name,path)[0]
+    frozen=step("plan-followup")["selection_code_sha256"]
+    settings=repetition.settings
+    def changed(cfg):
+        return dict(settings(cfg),selection_code_sha256="a"*64)
+    with monkeypatch.context() as patch:
+        patch.setattr(repetition,"settings",changed)
+        with pytest.raises(ValueError,match="before measurement"):
+            step("followup")
+    step("followup")
+    monkeypatch.setattr(repetition,"settings",changed)
+    assert not step("verify")["current_code"]
+    with pytest.raises(ValueError,match="replay-followup"):
+        step("integrate")
+    measure=repetition.measure
+    def different(*args):
+        raw=measure(*args)
+        raw["selection"]["original"]["counts"]["wins"]+=1
+        return raw
+    with monkeypatch.context() as patch:
+        patch.setattr(repetition,"measure",different)
+        with pytest.raises(ValueError,match="measurements changed"):
+            step("replay-followup")
+    assert not (tmp_path/"followup-replay.json").exists()
+    assert step("replay-followup")["current_code"]
+    assert step("verify")["selection_code_sha256"]==frozen
+    assert step("integrate")["current_code"]
+
+
+def test_scores_match_rows_and_columns_before_selecting_alternatives(tmp_path,score_files):
+    plan,membership,alt=score_files
     reports={}
     for panel,units in (("original",{"s","t"}),("additional",{"u","v"})):
         out=tmp_path/(panel+".csv")

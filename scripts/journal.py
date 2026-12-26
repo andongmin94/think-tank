@@ -110,6 +110,7 @@ def advance(folder,reg,source,results,book,command,consent,*,edit_path=None,prev
     action=False
     attempts=0
     required=[]
+    followup_current=True
     correction=folder/"correction.json"
     ensure_unlinked(correction)
     kind=reg["plan"]["kind"]
@@ -127,6 +128,7 @@ def advance(folder,reg,source,results,book,command,consent,*,edit_path=None,prev
             spec,values=followup.prepare(folder,reg,source,article,command,edit_path)
             if spec is None:
                 continue
+            followup_current=spec.get("current_code",True)
             if values is None:
                 next_stage="followup"
                 break
@@ -235,6 +237,7 @@ def advance(folder,reg,source,results,book,command,consent,*,edit_path=None,prev
     revision_ok=(resolution is not None and review["verdict"]!="reject" and
                  resolution["status"]=="resolved" and not resolution["remaining"])
     state=dict(next_stage=next_stage,token=token,requests=attempts,kind=kind,article=article,errors=errors,
+               current_code=followup_current,
                followup="followup" in results,required=required,archives=len(results.get("archives",[])),
                reviewed_hash=sha(reviewed) if reviewed and review else None,
                article_hash=sha(article) if article else None,author_checks=flags,
@@ -283,7 +286,7 @@ def execute(project, command, *, path=None, consent=None, preview=False):
         book=literature.bind(folder,reg["sha256"])
         state,blocks,order,final,answers=advance(folder,reg,source,results,book,command,consent,
                                                 edit_path=path,preview=preview)
-        state["current_code"] = current
+        state["current_code"] &= current
         state["measurement_id"]=digest(source["values"])
         state["question_id"]=digest(" ".join(reg["question"].casefold().split()))
         if reg["plan"]["kind"]=="thresholds" and command in ("replay","replay-followup"):

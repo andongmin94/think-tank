@@ -485,4 +485,3 @@ def joint_appendix(obs):
             table.append(f"| {'AB'[m]} | {a} | {b} | {i} | {j} | {n} |")
         lines.append("\n".join(table))
     return lines
-

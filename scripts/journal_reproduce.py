@@ -66,7 +66,10 @@ def continuous(s1,path):
             import journal_selection as selection
             spec["selection"]=plan["selection"]
             new.update(selection.source_files(folder,spec["selection"]))
-        require(repeat.settings(spec)==extra["settings"],"Different additional samples or selection code")
+        settings=repeat.settings(spec)
+        require(settings.keys()==extra["settings"].keys() and
+                all(v==extra["settings"][k] for k,v in settings.items() if k!="selection_code_sha256"),
+                "Different additional samples")
         require(Counter(new.values())==Counter(extra["inputs"]) and set(new.values()).isdisjoint(original.values()),
                 "Different or repeated additional inputs")
         raw=repeat.measure(spec,reg,None,folder)
@@ -143,6 +146,9 @@ def reproduce(supplement,path=None):
     same_code=s1["analysis_code_sha256"]==analysis.code(kind)
     if extra:=s1.get("followup"):
         same_code=same_code and extra["analysis_code_sha256"]==digest_file(Path(followup.adapter(kind).__file__))
+        if kind=="measurements" and "selection_code_sha256" in extra["settings"]:
+            import journal_selection
+            same_code=same_code and extra["settings"]["selection_code_sha256"]==digest_file(Path(journal_selection.__file__))
     results=recalculate(s1,path)
     return dict(study=kind,**results,identical_recorded_code=same_code,observations_matched=True)
 
