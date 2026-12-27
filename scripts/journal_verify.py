@@ -355,6 +355,8 @@ def resampled_effect(cells,weights,offset,exposure,outcome):
 def resample_linkage(s1,draws=3000):
     """Repeat the paired uncertainty analysis, with a fresh computation of each estimand."""
     from random import Random
+    if not hasattr(Random, "binomialvariate"):
+        from _binomial import Random
     def weights(rows,joint):
         rng=Random(14371)
         totals=[]

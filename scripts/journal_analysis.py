@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import platform
+from random import Random
 
 from _publication_files import digest_file, ensure_unlinked
 from autoresearch import digest, write_atomic
@@ -66,6 +67,8 @@ def code(kind):
         names.extend(("study_linkage","study_opportunities","_event_analysis","_study_stats"))
     elif kind=="measurements":
         names.extend(("_study_stats","_study_units"))
+    if kind in ("linkage","measurements") and not hasattr(Random, "binomialvariate"):
+        names.append("_binomial")
     return {name: digest_file(Path(__file__).with_name(name+".py")) for name in names}
 
 

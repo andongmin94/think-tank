@@ -5,6 +5,9 @@ import math
 from random import Random
 from statistics import NormalDist
 
+if not hasattr(Random, "binomialvariate"):
+    from _binomial import Random
+
 
 CHANGES = ((0, 1), (0, 2), (0, 3), (0, 4), (1, 4), (2, 3))
 DRAWS = 5000
@@ -134,8 +137,6 @@ def analyze(src, thresholds, family):
 def redraw(src):
     """Draw a key uniformly per user via grouped conditional binomials, never resampling users."""
     rng = Random(SEED)
-    if not hasattr(rng, "binomialvariate"):
-        raise ValueError("Event key draws require Python 3.12 or newer")
     every = Counter()
     fixed = Counter()
     random_groups = []

@@ -14,6 +14,19 @@ import study
 import study_literature as literature
 
 
+def test_seeded_group_draws_match_python_315():
+    from _binomial import Random as LegacyRandom
+
+    # Fixed reference from Python 3.15.3, including both sides of the np=10 boundary.
+    groups = [(1, .2), (1, .9), (0, .1), (8, .5), (70, .01), (100, .1), (100, .9), (20, .5),
+              (50000, .99), (25000, .4), (1000000, .5), (1000000, .0001), (10, 1), (16, 0), (200, .04), (12, .8)]
+    for generator in {LegacyRandom, stats.Random, event.Random}:
+        rng = generator(14371)
+        assert [rng.binomialvariate(n, p) for n, p in groups] == [
+            0, 1, 0, 3, 1, 4, 88, 11, 49496, 10047, 499672, 112, 10, 0, 3, 6]
+        assert rng.random() == 0.3605391126204387
+
+
 def article():
     rec = dict(id="S1", title="Repeated measurement and calibration", authors=["Example"], year=2020,
                venue="Research", doi="10.1234/example", url="https://doi.org/10.1234/example",

@@ -32,7 +32,7 @@ def validation_code():
     from study_replication import resolve_source
 
     root=Path(__file__).parent
-    modules=("_publication_files","_study_stats","_study_units","_event_analysis",
+    modules=("_publication_files","_study_stats","_study_units","_event_analysis","_binomial",
              "journal_measurements","journal_trials","journal_values","journal_verify","journal_reporting",
              "journal_sensitivity","journal_exhibits","journal_challenge","retained_series","retained_gaps")
     files={name+".py":(root/(name+".py")).read_bytes() for name in modules}
@@ -82,6 +82,8 @@ def code(doc):
               journal_portable.REPORTS[kind],*journal_remeasure.MODULES[kind]}
     if kind=="oscillators":
         common.update(("journal_oscillators","journal_shape","_two_body"))
+    if kind=="linkage":
+        common.add("_binomial")
     if "challenge" in doc["protocol"]:
         import journal_challenge
         common.update(("journal_challenge","journal_after","journal_robustness","journal_claims",

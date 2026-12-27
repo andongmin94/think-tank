@@ -3,8 +3,20 @@ from io import BytesIO
 from math import ceil, floor, log10
 from pathlib import Path
 import os
+import sys
 
 from journal_values import require
+
+
+def font_path(bold=False):
+    if sys.platform == "darwin":
+        name = "Arial Bold.ttf" if bold else "Arial.ttf"
+        face = Path("/System/Library/Fonts/Supplemental") / name
+        return str(face) if face.is_file() else "Helvetica.ttc"
+    face = Path(os.environ.get("WINDIR","C:/Windows")) / "Fonts" / ("arialbd.ttf" if bold else "arial.ttf")
+    if face.is_file():
+        return str(face)
+    return "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
 
 
 def ticks(values):
@@ -40,13 +52,9 @@ def pair_plot(figure):
     draw = ImageDraw.Draw(canvas)
     ink,muted,grid = "#142638","#455662","#d2dade"
     blue,red = "#115579","#943700"
-    fonts = Path(os.environ.get("WINDIR","C:/Windows"))/"Fonts"
-    def font(key,size):
-        file = fonts/key
-        return ImageFont.truetype(str(file) if file.is_file() else "DejaVuSans.ttf",round(size*dpi/72))
-    normal = font("arial.ttf",9)
-    small = font("arial.ttf",8.5)
-    bold = font("arialbd.ttf",9)
+    normal = ImageFont.truetype(font_path(),round(9*dpi/72))
+    small = ImageFont.truetype(font_path(),round(8.5*dpi/72))
+    bold = ImageFont.truetype(font_path(bold=True),round(9*dpi/72))
     def label(x,y,text,face=normal,anchor="mm",color=ink):
         box = draw.textbbox((x,y),text,font=face,anchor=anchor)
         require(min(box[:2])>=0 and box[2]<area and box[3]<height,"Figure label exceeds canvas")
@@ -109,14 +117,12 @@ def graphical_abstract(spec, size):
     draw = ImageDraw.Draw(canvas)
     ink, muted = "#102f42", "#395465"
     colors = ("#137772", "#96510f", "#24578d")
-    fonts = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts"
     left, right = 30, width - 30
 
     def label(x, y, caption, px, color=ink, *, bold=False, limit=None, anchor="lm"):
-        face = fonts / ("arialbd.ttf" if bold else "arial.ttf")
-        fallback = "DejaVuSans-Bold.ttf" if bold else "DejaVuSans.ttf"
+        face = font_path(bold)
         for font_size in range(px, 42, -1):
-            f = ImageFont.truetype(str(face) if face.is_file() else fallback, font_size)
+            f = ImageFont.truetype(face, font_size)
             if draw.textlength(caption, font=f) <= (limit or right - left):
                 draw.text((x, y), caption, fill=color, font=f, anchor=anchor)
                 return

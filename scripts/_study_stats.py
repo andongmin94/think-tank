@@ -6,6 +6,9 @@ from statistics import NormalDist
 
 import _event_analysis as event
 
+if not hasattr(Random, "binomialvariate"):
+    from _binomial import Random
+
 DRAWS = 3000
 SEED = 14371
 
@@ -13,8 +16,6 @@ SEED = 14371
 def resample(strata, statistic):
     """Resample whole observational units within a stratum, using grouped multinomial draws."""
     rng = Random(SEED)
-    if not hasattr(rng, "binomialvariate"):
-        raise ValueError("Study resampling requires Python 3.12 or newer")
     schemes = []
     for counts in strata:
         n = counts.total()
