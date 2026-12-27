@@ -65,6 +65,10 @@ def clean(s):
 
 def public(record):
     r=record["document"]
+    if "sections" in r:
+        return dict(key=record["id"],title=record["title"],version=r["version"],doi=record["doi"],
+                    authors=record["authors"],year=record["year"],venue=record["venue"],
+                    excerpts=r["sections"])
     return dict(key=record["id"],title=record["title"],version=r["version"],doi=record["doi"],
                 authors=record["authors"],year=record["year"],venue=record["venue"],pages=len(r["page_hashes"]),
                 locations=r["signals"],excerpts=[dict(page=t["page"],text=clean(t["text"])) for t in r["passages"]])
@@ -110,15 +114,21 @@ def inspect(path, cfg):
     return confirmed
 
 
-def attach(folder, path, registration, *, verify=False):
+def attach(folder, path, registration, *, verify=False, prior=()):
     config=read(path)
     plan=search_plan(config)
     file=folder/"evidence.json"
     require(verify or not file.exists(),"Evidence is already frozen")
     works=inspect(path,config)
+    if prior:
+        import journal_validation
+        journal_validation.literature({"prior_work":prior},works)
+        journal_validation.compare_texts(config,prior,works)
     require(config==read(path),"Literature manifest changed during comparison")
     record=dict(registration=registration,manifest=digest(config),queries=plan["queries"],
                 topics=config["topics"],works=works)
+    if prior:
+        record["comparisons"]=config["comparisons"]
     index=folder/"literature.json"
     if index.exists():
         hits=read(index)
@@ -170,12 +180,15 @@ def annotate(folder,book,path):
         records[key]["publication"]=fields
     seen=set()
     for item in doc["datasets"]:
-        require(set(item)=={"authors","title","repository","year","doi"} and
+        identity=item.get("doi") or item.get("url","")
+        by_doi="doi" in item
+        require(set(item)=={"authors","title","repository","year","doi" if by_doi else "url"} and
                 all(plain(item[k]) for k in ("authors","title","repository")) and
                 type(item["year"]) is int and 1600<=item["year"]<=datetime.now(timezone.utc).year and
-                re.fullmatch(r"10\.\d{4,9}/[-._();/:A-Za-z0-9]+",item["doi"]) and
-                item["doi"].lower() not in seen,"Check the dataset reference")
-        seen.add(item["doi"].lower())
+                plain(identity) and re.fullmatch(r"10\.\d{4,9}/[-._();/:A-Za-z0-9]+" if by_doi else
+                    r"https://[A-Za-z0-9.-]+/[\w./%~-]*",identity) and
+                identity.lower() not in seen,"Check the dataset reference")
+        seen.add(identity.lower())
     book["datasets"]=doc["datasets"]
     if path:
         signed(file,evidence=book["sha256"],details=doc)

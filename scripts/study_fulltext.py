@@ -45,6 +45,11 @@ def has_bibliography(body):
     end = " ".join(body[middle:])
     if re.search(r"\b(references|bibliography|literature cited)\b|참고\s*문헌", end, re.I):
         return True
+    # A heading in running text is not enough. Confirm a sequence of dated entries.
+    cited = re.search(r"\b(?:literatura citada|referências bibliográficas|bibliografía)\s+(?=1\s*\.)", end, re.I)
+    if cited and all(re.search(fr"\b{k}\s*\.\s+[A-ZÀ-Ý].{{0,460}}?\b(?:18|19|20)\d{{2}}\b",
+                               end[cited.end():cited.end()+1800]) for k in range(1,4)):
+        return True
     # A mention in the main text is insufficient. Look for a heading immediately followed
     # by author names and several dated entries, as in proceedings with extensive appendices.
     author = r"\b[A-Z][\w’'-]+,\s+[A-Z]\."

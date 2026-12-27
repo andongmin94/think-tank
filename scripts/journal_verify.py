@@ -441,11 +441,189 @@ def selection_losses(s1,extra):
     return len(loss)
 
 
+def exhibits(data):
+    """Check table coordinates without importing the study code or plotting libraries."""
+    spec=data["protocol"]["exhibits"]["figure"]
+    fig=data["figure"]
+    tables=data["measurements"]
+    n=spec["table"]
+    check(1<=n<=len(tables) and fig["table"]==n and fig["source"]==tables[n-1]["title"]
+          and all(fig[k]==spec[k] for k in ("series","axis","caption")),"Different figure definition")
+    for (label,row),point in zip(spec["rows"],fig["points"],strict=True):
+        cells=tables[n-1]["rows"][row]
+        check(row>=0 and point==dict(label=label,row=row,values=[float(cells[i]) for _,i in fig["series"]]),
+              "Figure and table differ")
+    count=0
+    for i,(link,t) in enumerate(zip(data["claims"],tables,strict=True),1):
+        check(link["table"]==i and link["title"]==t["title"] and link["cells"],"Missing linked claim")
+        for cell in link["cells"]:
+            row,col=cell["row"]-1,cell["column"]-1
+            check(min(row,col)>=0 and t["columns"][col]==cell["field"] and t["rows"][row][col]==cell["value"],
+                  "Claim and table differ")
+            count+=1
+    return dict(points=len(fig["points"]),linked_cells=count)
+
+
+def omission_checks(validation,support):
+    """For disjoint group omissions each case disappears exactly once, in every count column."""
+    a,b=validation["parameters"]["pair"]
+    evidence={s["sample"]:s["risk"] for s in validation["evidence"]}
+    samples={s["sample"]:s["events"] for s in validation["samples"]}
+    summaries=[r for t in support if t["columns"]==["Sample","Omitted","Groups","Persist","Min","Max"]
+               for r in t["rows"]]
+    checks=[]
+    for t in support:
+        cols=t["columns"]
+        if not (len(cols)>=6 and cols[0]=="Sample" and cols[1].endswith(" removed")
+                and cols[2:5]==["Remaining","Mean first",b]):
+            continue
+        group=cols[1].removesuffix(" removed")
+        bins=defaultdict(dict)
+        for label,name,*values in t["rows"]:
+            check(label in samples and name not in bins[label],"Duplicate or unknown omission")
+            bins[label][name]=list(map(int,values))
+        for label,entries in bins.items():
+            risk=evidence[label]
+            check(samples[label]>0 and risk[a] and risk[b],"Omissions without eligible events")
+            full=[samples[label],risk[a]["averaged"],risk[b]["averaged"],*risk[a]["fixed"]]
+            rows=list(entries.values())
+            check(all(len(v)==len(full) and 0<=v[0]<full[0] and all(
+                0<=x<=v[0] and 0<=y-x<=full[0]-v[0] for x,y in zip(v[1:],full[1:],strict=True))
+                for v in rows),"Invalid omission counts")
+            totals=[sum(y-x for x in col) for y,col in zip(full,zip(*rows,strict=True),strict=True)]
+            check(totals==full,"Omitted contributions do not sum to full counts")
+            margins=[min(v[2]-v[1],min(v[3:])-v[2]) for v in rows]
+            row=[label,group,*map(str,[len(rows),sum(m>0 for m in margins),min(margins),max(margins)])]
+            check(not summaries or row in summaries,"Omission summary and detail disagree")
+            checks.append(row)
+    return checks
+
+
+def check_validation(s1):
+    """Recheck decisions from the portable, unrounded summaries, without unit records."""
+    v=s1["validation"]
+    entries=v["samples"]
+    cfg=v["parameters"]
+    a,b=cfg["pair"]
+    check(s1["validation_locked"]<=s1["local_record"] and s1["validation_rules"],
+          "Missing earlier comparison rules")
+    def report(title):
+        return next(t["rows"] for t in s1["support"]+s1["measurements"] if t["title"]==title)
+    main={row[0]:row for row in s1["measurements"][0]["rows"]}
+    events={row[0]:row for row in report("Large errors after averaging and at fixed settings")}
+    decisions={row[0]:row[1:4] if "reporting" in s1 else row[1:] for row in report("Decisions under the locked rules")}
+    setting_rows=report("Mean absolute errors by fixed setting")
+    setting_table={(r[0],r[1],int(r[2])):r[3:] for r in setting_rows}
+    minima={r[0]:r for r in report("Best single setting among alternatives")} if cfg["budget"] else {}
+    check(len(setting_table)==len(setting_rows)==len(entries)*sum(cfg["methods"].values()),
+          "Different number of fixed settings")
+    costs={row[0]:row for row in report("Strongest alternative within the declared budget")} if cfg["budget"] else {}
+    bounds={row[0]:row for row in report("Coverage and accuracy on common cases")} if cfg["intervals"] else {}
+    sources={r["doi"].lower():r["located_pages"] for r in s1["sources"] if r["doi"]}
+    citations={r["doi"].lower():r["pages"] for r in s1["comparisons"]}
+    check(set(citations)=={s.lower() for s in v["prior_work"]} and all(
+        len(set(pages))>=2 and min(pages)>1 and set(pages)<=set(sources.get(k,[]))
+        for k,pages in citations.items()),"A planned prior comparison lacks located full-text support")
+    def status(ok,passed):
+        return ("met" if passed else "failed") if ok else "untested"
+    check(set(main)==set(events)==set(decisions)=={s["sample"] for s in entries}
+          and any(s["role"]=="external" for s in entries),"Validation sample mismatch")
+    flips=0
+    for row,raw in zip(entries,v["evidence"],strict=True):
+        label=raw["sample"]
+        risk,mae=raw["risk"],raw["mae"]
+        n=row["events"]
+        check(row["sample"]==label and row["units"]==int(main[label][1]) and 0<=n<=row["cases"]
+              and [row[k] for k in ("reversal","budget","interval")]==decisions[label]
+              and set(mae)==set(risk)==set(cfg["methods"]) and all(math.isfinite(x) and x>=0 for x in mae.values())
+              and matches(main[label][3],mae[a]) and matches(main[label][4],mae[b]),
+              "Different primary error or validation result")
+        supported=row["units"]>=raw["minimum"] and n>=cfg["minimum_events"]
+        for method,count in cfg["methods"].items():
+            values=raw["setting_errors"][method]
+            check(len(values)==count and math.isclose(statistics.fmean(x[0] for x in values),mae[method],
+                                                      rel_tol=1e-12,abs_tol=1e-12),"Inconsistent setting means")
+            for i,(overall,events_mean) in enumerate(values,1):
+                cell=setting_table.get((label,method,i))
+                check(cell and overall>=0 and (events_mean is not None)==bool(n) and
+                      (events_mean is None or events_mean>=0) and matches(cell[0],overall)
+                      and matches(cell[1],events_mean),"Changed fixed setting error")
+        outcome=False
+        expected=["NA"]*4
+        if n:
+            for key,r in risk.items():
+                check(len(r["fixed"])==cfg["methods"][key] and all(
+                    type(v) is int and 0<=v<=n for v in [r["averaged"],*r["fixed"]]),"Invalid risk denominator")
+            x,y=risk[a],risk[b]
+            low,high=min(x["fixed"]),max(x["fixed"])
+            outcome=x["averaged"]<y["averaged"]<low
+            expected=list(map(str,[x["averaged"],low,high,y["averaged"]]))
+            flips+=sum(left["averaged"]<right["averaged"] and min(left["fixed"])>max(right["fixed"])
+                       for left in risk.values() for right in risk.values())
+        check(events[label][1:]==[str(n),*expected] and row["reversal"]==status(supported,outcome),
+              "Fixed setting risk differs from the reported result")
+        if cost:=cfg["budget"]:
+            m=cost["candidate"]
+            floor,method,index=min((v[0],key,i) for key in mae if key!=m
+                                   for i,v in enumerate(raw["setting_errors"][key],1))
+            trial=minima[label]
+            check(trial[1:3]==[method,str(index)] and matches(trial[3],floor) and matches(trial[4],mae[m])
+                  and matches(trial[5],mae[m]-floor),"Different best fixed competitor")
+            best=min(x for k,x in mae.items() if k!=m)
+            gain=1-mae[m]/best if best else None
+            cr=costs[label]
+            check(set(raw["costs"])==set(mae) and all(0<x<=cost["limit"] for x in raw["costs"].values())
+                  and cr[1]!=m and mae[cr[1]]==best and matches(cr[2],best) and matches(cr[3],mae[m])
+                  and matches(cr[4],100*gain if gain is not None else None)
+                  and row["budget"]==status(supported and best>0, best>mae[m] and gain>=cost["reduction"]),
+                  "Cost comparison does not use the strongest eligible rival")
+        if c:=raw["comparison"]:
+            misses,errors,widths=c["missed"],c["errors"],c["widths"]
+            br=bounds[label]
+            met=bool(c["used"] and misses[1]<misses[0] and errors[1]<errors[0] and
+                     widths[1]-widths[0]<=cfg["intervals"]["width_allowance"])
+            check(0<=c["units"]<=row["units"] and 0<=c["used"]<=row["cases"]
+                  and all(0<=x<=c["used"] for x in misses)
+                  and br[1:4]==list(map(str,[c["used"],*misses])) and all(
+                      matches(t,x) for t,x in zip(br[4:],errors+widths,strict=True))
+                  and row["interval"]==status(supported and c["units"]>=raw["minimum"],met),
+                  "Coverage, width or error criterion changed")
+    check(flips==v["reversals"],"Changed reversal count")
+    if extra:=s1.get("exploratory"):
+        diagnoses={t["title"]:sha256(json.dumps(t,sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
+                   for t in s1["support"] if t["title"] in extra["tables"]}
+        check(diagnoses and diagnoses==extra["tables"] and extra["artifacts"]
+              and extra["profiles"]==s1["protocol"]["validation"]["files"]["profiles"],
+              "Different exploratory tables or cases")
+    omissions=omission_checks(v,s1["support"])
+    return dict(panels=len(entries),reversals=flips,prior_comparisons=len(citations),
+                omission_rows=sum(int(r[2]) for r in omissions))
+
+
 def verify(data):
     check(data["format"]=="Think Tank S1","Unexpected supplement format")
     kind=data["protocol"]["kind"]
     method={"oscillators":physics,"thresholds":classification,"linkage":linkage,"measurements":continuous}[kind]
     result={"study":kind, "primary_arithmetic":method(data)}
+    located={s["doi"]:s for s in data.get("sources",[]) if "located_sections" in s}
+    if located or "venue_search" in data:
+        search=data.get("venue_search",{})
+        records=search.get("comparisons",[])
+        check(bool(located) and len(records)==len(located) and {c["doi"] for c in records}==set(located)
+              and len(records)<=search["records"]<=25 and
+              search["url"].startswith("https://api.crossref.org/journals/"+search["issn"]+"/works?")
+              and all(len(set(r["sections"]))>=2 and r["sections"]==located[r["doi"]]["located_sections"]
+                      and not located[r["doi"]]["located_pages"] and all(r[k].strip() for k in ("overlap","difference","limit"))
+                      for r in records), "Check the additional journal sources and section locations")
+        result["journal_comparisons"]=len(records)
+    if "validation" in data["protocol"]:
+        result["validation"]=check_validation(data)
+        if "reporting" in data or "report_view" in data or any(
+                t["title"]=="Directional decisions within matched cells" for t in data["support"]):
+            import journal_reporting
+            result["reporting"]=journal_reporting.verify(data)
+    if "exhibits" in data["protocol"]:
+        result["exhibits"]=exhibits(data)
     if extra:=data.get("followup"):
         if kind=="linkage":
             result["followup"]=result["primary_arithmetic"].pop("followup")

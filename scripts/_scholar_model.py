@@ -380,7 +380,7 @@ and verbatim passages. The renderer adds the source ID and location.""")
     return request(prompt, schema, project, agent=agent, batched=batched)
 
 
-def request(prompt, schema, project, *, agent="codex", batched=False):
+def request(prompt, schema, project, *, agent="codex", batched=False, timeout=240):
     """Use the same stateless transport and schema checks for each research workflow."""
     limit = 131072 if batched else 65536
     if agent == "claude":
@@ -407,7 +407,7 @@ def request(prompt, schema, project, *, agent="codex", batched=False):
                 cmd.extend(["--disable", feature])
             cmd.extend(["--output-schema", str(schema_path), "--output-last-message", str(output), "-"])
             proc = subprocess.run(cmd, input=prompt.encode("utf-8"), stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.PIPE, timeout=240, **options)
+                                  stderr=subprocess.PIPE, timeout=timeout, **options)
         except subprocess.TimeoutExpired as exc:
             raise ValueError("Codex 요청 시간이 초과되었습니다. 자동으로 재요청하지 않습니다.") from exc
         except OSError as exc:

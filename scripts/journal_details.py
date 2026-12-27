@@ -111,7 +111,7 @@ def thresholds(cfg,values,results):
                                   f"panels was {number(fmean(averages[j]))} for Relative minus Midpoint.")
 
 
-def describe_intervals(results):
+def describe_intervals(results, *, explicit=True):
     """Each call to the estimator uses the sources in one phase as its family."""
     tables=list(results["tables"])
     methods=list(results["methods"])
@@ -137,10 +137,18 @@ def describe_intervals(results):
     for i in indices:
         n=len(tables[i]["rows"])
         normal=("pointwise" if n==1 else f"adjusted across {n} sources in this table")
-        tables[i]=dict(tables[i],note=(
-            f"A and B count {target}s in the first and second conditions. Observed mean differences are fixed. "
-            f"Normal ({normal}) and Bootstrap (pointwise) are nominal 95% sensitivity ranges assuming "
-            f"independent {target}s, without an inference to a wider population."))
+        labels=f"A and B count {target}s in the first and second conditions."
+        if groups:=results.get("condition_labels"):
+            labels=(f"A counts units for {groups[0]} and B for {groups[1]}. "
+                    f"Change is {groups[1]} minus {groups[0]}, computed before rounding.")
+        if explicit:
+            from journal_reporting import interval_note
+            ranges=interval_note(n)+f" Both assume independent {target}s."
+        else:
+            # Issued manuscripts retain the precise wording used during assessment.
+            ranges=(f"Normal ({normal}) and Bootstrap (pointwise) are nominal 95% sensitivity ranges assuming "
+                    f"independent {target}s, without an inference to a wider population.")
+        tables[i]=dict(tables[i],note=f"{labels} Observed mean differences are fixed. {ranges}")
     return dict(results,methods=methods,tables=tables)
 
 
@@ -163,7 +171,40 @@ def measurement_summary(cfg,results):
         return (f"In {label}, the means for {left} and {right} were {a} and {b} {unit} "
                 f"({size}). The difference was {change} {unit}.")
     abstract=describe(initial[0])
-    if len(initial)>1:
+    if results.get("validation"):
+        external=next(s for s in results["validation"]["samples"] if s["role"]=="external")
+        label=external["sample"]
+        abstract=describe(next(row for row in initial if row[0]==label))
+        revised="diagnostic" in results
+        if revised:
+            _,n,_,a,b,diff,*_=next(row for row in initial if row[0]==label)
+            abstract=(f"In {label}, mean absolute errors for {left} and {right} were {a} and {b} {unit} "
+                      f"across {n} paired units. The difference calculated from unrounded means was {diff} {unit}.")
+        params=results["validation"]["parameters"]
+        rows={t["title"]:row for t in results["tables"] for row in t["rows"] if row[0]==label}
+        if external["reversal"]!="untested":
+            _,events,avg,lo,hi,baseline=rows["Large errors after averaging and at fixed settings"]
+            abstract+=(f" Among {events} event cases, {avg} had a mean absolute error of at least "
+                       f"{params['threshold']} {unit} across {left} settings. At fixed settings, the counts "
+                       f"ranged from {lo} to {hi}, compared with {baseline} for {right}.")
+        if external["budget"] not in ("unused","untested"):
+            _,rival,other,err,_=rows["Strongest alternative within the declared budget"]
+            budget=params["budget"]
+            basis=f"per {data['unit']}-day" if revised else "per case"
+            rule="best prespecified alternative" if revised else "best competing method"
+            abstract+=(f" With a limit of {budget['limit']} {budget['unit']} {basis}, mean absolute error "
+                       f"was {err} {unit} for {budget['candidate']} and {other} for the {rule} ({rival}).")
+        if external["interval"] not in ("unused","untested"):
+            _,n,a,b,ea,eb,wa,wb=rows["Coverage and accuracy on common cases"]
+            x,y=params["intervals"]["pair"]
+            origin="derived" if external["interval_source"]=="derived" else "observed"
+            abstract+=(f" Using {origin} summaries on {n} cases, {x} and {y} missed {a} and {b} targets "
+                       f"with mean widths of {wa} and {wb} {unit}, respectively.")
+            if revised:
+                abstract+=f" Their midpoint mean absolute errors were {ea} and {eb} {unit}."
+    elif results.get("exhibits") and len(initial)==2:
+        abstract+=" "+describe(initial[1])
+    elif len(initial)>1:
         abstract+=f" This is the first of {len(initial)} sources."
     updated=dict(results,methods=methods,results=[])
     if extra:
@@ -277,6 +318,11 @@ def complete(reg,source,results,choice,context=None):
         revised["methods"].append("S1 File documents how each input was obtained and mapped to the analysis fields.")
     extra=diagnostic.evaluate(plan,values,choice)
     revised["tables"].append(extra)
+    if results.get("exhibits"):
+        revised["condition_labels"]=plan["config"]["data"]["groups"]
+        revised=describe_intervals(revised,explicit=reg.get("interval_scope")=="explicit_levels")
+    if results.get("validation"):
+        revised=measurement_summary(plan["config"],revised)
     return revised
 
 
@@ -284,6 +330,24 @@ def technical_appendix(reg,source,results):
     """Specify the numerical conventions used by the programs and make results checkable row by row."""
     kind=reg["plan"]["kind"]
     cfg=reg["plan"]["config"]
+    if results.get("validation"):
+        for i,summary in enumerate(results["supplement"]):
+            if summary["title"]=="Screening":
+                results["supplement"][i]=dict(summary,note=(
+                    "Prepared measurement rows after initial eligibility filtering. Excluded counts units "
+                    "lost at this stage only. See Validation sample coverage for the original and retained units."))
+    if results.get("validation") and results.get("exploratory"):
+        import journal_verify
+        verified=journal_verify.omission_checks(results["validation"],results["supplement"])
+        if verified:
+            results["checks"].append(
+                "For each sample and count column, summing the reductions over disjoint group omissions "
+                "reproduced the full count. Recomputing the strict margins reproduced the summary rows. "
+                "Rows below give sample, group, omission count, strict persistence count, minimum and maximum margin. "
+                +str(verified))
+            results["methods"].append(
+                "For disjoint omissions we checked that the reductions in each count summed to the full count. "
+                "We recomputed the minimum and maximum margins from the individual omission rows.")
     if kind=="measurements" and cfg["design"]=="paired":
         results["methods"].append(
             "For each source we used one stratum of complete units. The standard error was the sample "
@@ -291,6 +355,10 @@ def technical_appendix(reg,source,results):
             "pairs. The normal and bootstrap intervals are nominal sensitivity summaries. Dependence "
             "between units can invalidate their coverage.")
         results["tables"][0]["note"]+=" The intervals assume independent units and the bootstrap resamples entire pairs."
+        if results.get("exhibits"):
+            count=len(results["tables"][0]["rows"])
+            results["methods"][-1]+=(f" For the {count} primary comparisons each normal interval used "
+                                    f"{100-5/count:g}% nominal marginal coverage for a 95% family level.")
     if kind=="oscillators":
         import journal_oscillators as osc
         exact=[]

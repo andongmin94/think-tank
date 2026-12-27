@@ -14,11 +14,50 @@ from study_replication import checked, resolve_source
 def issues(review):
     if review["required"] or review["verdict"] not in ("minor_revision","major_revision"):
         return review["required"]
+    # Some structured replies contain the complete required list as JSON inside a text field.
+    # Accept only a single explicit, complete array. Preserve the signed reply verbatim.
+    import json
+    candidates=[]
+    for key in ("limitations","assessment","evidence","scientific_contribution","reproducibility"):
+        text=review.get(key,"").strip().strip("\u200e\u200f").strip()
+        if not text.startswith("{"):
+            continue
+        try:
+            data=json.loads(text)
+        except ValueError:
+            continue
+        if not isinstance(data,dict) or "required" not in data:
+            continue
+        items=data["required"]
+        if not isinstance(items,list) or not items:
+            return []
+        converted=[]
+        for item in items:
+            if not isinstance(item,dict) or set(item) not in (
+                {"location","problem","change"},{"location","problem","remedy"}
+            ) or not all(isinstance(s,str) and s.strip() for s in item.values()):
+                return []
+            converted.append(dict(location=item["location"],problem=item["problem"],
+                                  change=item.get("change",item.get("remedy"))))
+        candidates.append(converted)
     # Only an explicitly labelled, consecutively numbered list. Never infer requirements from a verdict.
-    match=re.search(r"(?im)^\s*required\s*:?\s*\n(.*\S)\s*\Z",review["assessment"],re.S)
-    if not match:
+    summary=review["assessment"]
+    match=re.search(r"(?im)^\s*required\s*:?\s*\n(.*\S)\s*\Z",summary,re.S)
+    inline=list(re.finditer(r"(?im)(?:^|(?<=[.!?])\s+)required\s*[:–—-]\s*(?=[①-⑳])",summary))
+    if len(candidates)+len(inline)+int(bool(match))!=1:
         return []
-    items=re.split(r"(?m)^\s*(\d+)[.)]\s+",match[1])
+    if candidates:
+        return candidates[0]
+    if inline:
+        content=summary[inline[0].end():]
+        if re.search(r"\n\s*\S|\s\d+[.)]\s",content):
+            return []
+        items=re.split(r"(?<!\S)([①-⑳])\s+",content)
+        if len(re.findall("[①-⑳]",content))!=len(items)//2:
+            return []
+        items[1::2]=[str(ord(n)-ord("①")+1) for n in items[1::2]]
+    else:
+        items=re.split(r"(?m)^\s*(\d+)[.)]\s+",match[1])
     if items[0] or len(items)<3:
         return []
     result=[]

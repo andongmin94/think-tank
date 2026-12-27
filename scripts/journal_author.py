@@ -20,7 +20,7 @@ def present(s):
     return isinstance(s,str) and 0<len(s.strip())<=2400 and s.isprintable()
 
 
-def typeset(blocks,byline):
+def typeset(blocks,byline,*,revision=False):
     """Keep the reviewed text intact. Apply display corrections in the author edition only."""
     def counts(match):
         errors,passes=match.groups()
@@ -29,7 +29,7 @@ def typeset(blocks,byline):
         return f"{errors} {error} among {passes} {passed}"
     revised=[(kind,re.sub(r"(?<![\w.,])(\d+) errors among (\d+) passes\b",counts,x) if kind=="p" else x)
              for kind,x in blocks]
-    return re.sub(r"\bq = 1 \+ sqrt\((\d+(?:\.\d+)?)\)",r"$q=1+\\sqrt{\1}$",latex(revised,byline))
+    return re.sub(r"\bq = 1 \+ sqrt\((\d+(?:\.\d+)?)\)",r"$q=1+\\sqrt{\1}$",latex(revised,byline,revision=revision))
 
 
 def prepare(state,blocks,human,entry):
@@ -97,4 +97,4 @@ def prepare(state,blocks,human,entry):
 \raggedright
 """
     letter+="\n\n".join(tex(s) for s in paragraphs)+"\n"+r"\end{document}"+"\n"
-    return dict(paper=typeset(revised,byline),cover=letter)
+    return dict(paper=typeset(revised,byline,revision=state.get("revision",False)),cover=letter)

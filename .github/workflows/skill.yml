@@ -134,6 +134,8 @@ jobs:
           PATH="$bin" .venv/bin/python -E -s -B -X utf8 scripts/research_workspace.py repository \
             --url https://github.com/andongmin94/think-tank --ref main --paths SKILL.md --output-dir "$RUNNER_TEMP/source-proof"
           ./.uv-bin/uv pip install --python .venv "pytest>=8,<10"
+      - name: Check sensor records with the NumPy runtime
+        run: .venv/bin/python -m pytest -q tests/test_journal_sensors.py
       - name: Exercise DDP, rejoin, custom CNNs and sharded causal LM training offline
         env:
           THINK_TANK_TEST_DDP: "1"

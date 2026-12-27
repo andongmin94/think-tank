@@ -1,10 +1,10 @@
-"""Render a local PLOS ONE author packet. The private evaluation is never a submission file."""
+"""Render a local journal packet. The private evaluation is never a submission file."""
+from hashlib import sha256
 import json
 import re
 
 from _publication_files import ensure_unlinked
 from autoresearch import write_atomic
-from events import sha
 from journal_analysis import signed
 from journal_values import require
 import journal_verify
@@ -117,6 +117,55 @@ def tex(text):
     return "".join(out)
 
 
+# Additional notation for the new analyses. Leave earlier stored TeX documents unchanged.
+REVISION_MATH = {
+    "E(s) = T/s² + Vs² + C/s":r"E(s)=T/s^2+Vs^2+C/s",
+    "2Vs^4 − Cs − 2T = 0":r"2Vs^4-Cs-2T=0",
+    "sqrt(4b/u)":r"\sqrt{4b/u}",
+    "(l+1)/sqrt((2l+1)(2l+3))":r"(\ell+1)/\sqrt{(2\ell+1)(2\ell+3)}",
+    "R(j/N)^1.25":r"R(j/N)^{1.25}",
+    "(T − V + C/2)/E":r"(T-V+C/2)/E",
+    "sqrt(D)(U + V x) = sqrt(V)(A + D x)": r"\sqrt{D}(U+Vx)=\sqrt{V}(A+Dx)",
+    "1/(U + V x) − 1/(A + D x)": r"1/(U+Vx)-1/(A+Dx)",
+    "1/(A + D x)":r"1/(A+Dx)",
+    "A = (1 + t)/(2t)":r"A=(1+t)/(2t)",
+    "D = f/(2t)":r"D=f/(2t)",
+    "(a − b)²":r"(a-b)^2",
+    "k = b a²":r"k=ba^2",
+    "a² − k/2":r"a^2-k/2",
+    "a² x² + 2k y² + 2 sqrt(a)/x":r"a^2x^2+2ky^2+2\sqrt{a}/x",
+    "2 sqrt(a)/x":r"2\sqrt{a}/x",
+    "2m/(m + 2)":r"2m/(m+2)",
+    "(1 + sqrt(a)x) exp(−a x²/2)":r"(1+\sqrt{a}\,x)\exp(-ax^2/2)",
+    "exp(−a x²)":r"\exp(-ax^2)",
+    "J(n) = I(n) + 2 sqrt(a) I(n+1) + a I(n+2)":r"J(n)=I(n)+2\sqrt{a}\,I(n+1)+aI(n+2)",
+    "X = J(4)/J(2)":r"X=J(4)/J(2)",
+    "w = sqrt(4k/u)":r"w=\sqrt{4k/u}",
+    "Y = 3/(2uw)":r"Y=3/(2uw)",
+    "sqrt(Y + X/4)":r"\sqrt{Y+X/4}",
+    "Y + X/4":r"Y+X/4",
+    "y + x/2":r"\mathbf{y}+\mathbf{x}/2",
+    "y − x/2":r"\mathbf{y}-\mathbf{x}/2",
+    "Vx = a² X":r"V_x=a^2X",
+    "Vy = 2k Y":r"V_y=2kY",
+    "Rx = (Tx − Vx + C/2)/E":r"R_x=(T_x-V_x+C/2)/E",
+    "Ry = (Ty − Vy)/E":r"R_y=(T_y-V_y)/E",
+    "|Rx + Ry|":r"\lvert R_x+R_y\rvert",
+    "Vx and Vy":r"V_x\text{ and }V_y",
+    "gives Ty":r"\text{gives }T_y",
+    "Ty from E gives Tx":r"T_y\text{ from }E\text{ gives }T_x",
+    "−100m":r"-100m",
+    "c/[(c+d)(c+d+m)]":r"c/[(c+d)(c+d+m)]",
+    "a/[(a+b)(a+b+m)]":r"a/[(a+b)(a+b+m)]",
+}
+MATH_PARTS=re.compile("("+"|".join(map(re.escape,sorted(REVISION_MATH,key=len,reverse=True)))+")")
+
+
+def revised_paragraph(text):
+    return "".join("$"+REVISION_MATH[fragment]+"$" if i%2 else tex(fragment)
+                   for i,fragment in enumerate(MATH_PARTS.split(text)))
+
+
 def format_table(t,n):
     def row(items):
         return " & ".join(map(tex,items))+r" \\"
@@ -132,19 +181,36 @@ def format_table(t,n):
             r"\end{singlespace}",r"\normalsize"]
 
 
-def latex(blocks,byline=None):
-    body=[HEADER]
+def latex(blocks,byline=None,*,revision=False,literal_options=True,compact_title=False,target=None):
+    header=HEADER
+    if target:
+        header=re.sub(r"% PLOS[^\n]+","% Free-format journal manuscript. References are embedded in citation order.",header)
+        header=header.replace("left=2.75in","left=1in,right=1in").replace("5.25in","6.5in")
+        # Change section placement only in the typeset copy. Preserve the exact reviewed text.
+        support=("section","Supporting information")
+        refs=("section","References")
+        if support in blocks and refs in blocks and target["limits"].get("support_before_references",True):
+            start,end=blocks.index(refs),blocks.index(support)
+            if end>start:
+                blocks=[*blocks[:start],*blocks[end:],*blocks[start:end]]
+    body=[header]
+    compact=compact_title and (target is not None or not byline)
     n=ref=0
     for kind,x in blocks:
         if kind=="title":
-            body.extend([r"\begin{singlespace}",r"\vspace*{.2in}",r"{\Large\bfseries\noindent "+tex(x)+r"\par}"])
+            body.append(r"\begin{singlespace}")
+            if not compact:
+                body.append(r"\vspace*{.2in}")
+            body.append(r"{\Large\bfseries\noindent "+tex(x)+r"\par}")
         elif kind=="short":
-            body.append(r"\vspace{10pt}\noindent\textbf{Short title}\quad "+tex(x)+r"\par")
+            body.append(("" if compact else r"\vspace{10pt}")+r"\noindent\textbf{Short title}\quad "+tex(x)+r"\par")
             if byline:
                 for item in byline:
                     body.append(r"\noindent "+tex(item)+r"\par")
             else:
-                body.append(r"\vspace{25pt}\noindent Author information withheld for internal assessment.\par")
+                body.append(("" if compact else r"\vspace{25pt}")+r"\noindent Author information withheld for internal assessment.\par")
+            if target:
+                body.append(r"\smallskip\noindent\textbf{Keywords}\quad "+tex(", ".join(target["keywords"]))+r"\par")
             body.append(r"\end{singlespace}")
         elif kind in ("section","sub"):
             if kind=="section" and x=="Introduction":
@@ -155,12 +221,23 @@ def latex(blocks,byline=None):
         elif kind=="table":
             n+=1
             body.extend(format_table(x,n))
+        elif kind=="figure":
+            body.extend([r"\par\Needspace{290pt}",r"\begin{singlespace}",
+                         r"\noindent\begin{minipage}{\linewidth}",
+                         r"\includegraphics[width=\linewidth]{Fig1.png}\par",
+                         r"\small\textbf{Fig 1.} "+tex(x["caption"])+r"\par",
+                         r"\end{minipage}\par",r"\end{singlespace}",r"\normalsize"])
         elif kind=="reference":
             ref+=1
             body.append(r"\Needspace{4\baselineskip}")
             body.append(r"\noindent\hangindent=1.6em\hangafter=1 "+str(ref)+r".\enspace "+tex(x)+r"\par")
         else:
-            body.append(tex(x)+r"\par")
+            paragraph=revised_paragraph(x) if revision else tex(x)
+            if literal_options:
+                # TeX otherwise ligates the two hyphens into an en dash, breaking copied commands.
+                paragraph=re.sub(r"(?<!\S)--([a-zA-Z][a-zA-Z0-9-]*)",
+                                 r"\\mbox{\\texttt{-{}-\1}}",paragraph)
+            body.append(paragraph+r"\par")
     return "\n".join(body+[r"\end{document}",""])
 
 
@@ -179,6 +256,12 @@ def supplement(reg,source,book,results,order):
     for num,k in enumerate(order,1):
         r=refs[k]
         document=r["document"]
+        if "sections" in document:
+            sources.append(dict(number=num,title=r["title"],doi=r["doi"],version=document["version"],
+                                document=document["url"],sections_sha256=document["sha256"],
+                                metadata_sha256=document["metadata_sha256"],located_pages=[],
+                                located_sections=[p["section"] for p in document["sections"]]))
+            continue
         sources.append(dict(number=num,title=r["title"],doi=r["doi"],version=document["version"],
                             document=document["url"],sha256=document["sha256"],
                             located_pages=[p["page"] for p in document["passages"]]))
@@ -201,12 +284,31 @@ def supplement(reg,source,book,results,order):
                 checks=results["checks"],additional_check=results.get("diagnostic"),public_queries=book["queries"],
                 indexed_records=book.get("total"),missed_queries=book.get("missed"),sources=sources,
                 datasets=book.get("datasets",[]))
+    if "target" in book:
+        result["venue_search"]=book["target"]["evidence"]
+    if "validation" in plan:
+        result["validation"]=results["validation"]
+        result["validation_rules"]=results["validation_rules"]
+        result["validation_locked"]=reg["validation_locked"]
+        result["comparisons"]=book.get("comparisons",[])
+        if "reporting" in results:
+            result.update(reporting=results["reporting"],report_view=results["report_view"])
+        if "exploratory" in results:
+            result["exploratory"]=results["exploratory"]
+    if "exhibits" in plan:
+        import journal_claims
+        journal_claims.check(results["tables"],results["claims"])
+        result.update(figure=results["figure"],claims=results["claims"])
     if "followup" in results:
         result["followup"]=results["followup"]
     result["verification"]=dict(program="journal_verify.py",requires="Python standard library",
         command="python journal_verify.py S1_File.json"+(" --resample" if kind=="linkage" else ""),
         scope="This check starts from the supplied measurements or aggregates. "
               "Reproduction from the original inputs is a separate step.")
+    if "validation" in plan and not results.get("followup"):
+        result["verification"].update(program="S2_Code.zip",command="python -I S2_Code.zip S1_File.json",
+            scope="Aggregate checks. Append --inputs cases/inputs.json to replay case-level predictions. "
+                  "Raw inputs and later exploratory tables require the study-specific programs.")
     if "archives" in results:
         result["archives"]=results["archives"]
     if kind=="measurements":
@@ -260,10 +362,18 @@ def report(state,reg,answers):
                   if state["records"] else f"전문 대조 {state['references']}편",
                   f"분석 뒤 추가한 비교 `{state['experiment']}`"])
     for key,title in (("audit","초안 근거 점검"),("check","수정 원고 근거 점검")):
+        if key not in answers:
+            continue
         check=answers[key]
         lines.extend(["### "+title,check["evidence"],check["calculations"],check["language"]])
         findings(lines,check["issues"])
-    checks=["python scripts/journal.py replay PROJECT --plan PLAN.json"]
+    if state.get("refined"):
+        lines.extend(["### 앞선 검토와의 관계",
+            f"앞서 심사한 본문 `{state['parent_article']}`의 분석 결과를 다시 확인했습니다. "
+            "기존 검토와 지적은 이번 검토에 제공하지 않았습니다. 아래 사용량은 새 원고와 구분합니다.",
+            f"이전 연구까지의 요청 {state['previous_requests']}회 · 이번 원고 {state['requests']}회"])
+    checks=["python scripts/journal.py reproduce PROJECT --plan INPUTS.json" if state.get("refined")
+            else "python scripts/journal.py replay PROJECT --plan PLAN.json"]
     if state["followup"]:
         checks.append("python scripts/journal.py replay-followup PROJECT --plan FOLLOWUP.json")
     checks.append("python scripts/journal.py check-texts PROJECT --plan SOURCES.json")
@@ -285,6 +395,16 @@ def report(state,reg,answers):
                   "```text\n"+"\n".join(checks)+"\n```",
                   "## 투고 규정 확인",*["- ["+key+"]("+url+")" for key,url in GUIDANCE.items() if key!="checked"],
                   "형식 확인 기준일 "+GUIDANCE["checked"]+". 투고 시점에 해당 학술지의 최신 규정을 확인하세요."])
+    if "target" in state:
+        info=state["target"]
+        lines=lines[:lines.index("## 투고 규정 확인")]
+        n=len(info["evidence"]["comparisons"])
+        lines=[line.replace(f"전문 대조 {state['references']}편",f"기존 전문 {state['references']-n}편과 추가 본문 구절 {n}편")
+               .replace("추천 편집자와 기피 심사자도 확인합니다.","학술지별 서류를 확인합니다.") for line in lines]
+        lines.extend(["## 투고 규정 확인 · "+info["name"],info["basis"],
+                      "심사본의 문구와 수치는 유지합니다. 조판할 때 보충자료 안내의 위치는 학술지 설정을 따릅니다.",
+                      *["- ["+k+"]("+v+")" for k,v in info["guidance"].items()],
+                      "확인일 "+info["checked"]+". 제출 전에 최신 규정을 다시 확인하세요."])
     return "\n\n".join(lines)+"\n"
 
 
@@ -292,6 +412,11 @@ def bundle(folder,state,reg,source,book,blocks,order,final,answers,*,create=Fals
     require(state["next_stage"] is None and state["review"] and not state["errors"],
             "Complete the scientific assessment and correct document errors before export")
     s1=supplement(reg,source,book,final,order)
+    if "validation" in reg["plan"]:
+        # Use the exact public methods, including corrections made before the assessment.
+        start=blocks.index(("sub","Analysis plan and scope"))+1
+        end=blocks.index(("sub","Sources and research tools"),start)
+        s1["analysis_notes"]=[value for kind,value in blocks[start:end] if kind=="p"]
     if state["kind"]=="thresholds" and state["followup"]:
         extension=checked(folder/"followup-plan.json")
         s1["followup_files"]=[dict(dataset=d["name"],member=d["member"],sha256=extension["files"][d["file"]])
@@ -301,23 +426,57 @@ def bundle(folder,state,reg,source,book,blocks,order,final,answers,*,create=Fals
     payload=json.dumps(s1,ensure_ascii=False,sort_keys=True,indent=2,allow_nan=False)+"\n"
     require(not re.search(r"(?i)\b[A-Z]:[\\/]|\bfile://|[\w.+-]+@[\w.-]+\.[a-zA-Z]{2,}",payload),
             "Remove local path or contact information from the supplement")
-    texts={"paper.md":state["article"],"paper.tex":latex(blocks),
-           "S1_File.json":payload,"report.md":report(state,reg,answers)}
-    fingerprints={k:sha(v) for k,v in texts.items()}
     manifest=folder/"bundle.json"
-    for name in [*texts,"bundle.json","author.json"]:
+    # Recheck already issued manuscripts with their original typesetting convention.
+    ensure_unlinked(manifest)
+    layout={} if create else checked(manifest)
+    literal=create or layout.get("literal_options",False)
+    compact=("report_view" in state) if create else layout.get("compact_title",False)
+    texts={"paper.md":state["article"],"paper.tex":latex(blocks,literal_options=literal,compact_title=compact,target=state.get("target")),
+           "S1_File.json":payload,"report.md":report(state,reg,answers)}
+    payloads={k:v.encode("utf-8") for k,v in texts.items()}
+    if "target" in state:
+        from journal_round import project_packages
+        from journal_figures import graphical_abstract
+        project_packages()
+        target=state["target"]
+        payloads["GraphicalAbstract.png"]=graphical_abstract(target["figure"],target["limits"]["figure_mm"])
+    if "validation" in reg["plan"] and not s1.get("followup"):
+        from journal_package import validation_code
+        # The issued offline program is an archived research artifact. Check it against
+        # the signed manifest below rather than substituting today's verifier.
+        code=folder/"S2_Code.zip"
+        ensure_unlinked(code)
+        payloads["S2_Code.zip"]=validation_code() if create else code.read_bytes()
+    if "exhibits" in reg["plan"]:
+        import journal_figures
+        from journal_round import project_packages
+        project_packages()
+        payloads.update(journal_figures.pair_plot(final["figure"]))
+    fingerprints={k:sha256(v).hexdigest() for k,v in payloads.items()}
+    if "exhibits" in reg["plan"]:
+        import journal_exhibits
+        fingerprints.update(journal_exhibits.artifacts(reg["plan"]["exhibits"],folder))
+        if "exploratory" in final:
+            fingerprints.update(journal_exhibits.artifacts(final["exploratory"],folder))
+    for name in [*payloads,"bundle.json","author.json"]:
         ensure_unlinked(folder/name)
         if create:
             require(not (folder/name).exists(),"Existing file would be overwritten: "+name)
     if create:
-        import journal_author
-        form=journal_author.form(state,reg["plan"]["human_data"])
-        for name,value in texts.items():
-            write_atomic(folder/name,value.encode("utf-8"),new=True)
+        if "target" in state:
+            from journal_submission import form as author_form
+        else:
+            from journal_author import form as author_form
+        form=author_form(state,reg["plan"]["human_data"])
+        for name,value in payloads.items():
+            write_atomic(folder/name,value,new=True)
         write_atomic(folder/"author.json",(json.dumps(form,indent=2)+"\n").encode("utf-8"),new=True)
-        signed(manifest,files=fingerprints)
+        signed(manifest,files=fingerprints,literal_options=True,compact_title=compact)
     record=checked(manifest)
-    require(record["files"]==fingerprints,"The assessment, supplement or document no longer matches")
-    for name,value in texts.items():
-        require((folder/name).read_bytes()==value.encode("utf-8"),"Edited file: "+name)
+    saved=record["files"]
+    changed=sorted(k for k in saved.keys()|fingerprints.keys() if saved.get(k)!=fingerprints.get(k))
+    require(not changed,"The assessment, supplement or document no longer matches: "+", ".join(changed))
+    for name,value in payloads.items():
+        require((folder/name).read_bytes()==value,"Edited file: "+name)
     state["files"]=fingerprints

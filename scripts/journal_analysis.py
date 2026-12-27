@@ -18,7 +18,8 @@ def signed(path, **values):
 
 
 def validate(plan, root):
-    require(set(plan)=={"kind","config","hypothesis","alternative","test","limits","data","human_data"},
+    require(set(plan)-{"exhibits","validation"}=={"kind","config","hypothesis","alternative","test","limits","data","human_data"}
+            and (not {"exhibits","validation"}.intersection(plan) or plan["kind"]=="measurements"),
             "Provide the study kind, config, hypothesis, alternative, test, limits, data and human_data")
     for field in ("hypothesis","alternative","test","limits","data"):
         item = plan[field]
@@ -35,6 +36,11 @@ def validate(plan, root):
         return {s["file"]: digest_file(resolve_source(root,s["file"])) for s in cfg["datasets"]}
     if plan["kind"]=="linkage":
         return method.validate(cfg)
+    if "validation" in plan:
+        import journal_validation
+        require(isinstance(plan["validation"],dict) and cfg["design"]=="paired",
+                "Use a validation lock with a paired measurement plan")
+        journal_validation.inputs(root,plan["validation"])
     return method.validate(cfg, root)
 
 
@@ -63,16 +69,34 @@ def code(kind):
     return {name: digest_file(Path(__file__).with_name(name+".py")) for name in names}
 
 
+def study_code(kind,record):
+    active=code(kind)
+    if "validation" in record:
+        for module in ("journal_trials","journal_validation","retained_series"):
+            active[module]=digest_file(Path(__file__).with_name(module+".py"))
+    if "exhibits" in record:
+        active=dict(active,journal_exhibits=digest_file(Path(__file__).with_name("journal_exhibits.py")))
+    return active
+
+
 def register(project, path):
     file = project/"journal"/"protocol.json"
     ensure_unlinked(file)
     require(not file.exists(),"A study is already registered. Select a fresh project.")
     question = research.read_project(project/"research.json")["question"]
     plan = read(path)
+    import journal_validation
+    locked=journal_validation.binding(file.parent,question,plan.get("validation"))
     files = validate(plan,path.parent)
     require(len(files)==len(set(files.values())), "Duplicate input content")
+    if "exhibits" in plan:
+        import journal_exhibits as exhibits
+        exhibits.artifacts(plan["exhibits"], file.parent)
+        exhibits.read_tables(plan["exhibits"], path.parent, files)
     file.parent.mkdir(exist_ok=True)
-    scope={"interval_scope":"within_phase"} if plan["kind"]=="measurements" else {}
+    scope={"interval_scope":"explicit_levels"} if plan["kind"]=="measurements" else {}
+    if locked:
+        scope["validation_locked"]=locked
     signed(file, question=question, plan=plan, files=files,**scope,
            registered=datetime.now(timezone.utc).isoformat())
 
@@ -85,7 +109,7 @@ def raw(method, cfg, root, kind):
 
 def current(folder,kind,source,*,replayed=False):
     """A newer implementation needs a matching fresh run. Preserve the original measurement record."""
-    active=code(kind)
+    active=study_code(kind,source.get("values",{}))
     if source["code"]==active:
         return True
     return replay_matches(folder/"replay.json",source["sha256"],active,replayed)
@@ -106,6 +130,17 @@ def replay_matches(proof,observations,active,replayed):
     return False
 
 
+def analysis_tables(method,plan,values):
+    result=method.analyze(plan["config"],values)
+    if "validation" in plan:
+        import journal_trials
+        journal_trials.attach(result,values["validation"])
+    if "exhibits" in plan:
+        import journal_exhibits
+        journal_exhibits.attach(result,plan["exhibits"],values["exhibits"])
+    return result
+
+
 def inspect(project, command, path=None):
     folder = project/"journal"
     reg = checked(folder/"protocol.json")
@@ -113,7 +148,12 @@ def inspect(project, command, path=None):
             "The registered question changed")
     plan = reg["plan"]
     kind,cfg = plan["kind"],plan["config"]
+    import journal_validation
+    journal_validation.binding(folder,reg["question"],plan.get("validation"))
     method = adapter(kind)
+    if "exhibits" in plan:
+        import journal_exhibits as exhibits
+        exhibits.artifacts(plan["exhibits"],folder)
     if path is not None:
         require(plan==read(path) and reg["files"]==validate(plan,path.parent),
                 "The plan or its inputs no longer match registration")
@@ -124,12 +164,18 @@ def inspect(project, command, path=None):
         require(path is not None,"Select the registered plan beside its original inputs")
         if command=="run":
             require(not file.exists(),"Analysis is frozen. Use replay to compare measurements.")
-        implementation = code(kind)
+        implementation = study_code(kind,plan)
         values = raw(method,cfg,path.parent,kind)
-        require(implementation==code(kind) and plan==read(path) and reg["files"]==validate(plan,path.parent),
+        if "validation" in plan:
+            import journal_trials
+            trial=journal_validation.inputs(path.parent,plan["validation"])
+            values["validation"]=journal_trials.assess(path.parent,cfg,trial)
+        if "exhibits" in plan:
+            values["exhibits"]=exhibits.read_tables(plan["exhibits"],path.parent,reg["files"])
+        require(implementation==study_code(kind,plan) and plan==read(path) and reg["files"]==validate(plan,path.parent),
                 "The implementation or an input changed during measurement")
         if command == "run":
-            results = method.analyze(cfg,values)
+            results = analysis_tables(method,plan,values)
             signed(file, registration=reg["sha256"], code=implementation, python=platform.python_version(),
                    values=values)
     if not file.exists():
@@ -140,5 +186,5 @@ def inspect(project, command, path=None):
     if command=="replay":
         require(digest(values)==digest(source["values"]), "Fresh measurements differ from those on file")
     if results is None:
-        results = method.analyze(cfg,source["values"])
+        results = analysis_tables(method,plan,source["values"])
     return reg,source,results

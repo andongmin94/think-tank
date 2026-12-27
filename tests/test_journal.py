@@ -99,8 +99,8 @@ def assessment(accept):
 
 def double(monkeypatch,p,answers):
     calls=[]
-    def request(packet,schema,project,*,batched):
-        assert p==project and batched
+    def request(packet,schema,project,*,batched,timeout):
+        assert p==project and batched and timeout==900
         assert all(k not in packet for k in ["private-","unseen-","observations.csv","repeat.csv",str(p),"source1.txt"])
         calls.append(packet)
         return answers.pop(0)
@@ -147,6 +147,73 @@ def test_registration_replay_consent_and_text_integrity(example,monkeypatch):
     file=p/"journal/protocol.json"
     save(file,{**checked(file),"question":"A new research question?"})
     with pytest.raises(ValueError,match="Edited record"):
+        app.execute(p,"verify")
+
+
+def test_figure_tiff_alignment_is_deterministic():
+    from io import BytesIO
+    from PIL import Image
+    from journal_figures import tiff_padding
+    for width in (1,2):
+        stream=BytesIO()
+        Image.new("RGB",(width,1),"white").save(stream,"TIFF",compression="tiff_lzw")
+        data=stream.getvalue()
+        with Image.open(BytesIO(data)) as img:
+            end=img.tag_v2[273][-1]+img.tag_v2[279][-1]
+            assert img.tag_v2.offset-end==width%2
+        if width==1:
+            altered=data[:end]+b"X"+data[end+1:]
+            assert tiff_padding(altered)==data[:end]+b"\0"+data[end+1:]
+        else:
+            assert tiff_padding(data)==data
+
+
+def test_measurement_exhibits(example,monkeypatch):
+    p,path,_=example
+    root=path.parent
+    def fingerprint(file):
+        return sha256(file.read_bytes()).hexdigest()
+    plan=json.loads(path.read_text(encoding="utf8"))
+    csv=root/"observations.csv"
+    data=dict(inputs={csv.name:fingerprint(csv)},supplement=[],tables=[
+        dict(title="Repeated trials",columns=["Set","A","B"],rows=[["All","1","3"]],note="All trials.")])
+    prepared=save(root/"summary.json",data)
+    (p/"journal").mkdir()
+    script=p/"journal/S2_Check.py"
+    script.write_text("raise RuntimeError('Do not run a supplied file')",encoding="utf8")
+    plan["exhibits"]=dict(file=prepared.name,sha256=fingerprint(prepared),
+        methods=["We tabulated repeated trials."],description="S2 File. Study code.",
+        artifacts={script.name:fingerprint(script)},figure=dict(table=3,rows=[["All",0]],
+        series=[["A",1],["B",2]],axis="Seconds",caption="Trial means."))
+    save(path,plan)
+    local(example)
+    assert app.execute(p,"replay",path=path)["current_code"]
+    def reading(n):
+        return dict(narrative(n,"The difference varies."),reading=["We measured {{1,2}}."]*n)
+    audit=dict(experiment="sign",evidence="Checked",calculations="Checked",language="English",issues=[])
+    calls=double(monkeypatch,p,[reading(3),audit,reading(4),
+        dict(evidence="Sources",calculations="Recomputed",language="Clear",issues=[issue()]),
+        reading(4),assessment(True)])
+    for stage in ("write","audit","revise","check","polish","review"):
+        step(p,stage)
+    assert all("figure_data" in s and prepared.name not in s and "RuntimeError" not in s for s in calls)
+    assert "Change is B minus A, computed before rounding." in calls[-1]
+    assert "95% nominal marginal coverage" in calls[-1]
+    state=app.execute(p,"export")
+    assert state["arithmetic"]["exhibits"]==dict(points=1,linked_cells=4)
+    assert state["files"][script.name]==fingerprint(script)
+    assert state["files"]["Fig1.png"]==fingerprint(p/"journal/Fig1.png")
+    sources=save(root/"list.json",dict(sources=plan["config"]["data"]["sources"]))
+    assert app.execute(p,"reproduce",path=sources)["reproduction"]["identical_recorded_code"]
+    s1=json.loads((p/"journal/S1_File.json").read_text(encoding="utf8"))
+    s1["measurements"][2]["rows"][0][1]="2"
+    with pytest.raises(ValueError,match="Figure"):
+        verifier.verify(s1)
+    save(prepared,dict(data,inputs={}))
+    with pytest.raises(ValueError,match="Different aggregate"):
+        app.execute(p,"replay",path=path)
+    script.write_text("changed",encoding="utf8")
+    with pytest.raises(ValueError,match="reproduction file"):
         app.execute(p,"verify")
 
 
@@ -278,13 +345,21 @@ def test_block_unfinished_and_no_duplicate_calls(example,monkeypatch):
     def broken(*args,**kwargs):
         raise ValueError("transport unavailable")
     monkeypatch.setattr(app.model,"request",broken)
-    pending=app.execute(p,"verify")
+    pending=app.execute(p,"verify",preview=True)
     with pytest.raises(ValueError,match="transport"):
         app.execute(p,"write",consent=pending["token"])
-    state=app.execute(p,"verify")
-    assert state["next_stage"]=="interrupted" and state["requests"]==1
+    state=app.execute(p,"verify",preview=True)
+    assert state["next_stage"]=="write" and state["requests"]==1
+    assert state["preview"]==pending["preview"] and state["token"]!=pending["token"]
     with pytest.raises(ValueError,match="attempt"):
         app.execute(p,"write",consent=pending["token"])
+    calls=double(monkeypatch,p,[narrative(2,"A result.")])
+    done=app.execute(p,"write",consent=state["token"])
+    assert done["requests"]==2 and done["next_stage"]=="audit" and calls==[pending["preview"]]
+    assert len(list((p/"journal").glob("write*.request.json")))==2
+    with pytest.raises(ValueError):
+        app.execute(p,"write",consent=state["token"])
+    assert len(calls)==1
 
 
 def test_reject_shared_ids_and_unsupported_numbers(example,monkeypatch):
@@ -324,6 +399,26 @@ def test_author_typesetting_preserves_reviewed_counts_and_prose():
     assert r"1 error among 31 passes and 11 errors among 11 passes. At $q=1+\sqrt{0.001}$." in paper
     assert "0 errors among 1 pass and 1 error among 1 pass." in paper
     assert blocks[0][1]==counts
+
+
+def test_ordered_review_citations_keep_terminal_punctuation(example):
+    p=local(example)
+    reg,source,result=analysis.inspect(p,"verify")
+    book=lit.bind(p/"journal",reg["sha256"])
+    for w in book["works"]:
+        w.update(authors="Same Author",title="Same title?")
+    text="1. Same Author. Same title? Venue.\n2. Same Author. Same title? Venue."
+    def numbers(order):
+        packet,_=writing.request("review",reg,source,result,book,text,citation_order=order)
+        return [s["citation_number"] for s in json.loads(packet.split("EVIDENCE JSON\n")[1])["sources"]]
+    assert numbers(None)==[None,None]  # Replay of an older request.
+    assert numbers(["R2","R1"])==[2,1]
+    with pytest.raises(ValueError,match="reference order"):
+        numbers(["R1","R1"])
+    blocks=[("title","Title"),("short","Short"),("section","Abstract"),("p","Same content.")]
+    compact=latex(blocks,compact_title=True)
+    assert r"\vspace{25pt}" not in compact and "Same content." in compact
+    assert r"\vspace{25pt}" in latex(blocks)
 
 
 def test_presentation_escape_and_citation_checks():
@@ -579,6 +674,21 @@ def test_replay_proof_bound_to_original(example,monkeypatch):
     assert app.execute(p,"verify")["current_code"]
     monkeypatch.setattr(analysis,"code",lambda kind:dict(updated="yet another"))
     assert not app.execute(p,"verify")["current_code"]
+
+
+def test_inline_requirements_preserve_original_and_reject_conflicts():
+    summary="The calculation is supported. required — ① Identify the units. ② Report the interval. ③ Clarify Table 5."
+    original=dict(verdict="minor_revision",assessment=summary,required=[])
+    assert [r["problem"] for r in response.issues(original)]==[
+        "Identify the units.","Report the interval.","Clarify Table 5."]
+    assert not original["required"] and original["assessment"]==summary
+    for text in ("① Missing label.", "Not required — ① Example.", "Required — ② First.",
+                 "required: ① A ③ B", "required — ① A ① B", "required — ① A. 2) B.",
+                 "required — ① A. required — ① B.", "required — ① A.\nOther notes."):
+        assert not response.issues(dict(original,assessment=text))
+    embedded='{"required":[{"location":"A","problem":"B","change":"C"}]}'
+    assert not response.issues(dict(original,evidence=embedded))
+    assert not response.issues(dict(original,verdict="accept"))
 
 
 def test_numbered_requirements_preserve_the_source_and_block_inconsistent_verdicts(example,monkeypatch):

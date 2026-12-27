@@ -124,7 +124,7 @@ Windows의 한글·공백 경로에서 Git, uv, Python, Node.js와 두 CLI가 PA
 
 ## 국제 학술지 원고
 
-`scripts/journal.py`는 질문을 고정하고 자료·계산·문헌을 대조한 뒤 영문 연구 논문을 만듭니다. [Paper Factory](https://github.com/andongmin94/paper-factory)의 **연구 검증 → 국제 학술지용 원고**에서 같은 단계를 실행할 수 있습니다. 조판 기준은 [PLOS ONE의 연구 논문 안내](https://journals.plos.org/plosone/s/submission-guidelines)와 [LaTeX 양식](https://journals.plos.org/plosone/s/latex)입니다. 각 연구는 새 폴더에서 시작합니다.
+`scripts/journal.py`는 질문을 고정하고 자료·계산·문헌을 대조한 뒤 영문 연구 논문을 만듭니다. [Paper Factory](https://github.com/andongmin94/paper-factory)의 **연구 검증 → 국제 학술지용 원고**에서 같은 단계를 실행할 수 있습니다. 투고지를 지정하지 않을 때의 기본 조판 기준은 [PLOS ONE의 연구 논문 안내](https://journals.plos.org/plosone/s/submission-guidelines)와 [LaTeX 양식](https://journals.plos.org/plosone/s/latex)입니다. 각 연구는 새 폴더에서 시작합니다.
 
 | `kind` | 다루는 질문 | 재현할 때 확인하는 내용 |
 | --- | --- | --- |
@@ -167,11 +167,90 @@ python scripts/journal.py replay PROJECT --plan data/plan.json
 
 `PROJECT`는 연구 폴더 경로입니다. `register`는 가설과 실패 조건, 원본 해시를 로컬에 기록합니다. 공개 사전등록과 구분하세요. `run`은 한 번 측정하며 `replay`는 같은 입력에서 다시 계산해 저장값과 비교합니다. 계산 방법이 달라졌을 때 일치하기 전까지 집필과 내보내기를 중지합니다.
 
+별도로 계산한 공개 집계표가 있는 측정 연구는 계획에 선택 항목 `exhibits`를 넣을 수 있습니다. [작동 예제](tests/test_journal.py)에서 `test_measurement_exhibits`를 참고하세요. 입력 CSV의 파일별 해시가 일치하는 집계 JSON만 연결합니다. 표와 방법, 그림 설명은 집필과 심사에 전달하므로 개인별 기록을 넣지 마세요. 그림의 표 번호는 1부터, 행과 열은 0부터 셉니다. 원고의 표 인용은 머리글을 제외한 행과 열을 각각 1부터 셉니다. `journal` 폴더에 둔 보충 코드·자료 목록은 해시만 검사합니다. 집계 전의 원자료부터 재현할 때는 검토한 연구별 코드를 별도로 실행하세요.
+
+### 외부 검증과 고정 조건별 비교
+
+대응 측정 연구에서 새 자료를 보기 전에 `python scripts/journal.py plan-validation PROJECT --plan data/validation.json`을 실행합니다. 이미 등록한 연구는 그대로 두고 새 연구에 시작하세요. 검증 설계와 실제 입력 파일을 등록한 시각을 따로 남깁니다. 이 기록만으로 자료를 처음 본 시각을 증명할 수는 없습니다.
+
+1. [설비 예측 예제](tests/test_journal_validation.py)의 `study`와 `test_freeze_recalculate_and_portable_check`처럼 후보 단위, 자료원, 시작일과 종료일, 최소 관측 수, 사건 유형, 방법별 설정 수와 비교 기준을 지정합니다. 외부 자료원은 기존 자료와 출처·단위 ID·기간이 달라야 합니다. 기존 자료원의 다른 기간은 `temporal`로 구분합니다. ID 체계가 다르면 위치나 원자료 이력도 연구자가 대조하세요.
+2. 계획 파일 옆에 `validation.json`, `profiles.csv`와 조건별 측정 CSV를 둡니다. 측정 CSV에는 단위·조건·오차와 `day`가 필요합니다. `profiles.csv`는 `source,unit,day,event,stratum,target` 뒤에 방법별 예측값 `Method_1`, `Method_2` 등을 둡니다. 비용을 비교할 때는 `Method_cost`도 넣습니다. 그날의 예측값에서 절대오차를 다시 계산해 한 건씩 측정값과 맞춥니다.
+3. 구간을 비교하면 `intervals.csv`에 같은 `source,unit,day,target`과 두 방법 각각의 `_lo`, `_hi`를 넣습니다. 공통 사례에서 구성요소를 바꾼 추정값은 `base,part1,part2,both` 네 열에 넣습니다. 실제 관측과 재구성한 입력은 `observed`, `derived`로 구별합니다. 구간을 벗어난 횟수·중점의 오차·구간 폭을 함께 판정합니다.
+4. 측정 계획의 `validation`에 `journal/validation-plan.json`의 `sha256`을 `lock`으로, `design_sha256`을 같은 이름으로 넣습니다. `files`에는 `profiles`와 사용한 경우 `intervals`의 SHA-256을 적고 앞의 `register`, `run`, `replay`를 사용합니다. `prior_work`에 지정한 DOI마다 `sources.json`의 `comparisons`에 `doi, pages, shared, difference`를 넣습니다. 첫 쪽을 제외하고 확인한 서로 다른 두 쪽 이상의 구절과 대조합니다.
+
+각 설정의 평균 절대오차와 큰 오차 횟수를 따로 계산합니다. 설정별 오차를 먼저 평균했을 때와 모든 고정 설정에서 우열이 뒤집히는 방법 쌍을 찾습니다. 같은 비용 상한에서는 가장 유리한 경쟁 방법을 자동으로 고르고, 결과를 본 뒤 고른 단일 최적 설정도 별도로 표시합니다. [시계열 함수](scripts/retained_series.py)는 정수 격자에서 요약 통계로 가능한 횟수를 계산하고 정렬한 차이의 실제 저장 크기를 확인하는 데 쓸 수 있습니다. 비교할 방법의 구현과 비용 측정은 연구별로 준비합니다.
+
+초안 점검 뒤 추가로 찾은 반례는 기존 판정과 분리합니다. `exhibits`가 있는 외부 검증 연구에서 `context`에 기존 설명 목록 대신 `definitions`와 `exploratory`가 있는 JSON을 넘길 수 있습니다. `definitions`는 같은 설명 목록입니다. `exploratory`에는 원래 `profiles`의 SHA-256, 추가 프로그램별 해시인 `artifacts`, 방법 문단 목록 `methods`, 재현 설명 `description`, 집계표 목록 `tables`를 넣습니다. 등록 자료와 프로그램이 같으면 덮어쓸 수 없습니다. 프로그램은 자동으로 실행하지 않습니다.
+
+서로 겹치지 않는 그룹을 하나씩 제외한 집계표는 열을 `Sample, 그룹명 removed, Remaining, Mean first, 기준 방법명`과 고정 설정별 횟수 순으로 지정합니다. 각 그룹을 뺄 때 감소한 횟수의 합을 원래 횟수와 대조합니다. `Sample, Omitted, Groups, Persist, Min, Max` 요약표가 있으면 두 부등식의 차이 중 작은 값으로 순위 역전이 유지된 횟수와 최솟값·최댓값을 검산합니다. [정렬한 차이를 저장하는 다른 방법](scripts/retained_gaps.py)도 같은 바이트 수 안에서 큰 차이를 따로 보관하는 경우를 비교합니다.
+
+측정값과 검증 입력은 재현할 때 필요합니다. `python -I S2_Code.zip S1_File.json --inputs data/inputs.json`으로 집계와 검증 판정을 재계산합니다. 원자료에서 사례별 예측을 만드는 과정과 사후 분석은 연구별 코드로 확인합니다. 심사 지적을 그대로 남긴 원고를 보관하려면 응답을 시작하기 전에 `export`를 실행합니다.
+
+#### 비교 대상과 방향 예측을 검산해 원고 수정
+
+여러 설정을 쓰는 두 방법과 고정 기준을 비교한 연구는 `python scripts/journal.py refine PROJECT --plan rules.json`으로 검산합니다. 검토받은 원고를 수정할 때는 질문이 같은 새 연구 폴더에서 실행하세요. `previous`가 가리키는 기존 연구의 검토 원문, 측정값, 자료 지문과 보충자료를 다시 대조합니다. 원본을 그대로 두고 새 원고에는 해당 연구의 공개 재현 파일만 가져옵니다. 이전 연구는 같은 위치에 두세요. 최초 원고라면 집필과 점검이 끝나고 `correct`나 `review`를 요청하기 전에 `previous`를 빼고 실행합니다.
+
+[설비 예측 테스트](tests/test_journal_validation.py)의 두 번째 방법을 추가한 예입니다.
+
+```json
+{
+  "previous": "C:/studies/first",
+  "inputs": "C:/studies/data/inputs.json",
+  "rules": {
+    "variant": "Adjusted",
+    "anchor": "Expect Fixed minus Starts to be negative on A and B. Check the same signs against Adjusted.",
+    "signs": {"A": "-", "B": "-"}
+  }
+}
+```
+
+- `anchor`에는 고정한 `decisions` 중 기준과 두 방법, 사건 유형을 명시한 구절을 그대로 넣습니다. `signs`는 연구자가 읽은 예상 방향입니다. 기준 방법의 오차에서 각 방법의 오차를 뺀 값에 적용하며, 프로그램은 구절과 이름의 일치 및 실제 관측 방향을 검사합니다. 결과를 본 뒤 입력한 부호 자체가 사전등록 근거가 되지는 않습니다.
+- 모든 유형이 나타난 단위·층 조합마다 차이를 평균하고 조합에 같은 가중치를 줍니다. 0은 엄격한 부호 예측에 어긋납니다. 짝이 없거나 최소 표본에 못 미치면 판정을 보류합니다. `rules.link`에 `table`(본문 표 제목), `where`(추가 행 선택 조건), `columns`(방법별로 사건 이름을 열 이름에 연결한 객체)를 지정하면 본문 표의 값도 대조합니다. 첫 열은 표본명입니다.
+- `correct`에 전달하는 구절 교정 목록에서 `implication`과 `conclusion`에 각각 `{{scope}}`를 한 번 넣습니다. 검산한 결과에 맞춰 표본과 비교 방법을 넣고, 다른 고정 기준에서 결론이 바뀌면 함께 표시합니다. 보충 판정표에는 모든 방향 예측과 실패를 남깁니다. 새 측정 원고의 표 주석은 비교 수에 따른 정규 근사의 개별 명목 수준과 전체 95% 기준, 부트스트랩의 개별 95%를 구분합니다.
+- `verify --preview`로 수정된 검토 입력을 확인합니다. 재심을 요청받고 사용을 승인받은 경우에만 `review`를 실행합니다. 이전 판정과 지적은 보내지 않습니다. 집계 검산은 S1만으로 가능하며 원자료에서 다시 계산할 때는 `--inputs`와 해당 연구의 재현 코드를 사용합니다.
+
+### 센서의 임계값 지속시간과 저장 용량 비교
+
+새 연구의 질문과 같은 'question'을 가진 JSON으로 시작합니다. 이 경로는 12개 정수 눈금(−1000~1000)을 48비트에 기록합니다. 관측 간격과 단위, 블록 수, 기준값과 방향, 관측망과 센서 종류는 연구별로 지정합니다. 기기 교정이나 물리량의 측정불확도는 이 계산으로 추정하지 않습니다.
+
+~~~powershell
+python scripts/journal.py sensor-plan PROJECT --plan PLAN.json
+python scripts/journal.py sensor-run PROJECT --plan PROJECT/matrix/inputs.json
+python scripts/journal.py sensor-check PROJECT --plan PROJECT/matrix/inputs.json
+python scripts/journal.py sensor-paper PROJECT --plan PROJECT/article.json
+~~~
+
+- 계획에 minutes, blocks, block=12, bits=48, cutoffs, assumptions, decision, budget_test, scope와 panels를 둡니다. 각 표본은 name, role(reference 또는 external), network, sensor, unit, sites, min_cases, min_sites, period, grid, screen, side(lt 또는 ge), thresholds가 필요합니다. 첫 경계와 손실 기준이 주 분석입니다. 외부 표본은 관측망과 센서 종류를 모두 바꿉니다. 별도 기간에 비교할 방법은 새 자료를 얻기 전 sensor-reserve로 한 번 더 고정할 수 있습니다.
+- 입력 목록의 sources 배열은 계획 순서로 panel, site, file, scheduled, kept, source_sha256을 받습니다. 같은 폴더의 CSV는 머리글 없이 사례 번호, 원래 분 단위 지속시간(없으면 −1), 시간순 눈금으로 구성합니다. 기기와 날짜가 겹치거나 저장 후 재현에 실패하면 중단합니다. 지점별 동일 가중치, 고정 시각별 건수, 순위 기록과 진폭 양자화의 오차 및 허용 구간을 함께 확인합니다.
+- article.json은 필자 원고와 출처, 규격을 입력받습니다. sections의 body에는 문단, sub, equation, table, chain, plot을 넣습니다. 문헌은 [@key], 계산값은 예를 들어 <<A.scores.0.mae.Nested:.3f>>로 연결합니다. 선택 항목 transition_bands의 manifest와 limits를 지정하면 주 분석과 일치하는지 검사한 탐색용 구간표를 추가합니다. public_site_codes를 명시하지 않으면 도표의 지점 이름은 일련번호로 표시합니다. 인용 근거와 방법 설명에 개인정보를 넣지 마세요.
+- Paper Factory에서 익명 PDF를 만든 뒤 verify --preview로 전송할 원문을 검토합니다. review는 승인된 내용에 한해 한 번만 실행합니다. sensor-prepare는 별도 저자 정보로 로컬 확인용 원고와 입력표를 만듭니다. 내부 심사 결과와 저자 승인 여부는 별개입니다. 합성 입력과 검증 예시는 tests/test_journal_sensors.py에 있습니다.
+
+### 학술지 비교와 추가 문헌 대조
+
+연구 주제와 공개 규정의 출처를 후보별로 기록하면 `venues`가 주제 일치 항목, 투고·게재·페이지·컬러 비용, AI 사용 조건과 분야별 지표를 대조합니다. 규정을 자동 수집하거나 주제 일치 개수를 게재 확률로 환산하지 않습니다. 학술지 결정 전에는 `selected`와 `query`를 생략할 수 있습니다.
+
+```text
+python scripts/journal.py venues PROJECT --plan data/venues.json
+python scripts/journal.py queries PROJECT --plan data/venues.json
+python scripts/journal.py search PROJECT --plan data/venues.json --allow-search TOKEN
+python scripts/journal.py target PROJECT --plan data/target.json
+```
+
+- `venues.json`의 `topics`와 각 `venues[]`의 `topics`는 비교할 주제어 목록입니다. 후보마다 `name, issn, checked, route, fees, drafting, basis, guidance, metrics`를 적습니다. 확인일은 YYYY-MM-DD, 출판 경로는 `subscription` 또는 `open`, AI 규정은 `disclose, permission, prohibited, unknown` 중 하나입니다. `guidance`에는 `scope, instructions, fees, ai`의 HTTPS 주소가 필요합니다.
+- `fees`의 `submission, publication, pages, colour`를 각각 `free, paid, unknown`으로 구분합니다. 자유 양식이나 선택형 공개 출판 안내만으로 투고료를 무료로 표시하지 않습니다. `metrics[]`에는 `system`(JCR, SJR, CiteScore), `year, field, value`(문자열), `quartile`(1~4), `source`(publisher, index, secondary), `url`을 적습니다. 수치나 등급을 모르면 null로 두세요. JCR 순위 `rank, total`을 함께 적으면 분위와 대조합니다.
+- 선택한 ISSN을 `selected`, 공개 영문 주제어를 `query`에 넣고 `queries`로 실제 전송 URL을 확인합니다. 승인한 `search`만 Crossref에 요청합니다. `venue-search.json`에 최초 결과를 고정합니다. 같은 저널의 검색 결과를 최대 25건까지 보며, 다른 학술지와 키워드까지 포괄한 검토가 필요한 경우 아래의 기본 검색도 사용하세요.
+- `target`은 집필과 근거 점검이 끝나고 `correct`와 `review`를 실행하기 **전**에 연결합니다. 이미 검토한 연구는 기존 기록을 보존하고 새 연구에서 시작합니다. 선택지의 `limits`에 예를 들어 `{"format":"latex","words":5000,"abstract":200,"running":60,"keywords":[2,5],"graphic_words":40,"figure_mm":[50,60],"orcid":false}`를 지정합니다. 자유 양식 LaTeX와 그래픽 초록에 맞는 경로입니다. 보충자료 안내를 참고문헌 뒤에 두려면 `support_before_references`를 false로 지정합니다.
+- `target.json`에 `catalog`(venues.json 상대경로), `keywords`, 그래픽 초록 문구 `summary`, 기여와 선행연구 관계 `contribution, relation`, 실제 AI 사용 범위 `ai`를 적습니다. `papers[]`에는 `doi, url, metadata, sections, anchors, overlap, difference, limit`가 필요합니다. `metadata`는 Crossref 개별 논문 응답, `sections`는 `doi, title, url, access, sections`를 담은 파일입니다. 두 경로는 설정 파일 기준입니다. 본문의 서로 다른 절 두 곳 이상에서 허용된 짧은 발췌와 그 안에 한 번만 나오는 구절을 각각 `sections` 객체와 `anchors`에 같은 절 이름으로 넣습니다. 구절 대조와 PDF 전문 확인은 별도로 집계합니다.
+- `graphic`은 예를 들어 `{"table":"Delay","by":"Group","rows":{"A":"Batch A"},"fields":["Left","Right"],"labels":["First","Last"],"title":"Delay","unit":"Milliseconds"}`로 둡니다. 한 표에서 중복 없는 행 1~3개와 음수가 아닌 두세 측정값을 선택합니다. 열이 넷이면 마지막 둘은 범위입니다. 선택 사항인 `highlight`의 숫자는 `"The delay was {1:Left} versus {1:Right} ms."`처럼 선택 순번과 열 이름으로 연결합니다. 초록 수치와 그래프가 같은 표에서 생성됩니다.
+
+익명 조판 후 Paper Factory의 `prepare`로 저자 확인용 문서를 만듭니다. 저자 정보와 실제 확인 내역은 로컬 `journal/author.json`에만 입력하며 `author`를 실행하기 전에 미확인 비용, AI 허용 범위, 보충 코드에 포함된 LICENSE와 제3자 제공 권한까지 확인하세요. 확인용 문서는 외부에 전송하지 않습니다. [로컬 합성 예제](tests/test_journal_venue.py)는 센서 지연시간을 사용합니다.
+
 ### 문헌과 집필
 
 1. `sources.json`에 `queries`(영문 검색어 최대 3개), `topics`(비교 항목별 관련 단어 목록), `papers`(허용된 원문 1~20편)를 준비합니다. 각 문헌에는 `file, title, authors, year, venue, doi, url, version`을 넣습니다. `doi`가 없으면 `null`로 둡니다. `file`은 같은 폴더의 파일명이나 절대경로입니다. `preferred`로 우선할 단어를 주거나 `anchors`에 `[[2, "원문 구절"], [5, "다른 구절"]]`처럼 서로 다른 본문 쪽의 근거를 지정할 수 있습니다.
 2. 공개 검색이 필요하면 `python scripts/journal.py queries PROJECT --plan data/sources.json`으로 실제 검색어를 먼저 확인합니다. 승인받은 경우에만 `search`에 같은 계획과 `--allow-search TOKEN`을 넘깁니다. `evidence`와 `check-texts`도 `--plan data/sources.json`을 받습니다. 원문 식별 정보와 근거가 있는 쪽을 검사합니다. 선택한 전문과의 대조만으로 최초 발견을 단정할 수 없습니다.
-3. `python scripts/journal.py verify PROJECT --preview`의 `next_stage`, `preview`와 `token`을 확인합니다. 승인된 단계만 `python scripts/journal.py STAGE PROJECT --allow-codex TOKEN`으로 진행합니다. 매번 다음 입력의 확인값이 달라집니다. 로그인한 Codex CLI를 한 단계에 한 번 사용합니다. 기록을 바꿔 실패를 지우거나 자동으로 재시도하지 않습니다. 공개 가능한 질문, 전처리 설명, 검증된 원문 발췌, 계산과 집계, 원고를 사용합니다. 원본 로그와 단위 ID는 모델 입력에서 제외합니다. 사용자가 작성한 설명에 개인정보가 섞이지 않았는지도 확인하세요.
+3. `python scripts/journal.py verify PROJECT --preview`의 `next_stage`, `preview`와 `token`을 확인합니다. 승인된 단계만 `python scripts/journal.py STAGE PROJECT --allow-codex TOKEN`으로 진행합니다. 공개 가능한 질문, 전처리 설명, 검증된 원문 발췌, 계산과 집계, 원고를 사용합니다. 원본 로그와 단위 ID는 모델 입력에서 제외합니다. 사용자가 작성한 설명에 개인정보가 섞이지 않았는지도 확인하세요.
+4. 저널 작업에서 Codex CLI 응답을 최대 15분 기다립니다. 응답 없이 끝난 요청도 기록하고 사용량에 포함합니다. 자동 재시도는 없습니다. 다시 요청할 때는 같은 입력을 `verify PROJECT --preview`로 확인하고 승인 범위 안에서 새 확인값을 사용합니다. 응답을 저장한 단계는 다시 실행할 수 없습니다.
 
 | 순서 | 작업 |
 | --- | --- |
@@ -232,6 +311,92 @@ Paper Factory에서 익명 PDF를 만든 뒤 실제 저자가 `author.json`에 �
 필수 수정 없음과 수정 지점 확인을 별도로 보고합니다. 제품의 내부 검토는 실제 학술지의 동료 심사나 게재 예측을 대신할 수 없습니다. 연구자 본인의 지적 기여, 원본 제공 권한, AI 사용 공개, 저자 전원 동의와 제출 시점의 학술지 요건을 확인하세요. 두 도구 모두 외부로 투고하지 않습니다.
 
 [PLOS의 코드 제공 지침](https://journals.plos.org/plosone/s/materials-software-and-code-sharing)은 출판 시 결과의 근거가 된 분석 코드를 제한 없이 제공하는 것을 원칙으로 합니다. 이 저장소는 사용 허락이 필요합니다. `data_and_code_rights`를 확인하기 전에 어떤 코드를 어떤 조건으로 제공할 수 있는지 검토하세요. [AI 사용 지침](https://journals.plos.org/plosone/s/ethical-publishing-practice)에 맞게 각 도구의 역할과 저자가 결과를 확인한 방법을 기록하세요.
+
+### 기존 논문을 원자료부터 재분석하기
+
+원 연구와 별도로 `research.json`에 새 질문이 있는 프로젝트를 준비합니다. 원 연구는 내보내기를 마친 상태여야 합니다. 모든 경로는 절대경로를 권장합니다. `baseline.json`의 `previous`는 원 프로젝트, `inputs`는 위의 원자료 재현용 JSON 경로입니다. 계산만 하는 연구는 `inputs`에 빈 문자열을 씁니다.
+
+```sh
+python scripts/journal.py baseline PROJECT --plan baseline.json
+python scripts/journal.py plan-revision PROJECT --plan design.json
+python scripts/journal.py reanalyze PROJECT --plan files.json
+python scripts/journal.py verify PROJECT --preview
+```
+
+`design.json`에는 기존 계획의 `kind`, `hypothesis`, `alternative`, `test`, `limits`, `data`, `human_data`와 함께 `prior_knowledge`에 이미 본 결과, `comparison`에 후보 선정 근거와 비교 방법, `ethics`에 자료 위험과 보호 방법을 적습니다. `config`는 새 분석의 설정으로 바꿉니다. 기존 사람 관련 자료의 보호 설정은 유지합니다. 분석 전에 기존 비교를 재현할 수 있는 설정인지 확인합니다. 로컬 계획 기록은 공개 사전등록을 대신하지 않습니다.
+
+| 연구 유형 | 추가 설정과 적용 범위 |
+|---|---|
+| `oscillators` | 세 입자 조화계 비교 후 `a`, `couplings`, `masses`, `windows`, `sizes`, `seeds`, `trials`, `tolerances`로 분리 가능한 반발계를 계산합니다. 같은 수를 채택한 선별법끼리 비교합니다. |
+| `thresholds` | 기존 실험과 추가 자료의 분할을 사용합니다. `ranges`에 기준 구간을 먼저 적고 `additional`에 추가 자료 설정을, `comparators`에 `["Midpoint","Absolute"]`를 지정합니다. 비율 보존과 절대 손실, 양 끝과 내부 최댓값을 구별합니다. |
+| `measurements` | 대응 성적표 연구에 사용합니다. `matrices`는 성적표 설정, `archive`는 공식 훈련·시험 파일이 있는 단변량 .ts ZIP입니다. 후보, 기준 분류기, 예산 및 크기 제한은 `journal_budget.py`의 `inputs`와 `outer`를 따릅니다. 같은 가상환경에 NumPy와 SciPy가 필요합니다. 과제별 기대 성능과 한 번의 선택에서 생기는 손실을 구분합니다. |
+| `linkage` | 시간순 UTC 기록에서 `panels`의 자료·기간·파일, `thresholds`와 `gaps`의 기준값 포함 격자, 최소 분모 `minimum`, 별도 방문자 ZIP `external`을 지정합니다. 격자 전체에서 한 ID씩 제외하고, 다른 자료와 겹치는 문자열을 제외한 결과도 계산합니다. 방문자 단위 비교만으로 세션 선택의 독립 재현을 주장할 수 없습니다. |
+
+`files.json`은 `{"input.zip":"C:/data/input.zip"}`처럼 파일명을 같은 이름의 로컬 절대경로에 연결한 객체입니다. 수치 계산만 하는 연구는 `{}`를 씁니다. 원자료나 이 경로 목록은 모델에 보내지 않습니다. 분석 코드가 바뀌면 `replay-revision`에 같은 목록을 지정해 재현합니다.
+
+1. `queries`로 확인한 검색어와 승인값을 `search`에 사용합니다. `evidence`로 허용된 전문과 인용 위치를 고정하고 `references`로 서지를 채웁니다. `check-texts`는 같은 목록으로 원문을 다시 대조합니다.
+2. `verify --preview`의 본문과 토큰을 확인하고, 해당 프로젝트에서 안내한 단계만 한 번씩 실행합니다. `redraft`와 `scrutinize`는 집필과 독립 심사입니다. 필수 수정이 있으면 `amend` 전에 `additional-analysis`로 보충 계산을 기록할 수 있습니다. 보충 설정에는 자료 이용 조건 `access`와 과제군 `families`를 지정합니다. 과제군이 없으면 빈 배열을 씁니다. 기록 연결 연구에는 `files`에 대응 원자료 목록과 `ranks`에 대체 순위 수를 넣습니다.
+3. `referee`는 수정 원고 전체를 심사합니다. 추가 지적이 있으면 `correct`에서 `field`, `before`, `after`가 있는 JSON 배열로 고친 뒤 `rereview`, 필요한 경우 한 번 더 교정한 뒤 `postcheck`를 실행합니다. 각 심사는 현재 원고와 공개 근거만 봅니다. 중단된 요청도 횟수에 포함하며 다시 실행하려면 새 확인값이 필요합니다. 이전 판정은 보존합니다.
+4. 최종 심사와 원고가 일치하면 `export`로 저자 검토용 묶음을 만듭니다. `report.md`에서 필수 수정·자료 공개·저자 확인을 별도로 봅니다. `S3_Inputs.json`은 개별 관측값을 제외한 입력 명세입니다. 희소 집계표와 코드의 공유 조건은 따로 확인하세요.
+
+내보낸 폴더에서 아래 첫 명령은 표와 원고의 일치 여부를, 두 번째는 해당 연구의 원자료를 다시 계산해 확인합니다. S1에 기록한 Python과 수치 패키지 버전을 사용하세요. 검산 프로그램은 저장소·계정·인터넷 연결 없이 실행됩니다.
+
+```sh
+python S2_Code.zip S1_File.json
+python S2_Code.zip S1_File.json --raw files.json
+```
+
+#### 같은 표본에서 결론이 바뀌는지 먼저 검사하기
+
+서로 대응하는 측정값이 있으면 연구 분야와 관계없이 `python scripts/journal.py paired-check PROJECT --plan paired.json`을 쓸 수 있습니다. 계정 호출 없이 결과를 표준 출력으로 보냅니다. 연구 폴더에 원자료, 집단명, 결과 파일을 쓰지 않습니다.
+
+```json
+{"csv":"C:/data/paired.csv","minimize":false,"loss":0.5}
+```
+
+```csv
+reference,candidate,group,weight,controlled_reference,controlled_candidate,secondary_reference,secondary_candidate
+6,8,A,1,7,7,10,9
+5,7,A,1,6,6,8,8
+8,7,B,6,8,6,4,6
+```
+
+한 행은 두 방법으로 측정한 같은 대상입니다. 첫 두 열만 필수입니다. `group`은 집단, `weight`는 양의 가중치입니다. `controlled_` 두 열에는 조건을 맞춘 비교를, `secondary_` 두 열에는 다른 결과 지표를 함께 넣을 수 있습니다. 식별 열은 제외하세요. 작을수록 나은 지표면 `minimize`를 켭니다. 모든 지표에 같은 방향을 적용하므로 방향이 다르면 먼저 맞추세요. `loss`는 같은 단위의 손실 기준이고 이를 **초과**한 건수를 셉니다.
+
+결과가 양수면 후보가 유리합니다. 단위별 평균, 가중 평균, 집단별 평균에 같은 비중을 준 결과를 구별합니다. 한 단위와 한 집단을 각각 빼고 가중 평균이 뒤집히는지도 검사합니다. 두 지표가 대립하면 가중 평균의 단순 선형 비용이 같아지는 비율을 보고합니다. 관측 단위가 독립적인지와 비용 모형이 적절한지는 별도로 검토하세요.
+
+두 `controlled_` 열이 있으면 조건을 맞추기 전후로 가중 평균 차이의 절댓값이 얼마나 변했는지도 계산합니다. 원래 조건과 통제 조건에서 **같은 행 또는 같은 집단**을 동시에 제외해 변화량의 범위와 방향이 뒤집힌 건수를 표시합니다. 차이가 줄었다고 정확도가 좋아졌다는 뜻은 아닙니다. 방향 판정에서 0과의 거리가 `1e-10` 이하면 0으로 취급합니다.
+
+설정에 `"tolerances":[0.001,0.01]`을 추가하면 각 허용차에 대해 개선, 범위 안, 악화 건수를 따로 셉니다. 경곗값은 범위 안으로 분류합니다. 이 값은 예시입니다. 두 번째 지표에도 같은 단위를 적용할 수 있는지 확인하세요. 원래 평균이나 손실은 바꾸지 않습니다.
+
+#### 이미 재분석한 연구에 검증 추가하기
+
+이전 `S1_File.json`의 형식이 `Think Tank revision S1`이면 같은 `baseline` 경로에서 시작합니다. 기존 `protocol.config`를 그대로 두고 새 설계의 `challenge`에 비교 조건을 지정합니다. 입력 파일 내용과 같은 출처의 모집 기간이 겹치는지 `reuse`에서 확인하세요. 같은 기간에 대상 선정만 바꾼 결과는 새로운 외부 검증 근거가 되지 않습니다.
+
+| 유형 | `challenge` 설정 | 첫 심사 뒤 보충 계산 |
+|---|---|---|
+| `thresholds` | `scorers`에 `["Logistic","Forest"]`, `alpha`, `trees`, `leaf`, `seed`, `limit`, `material` | 새 점수와 기존 점수의 동시 손실, 최악 사례, 가중치와 자료별 제외 |
+| `measurements` | 추가 `seeds`, 이미 본 개수 `explored`, `material`, `families`, 1부터 최대 예산까지 증가하는 `budgets` | `subset`에 중간 예산을 지정해 동점까지 포함한 선택 손실을 정확히 열거 |
+| `oscillators` | `blocks`, `harmonic`, `asymmetry`, `repulsive`, `windows`, `kept`, `meshes`, `derivative_mesh`, `step`, `precision` | 보정 전후 오차, 같은 채택 수와 같은 문턱, 정확한 계산의 누락 |
+| `linkage` | `external`에 `name`, `files`, `boundaries`를 넣고 `gap`, `threshold`, `opportunity`, `ranks`, `draws`, `seed` 설정 | `files`에 원자료 경로 객체를 넣어 고정한 최초 집단, 같은 후보 기간, 대체 순위와 결과 정의 비교 |
+
+이 경로에서는 `additional-analysis`의 설정으로 `{"analysis":"paired"}`에 위 표의 추가 필드를 넣습니다. 반복 평가와 수치 계산은 `analysis`를 `decision`으로 지정하면 영향이 큰 과제, 근사 오차 또는 점수의 상대 척도와 비용에 따른 선택까지 분석합니다. 이미 `paired`를 실행했다면 교정 단계에서 `{"analysis":"decision","edits":[...]}`로 한 번 추가할 수 있습니다. 필요한 수치 패키지는 프로젝트 가상환경에 둡니다. 검증에 쓴 버전은 Python 3.15.3, NumPy 2.5.5, SciPy 1.18.1, scikit-learn 1.10.0, threadpoolctl 3.8.0입니다. 해당 연구에 쓴 버전은 S3에 기록됩니다.
+
+사건 기록의 선택 기간을 비교하려면 `additional-analysis`에 `analysis`를 `paired`로 두고 `files`와 `spans`를 함께 넣습니다. 예를 들어 `opportunity`가 7일이면 `spans`를 `[1,3,7]`로 지정할 수 있습니다. 마지막 값은 공통 적격 기간과 같아야 합니다. 기간마다 같은 대상과 최초 집단을 고정하고 측정 기준과 공백을 교차합니다. 한 번에 같은 대상 하나를 모든 조건에서 빼고 두 절댓값의 차이를 다시 구합니다. 이미 기간 없이 계산했다면 수정본 심사 뒤 다음 교정 전에 기간 검사를 한 번 추가할 수 있습니다.
+
+이 검사를 담은 논문은 S1의 상세 집계 없이도 본문 표와 선택 기간별 보충표를 검산할 수 있습니다. S3의 `keyed_files`에 든 파일을 이용 조건에 따라 확보하고 파일명과 절대 경로를 연결하는 로컬 JSON을 준비하세요. `python S2_Code.zip S3_Inputs.json --raw files.json`은 파일 지문과 계산값을 대조하고 표를 출력합니다. 전체 기간의 중복 검사와 다른 관측 단위의 계산까지 재현하려면 S1과 전체 입력이 필요합니다. 경로 목록과 희귀한 집계는 공개하지 마세요.
+
+기간별 비교는 모든 기간에서 값이 정의된 같은 조건만 사용합니다. 격차가 줄어든 횟수와 조건마다 같은 가중치를 적용한 평균 변화량을 함께 확인하세요. 두 기준으로 선호하는 기간이 다를 수 있습니다.
+
+원자료 획득과 독립 재계산 절차를 본문에 넣으려면 교정 파일에 `{"edits":[...],"appendix":["첫 단계 설명","다음 단계 설명"]}`을 사용하세요. 측정 기록의 원본 파일명과 SHA-256을 부록에 추가합니다. 파일명이 공개 가능한지 확인하고 개인 경로를 넣지 마세요. 부록까지 포함한 원고 전체가 다음 심사에 들어갑니다.
+
+기간별 비교에서는 보충 계산 JSON에 `tolerances`를 넣거나 교정 단계에서 `{"edits":[...],"tolerances":[0.00001,0.001,0.01]}`로 한 번 추가할 수 있습니다. 표시된 격차 변화량과 같은 단위로 입력합니다. 허용차를 나중에 정했다면 결과를 본 뒤 선택한 예시임을 원고에 밝히세요. `rate_counts`를 `true`로 지정하면 최초 집단별 분모, 시점별 결과 건수와 순건수의 차이를 추가하고 비율로 구한 값과 대조합니다. 순건수는 개인의 행동 변화를 추적한 수치가 아닙니다.
+
+`agreement`를 `true`로 지정하면 어떤 규칙에서만 결과가 관측됐는지 양방향 건수를 구합니다. 두 건수의 합은 분류가 달라진 대상 수이고 차는 결과 건수의 차이입니다. `fixed_heading`으로 표의 전체 제목을 교정하면 연결된 그림의 출처와 재현 검사의 제목도 함께 갱신됩니다. 측정값은 바뀌지 않습니다.
+
+`postcheck` 뒤 필수 수정이 남으면 `available_checks`에서 아직 적용하지 않은 검사를 확인하세요. 새 수치 검산 또는 독립 재현 부록과 원고 교정이 함께 있을 때만 `evidence-review`로 전체 심사를 진행합니다. 각 근거는 한 번만 추가할 수 있으며 원고와 심사 기록은 순서대로 보존합니다. 전송 전에 변경된 원고와 근거 전체를 확인합니다.
+
+집필 단계에서 표마다 결과 문장에 `{{행,열}}`을 넣습니다. 첫 데이터 행과 첫 열은 각각 1입니다. 숫자와 그림은 측정 표에서 가져오며 `claim_links`로 대조할 수 있습니다. 표 설명과 그림 설명은 `fixed_notes`, `fixed_support_notes`, `fixed_caption`으로 정확한 구절을 지정해 교정합니다. `fixed_history`로 선행 분석 이력의 설명을 바로잡아도 설계 원문과 판정 조건은 유지합니다. 그림 파일은 표시용 PNG와 인쇄용 TIFF입니다. 심사 입력에서 이전 판정, 원자료와 희소한 개인별 조합은 제외합니다. 내부 심사 결과와 저자의 투고·자료 공개 승인은 별도로 확인합니다.
 
 ## 연구 검증
 

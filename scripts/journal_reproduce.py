@@ -38,7 +38,6 @@ def archives(folder,plan):
 
 def continuous(s1,path):
     import journal_measurements as units
-    import journal_repetition as repeat
     import journal_sensitivity as sensitivity
     import _study_stats as stats
     folder,plan=inputs(path)
@@ -50,15 +49,41 @@ def continuous(s1,path):
     measured=units.measure(cfg,folder)
     summary=units.analyze(cfg,measured)
     tables=summary["tables"]
+    validation_files=0
+    if "validation" in s1["protocol"]:
+        import journal_validation
+        import journal_trials
+        spec=s1["protocol"]["validation"]
+        frozen=journal_validation.inputs(folder,spec)
+        challenge=journal_trials.assess(folder,cfg,frozen)
+        if "reporting" in s1:
+            import journal_reporting
+            recomputed=journal_reporting.measure(folder,frozen,s1["reporting"]["spec"])
+            require(recomputed==s1["reporting"],"The case-level directional results differ")
+            _,extra_tables=journal_reporting.tables(recomputed,journal_trials.report(challenge),frozen["decisions"],
+                                                    s1["measurements"],challenge["supplement"])
+            challenge["supplement"]=journal_reporting.replace(challenge["supplement"],extra_tables)
+        require(s1["validation"]==journal_trials.report(challenge)
+                and s1["validation_rules"]==challenge["note"]
+                and all(t in s1["support"] for t in challenge["supplement"]),
+                "Different validation outcomes or risk tables")
+        tables.extend(challenge["tables"])
+        validation_files=len(spec["files"])+1
+    if "exhibits" in s1["protocol"]:
+        import journal_exhibits as exhibits
+        report=exhibits.read_tables(s1["protocol"]["exhibits"],folder,original)
+        tables.extend(report["tables"])
+        require(all(t in s1["support"] for t in report["supplement"]), "Different supporting aggregate tables")
     if s1.get("additional_check"):
         tables.append(sensitivity.measurements(cfg,measured,s1["additional_check"]))
     for source,actual in zip(measured["sources"],s1["moments"],strict=True):
         strata,margins,_=stats.unit_samples(source,cfg["design"]=="paired")
         require([stats.moments(x)[0] for x in margins]==actual["means"] and
                 [stats.moments(x)[1] for x in strata]==actual["variance_of_means"],"Different sample moments")
-    n=len(original)
+    n=len(original)+validation_files
     details=dict(primary_samples=len(measured["sources"]))
     if extra:=s1.get("followup"):
+        import journal_repetition as repeat
         reg=dict(plan=dict(config=cfg),files=original)
         spec=dict(sources=plan["followup"],direction=extra["settings"]["direction"],original=str(path.resolve()))
         new=units.validate(repeat.new_design(spec,reg),folder)
@@ -143,7 +168,7 @@ def reproduce(supplement,path=None):
     s1=read(supplement)
     verify.verify(s1)
     kind=s1["protocol"]["kind"]
-    same_code=s1["analysis_code_sha256"]==analysis.code(kind)
+    same_code=s1["analysis_code_sha256"]==analysis.study_code(kind,s1["protocol"])
     if extra:=s1.get("followup"):
         same_code=same_code and extra["analysis_code_sha256"]==digest_file(Path(followup.adapter(kind).__file__))
         if kind=="measurements" and "selection_code_sha256" in extra["settings"]:
