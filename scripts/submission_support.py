@@ -1048,6 +1048,8 @@ def prepare_bundle(plan, root, output_dir):
     pending.extend(["Reconfirm current publisher category, instructions and required files",
                     "Confirm genuine author identity, affiliation, contact and contribution selections",
                     {"joss": "Compile with the official JOSS publisher pipeline, inspect its PDF and confirm the exact source package",
+                     "kace": "Check the anonymous English DOCX against the JAMS journal review form, self-citation masking, dues, copyright and AI disclosure",
+                     "ieee-tlt": "Check the double-column TLT review PDF, article type, page budget, authors' ORCIDs and IEEE AI disclosure",
                      "emse": "Inspect the editable EMSE manuscript, its data availability statement, declarations and submission-system PDF",
                      "jmlr-mloss": "Inspect the compiled JMLR-style PDF, its four-page text limit plus references, and prior software publications",
                      "spe": "Inspect the editable SPE manuscript, the Submission Topic and Scope Form, data availability and conflict of interest statements",

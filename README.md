@@ -15,7 +15,7 @@
 | 여러 GPU에서 장시간 학습 | [학습 설정과 재개](#장시간-학습과-멀티-gpu) | 구현당 최대 168시간, 데이터 병렬 또는 모델 분할, 체크포인트 재개 |
 | 한 대 또는 여러 서버에서 DDP 학습 | [DDP 분산 학습](#ddp-분산-학습) | 수치형 분류·회귀 또는 [사용자 PyTorch 모델](#사용자-pytorch-모듈로-학습하기)의 학습과 검산 |
 | 로컬 언어 모델을 내 자료로 학습 | [LLM 파인튜닝](#로컬-llm-파인튜닝) | 토큰당 검증 손실, PEFT용 LoRA 어댑터 또는 Transformers 전체 모델 |
-| 기존 소프트웨어 연구를 논문으로 정리 | [지원 매체와 출력 범위](#지원-매체와-출력-범위) | 11개 매체별 원고 검사와 투고 준비 자료 |
+| 소프트웨어·컴퓨터교육 연구를 논문으로 정리 | [지원 매체와 출력 범위](#지원-매체와-출력-범위) | 13개 매체별 원고 검사와 투고 준비 자료 |
 
 로컬 수치 연구와 직접 작성한 실험은 모델 계정 없이 실행할 수 있습니다. 문헌 조사와 자동 집필은 로그인된 Codex CLI 또는 Claude Code와 자료 전송 동의가 필요합니다. 생성한 Python 코드를 실행하려면 CPU 또는 CUDA를 명시적으로 선택하세요. 여러 서버에서 DDP를 실행할 때는 사설망 통신에 별도로 동의해야 합니다. 외부 투고는 자동으로 진행하지 않습니다.
 
@@ -83,7 +83,7 @@ python scripts/think_tank.py export article.md         # 공식 템플릿 DOCX(+
 
 - `check`는 **고쳐야 할 것**(예시 포함)과 **사람이 확인할 것**(저자 정보, 사진, 최종 승인 등)을 나눠 보여 줍니다. 뼈대의 `<...>` 자리를 비워 두면 검사에서 잡힙니다.
 - `export`는 원고 옆에 `article-ieee-software-날짜-시간` 폴더를 새로 만듭니다. Word가 없으면 `--docx-only`를 붙이세요.
-- 다른 매체는 `--venue ist`처럼 지정합니다. `check`는 11개 매체 모두 그 매체의 규칙(초록·키워드 수, 구조화 초록, highlights, 단어 수, 필수 선언 섹션)으로 검사합니다. `--repo`(라이선스, 재현 스크립트), `--pdf`(참고문헌 전 본문 쪽수), `--tex`(공식 LaTeX 템플릿)를 주면 원고 밖 요건도 자동 확인합니다. `export`는 IEEE 2곳과 JOSS만 지원하고, 나머지는 각 안내 문서대로 DOCX나 PDF를 준비합니다. 전체 기계용 보고서가 필요하면 `--json`을 붙입니다.
+- 다른 매체는 `--venue ist`처럼 지정합니다. `check`는 13개 매체의 규칙에 따라 초록·키워드, 참고문헌, 분량, 필수 선언 등을 검사합니다. `--repo`, `--pdf`, `--tex`를 주면 해당 학술지의 라이선스·재현 스크립트·쪽수·LaTeX 형식도 확인합니다. `export`의 출력은 아래 매체별 표에서 확인하세요. 전체 보고서가 필요하면 `--json`을 붙입니다.
 - macOS와 Linux에서는 프로젝트 가상환경의 `bin/python` 또는 버전을 확인한 `python3.15`를 사용합니다. 문서 출력용 패키지는 [실행 환경](#실행-환경)을 참고해 프로젝트 가상환경에 설치하세요.
 
 원고 작업의 자세한 흐름은 [빠른 시작 문서](references/quickstart.md)에 있습니다.
@@ -1496,8 +1496,14 @@ $think-tank https://github.com/owner/repository
 
 ## 지원 매체와 출력 범위
 
+컴퓨터교육 원고는 `python scripts/think_tank.py new paper.md --venue kace`로 시작합니다. 같은 명령에서 `new`를 `check`, `export` 순서로 바꾸세요. IEEE TLT를 고르면 세 명령 모두 `--venue ieee-tlt`를 사용합니다. `kace-form review.hwp`는 JAMS 심사용 한글 양식을 내려받아 해시를 검증합니다. 영문 Word와 IEEEtran 출력은 학회 최종 인증본이 아닌 검토용입니다.
+
+기존 `submission_support.py bundle`로 만든 묶음을 `python scripts/think_tank.py portal BUNDLE`로 점검합니다. 영문 Markdown 원고와 변환 기록, 해당 학술지 파일이 필요합니다. `--open`은 검증 후 공식 사이트를 열고 제목·초록·키워드와 파일 경로를 반환합니다. 로그인·업로드·동의·제출은 저자가 합니다. 실제 접수 후 `--receipt "원고번호"`로 묶음 옆에 파일 해시와 저자 입력 기록을 한 번 저장할 수 있습니다. 포털 검증이나 중복 투고 방지 서비스는 제공하지 않습니다.
+
 | 매체 / `bundle-plan.json`의 `venue_id` | 근거에 맞는 선택 기준 | 연결된 출력 |
 | --- | --- | --- |
+| [컴퓨터교육학회논문지](references/kace.md) / `kace` | 컴퓨터교육 연구, 저자 지정 시에만 사용. 회비·게재료 확인 | 심사용 익명 영문 DOCX와 PDF, 국문 공식 HWP 내려받기 |
+| [IEEE Transactions on Learning Technologies](references/ieee-tlt.md) / `ieee-tlt` | 학습기술의 설계 기여와 학습 지원 근거 | IEEEtran 저널 LaTeX와 심사용 PDF |
 | [IEEE Software](references/ieee-software.md) / `ieee-software` | 실무자의 엔지니어링 판단·대안·교훈 | 보관된 공식 DOCX → Word PDF |
 | [IEEE Security & Privacy](references/ieee-security-privacy.md) / `ieee-security-privacy` | 실질적인 보안·프라이버시 기여 | 보관된 공식 DOCX → Word PDF |
 | [JOSS](references/joss.md) / `joss` | 실제 연구 활용과 공개 개발 이력이 있는 연구 소프트웨어 | `paper.md` + `paper.bib` + 로컬 그림 |
@@ -1550,7 +1556,7 @@ Paper Factory의 Rust 통합 테스트에서도 Windows x64의 한글·공백 �
 
 ## 이름과 제품 구분
 
-**Think Tank**는 이 저장소의 연구·집필 스킬입니다. 호출명은 `$think-tank`, 설치 폴더는 `think-tank`입니다. 연구 질문과 실험 설계는 분야에 관계없이 시작할 수 있고, 매체별 원고 지원은 위 소프트웨어 연구 논문 11개 매체에 적용됩니다.
+**Think Tank**는 이 저장소의 연구·집필 스킬입니다. 호출명은 `$think-tank`, 설치 폴더는 `think-tank`입니다. 연구 질문과 실험 설계는 분야에 관계없이 시작할 수 있고, 매체별 원고 지원은 위 소프트웨어·컴퓨터교육 분야 13개 매체에 적용됩니다.
 
 **[Paper Factory](https://github.com/andongmin94/paper-factory)**는 별도 저장소의 데스크톱 앱입니다. 수동 분석은 Think Tank의 `scripts/research.py`, 수치 연구는 `scripts/autoresearch.py`, 문헌 조사와 Python·GPU 연구는 `scripts/scholar.py`가 맡습니다.
 

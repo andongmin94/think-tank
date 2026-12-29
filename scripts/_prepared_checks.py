@@ -23,6 +23,19 @@ ELSEVIER_STATEMENTS = (
 )
 
 PREPARED_RULES = {
+    "kace": {
+        "publication": "The Journal of Korean Association of Computer Education",
+        "guide": "references/kace.md", "checked_at": "2026-12-29",
+        "pending": ["Use the current JAMS review form. Inspect self-citations, metadata, affiliations and links for identity.",
+                    "Check the English abstract (purpose, method, results, conclusion), keywords and DOI entries.",
+                    "Confirm author membership, dues, publication costs, ethics, copyright transfer and AI disclosure."],
+    },
+    "ieee-tlt": {
+        "publication": "IEEE Transactions on Learning Technologies",
+        "guide": "references/ieee-tlt.md", "checked_at": "2026-12-29",
+        "pending": ["Confirm a technical or design contribution, learning support and transparent evaluation.",
+                    "Compare the review PDF with the current TLT template. Check ORCIDs, AI disclosures and overlap."],
+    },
     "emse": {
         "publication": "Empirical Software Engineering", "guide": "references/emse.md", "checked_at": "2026-11-06",
         "abstract_words": (150, 250), "keywords": (4, 6),
@@ -237,6 +250,10 @@ def validate_prepared(markdown: str, venue_id: str, *, repo: Path | None = None,
                        if slots else "No unfilled skeleton slots remain."))
     items.append(_item("escaped_prose", "failed" if re.search(r"\\n(?:\\n|## |[-*] |Keywords:)", prose) else "passed",
                        "Use real paragraph breaks in prose."))
+    if venue_id in ("kace", "ieee-tlt"):
+        from _education import checks
+        for name, status, reason in checks(markdown, venue_id, pdf, tex):
+            items.append(_item(name, status, reason, stage="submission" if status == "pending" else "manuscript"))
     items.extend(_artifact_items(rules, repo, pdf, tex))
     for note in rules.get("pending", []):
         items.append(_item("venue_requirement", "pending", note, stage="submission"))

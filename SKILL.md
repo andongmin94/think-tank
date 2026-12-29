@@ -183,8 +183,10 @@ For a revision of a checked manuscript, keep the original intact. Use `python sc
 | [Information and Software Technology](references/ist.md) | Research or experience improving development practice; systematic reviews | Author-prepared editable DOCX; structured abstract |
 | [Automated Software Engineering](references/ase.md) | Automated SE techniques and tools with evaluation | Springer Nature LaTeX → review PDF |
 | [Journal of Statistical Software](references/jstatsoft.md) | GPL-compatible statistical software with replication materials | JSS-style LaTeX → review PDF; replication script |
+| [JKACE](references/kace.md) | Computer education, on explicit request with costs disclosed | Anonymous English Word review draft or official Korean HWP form |
+| [IEEE TLT](references/ieee-tlt.md) | Learning technology design and evidence | IEEEtran draft and review PDF |
 
-- Every supported venue has a fee-free route; never recommend venues that always charge an article processing charge. Choose by contribution and evidence, not impact factor.
+- Keep automatic venue recommendations to journals offering a fee-free route. Use JKACE only when named by the author. Disclose membership and publication costs. Choose by contribution and evidence.
 - A generic application is not automatically research software; topic labels are not approved-journal lists.
 - Verify current official rules and template provenance directly, including licensing and AI policy; retained templates do not prove current compliance.
 - JOSS: automated review is author-side diagnostics only; humans give verdicts; no AI-written editor/reviewer conversations except translation ([joss.md](references/joss.md#limits-and-human-decisions)).

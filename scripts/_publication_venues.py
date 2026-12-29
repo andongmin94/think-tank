@@ -38,7 +38,9 @@ WORD_VENUES = tuple(venue for venue in EXPORT_VENUES if VENUE_RULES[venue]["outp
 
 # These venues accept a host-prepared manuscript. They do not use a retained
 # Word template or the JOSS adapter. Roles refer to the private preparation bundle.
-PREPARED_MANUSCRIPTS = {"emse": ("editable_docx", ".docx"),
+PREPARED_MANUSCRIPTS = {"kace": ("editable_docx", ".docx"),
+                        "ieee-tlt": ("review_pdf", ".pdf"),
+                        "emse": ("editable_docx", ".docx"),
                         "jmlr-mloss": ("review_pdf", ".pdf"),
                         "spe": ("editable_docx", ".docx"),
                         "scico-osp": ("editable_docx", ".docx"),

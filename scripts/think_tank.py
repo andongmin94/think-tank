@@ -23,7 +23,7 @@ sys.path.insert(0, str(SKILL / "scripts"))
 
 from _publication_venues import PREPARED_MANUSCRIPTS, VENUES  # noqa: E402
 
-SKELETONS = {"ieee-software": SKILL / "assets/examples/ieee-software-skeleton.md"}
+SKELETONS = {v: SKILL / f"assets/examples/{v}-skeleton.md" for v in ("ieee-software", "kace", "ieee-tlt")}
 DEFAULT_VENUE = "ieee-software"
 
 TEXT = {
@@ -225,6 +225,14 @@ def _check(args, words: dict) -> int:
 def _export(args, words: dict) -> int:
     manuscript = _path(args.manuscript)
     output = _path(args.out) if args.out else _default_output(manuscript, args.venue)
+    if args.venue in ("kace", "ieee-tlt"):
+        from _education_export import export
+        result = export(manuscript, args.venue, output, docx_only=args.docx_only, tex_only=args.tex_only)
+        print(json.dumps(result, ensure_ascii=True, indent=2) if args.json else
+              result["notice"] + "\n" + str(output))
+        return 1 if result.get("page_issues") else 0
+    if args.tex_only:
+        raise ValueError("--tex-only applies to ieee-tlt")
     if args.venue in PREPARED_MANUSCRIPTS:
         if PREPARED_MANUSCRIPTS[args.venue][1] != ".docx":
             print(words["no_export"].format(venue=args.venue), file=sys.stderr)
@@ -277,9 +285,18 @@ def main(argv: list[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     after = {"choices": sorted(TEXT), "default": argparse.SUPPRESS, "help": argparse.SUPPRESS}  # --lang works on either side.
     commands.add_parser("doctor", help="Show what this computer can do").add_argument("--lang", **after)
+    form = commands.add_parser("kace-form", help="Download the verified JAMS Korean review HWP into a new file")
+    form.add_argument("output")
+    portal = commands.add_parser("portal", help="Check a bundle and prepare the author's portal fields or record an external receipt")
+    portal.add_argument("bundle")
+    portal.add_argument("--source", help="Require the active Markdown file to match the bundle")
+    portal.add_argument("--venue", choices=("kace", "ieee-tlt"))
+    action = portal.add_mutually_exclusive_group()
+    action.add_argument("--open", action="store_true", help="Open the journal portal in your browser. No upload.")
+    action.add_argument("--receipt", help="Record the real manuscript ID issued by the journal after author submission")
     for name, help_text in (("new", "Start a manuscript from a skeleton"),
                             ("check", "Check a manuscript and explain how to fix problems"),
-                            ("export", "Create the official-template Word file (and PDF with Word)")):
+                            ("export", "Create the selected venue's manuscript files")):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--lang", **after)
         command.add_argument("manuscript", help="Markdown manuscript (.md); relative paths are fine")
@@ -294,9 +311,20 @@ def main(argv: list[str] | None = None) -> int:
         if name == "export":
             command.add_argument("--out", help="New output folder (default: next to the manuscript, timestamped)")
             command.add_argument("--docx-only", action="store_true", help="Skip Microsoft Word; create DOCX only")
+            command.add_argument("--tex-only", action="store_true", help="For ieee-tlt, save LaTeX without compiling a PDF")
     args = parser.parse_args(argv)
     words = TEXT[_language(args.lang)]
     try:
+        if args.command == "kace-form":
+            from _education import download_form
+            print(download_form(_path(args.output)))
+            return 0
+        if args.command == "portal":
+            from _education_portal import handoff
+            result = handoff(_path(args.bundle), launch=args.open, receipt=args.receipt, venue=args.venue,
+                             source=_path(args.source) if args.source else None)
+            print(json.dumps(result, ensure_ascii=True, indent=2))
+            return 0
         if args.command == "doctor":
             return _doctor(words)
         if args.command == "new":

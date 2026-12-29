@@ -164,8 +164,8 @@ def _reading_layout(output: Path) -> None:
 
 
 def convert_reading_docx(markdown: Path, output: Path, *, pandoc: str | None = None,
-                         resource_dir: Path | None = None) -> dict:
-    """Plain Word copy of a manuscript whose venue has no retained template."""
+                         resource_dir: Path | None = None, layout=_reading_layout) -> dict:
+    """Convert with Pandoc, then apply the selected reading or review layout."""
     ensure_unlinked(markdown)
     ensure_unlinked(output)
     if output.suffix.lower() != ".docx" or output.exists():
@@ -193,7 +193,7 @@ def convert_reading_docx(markdown: Path, output: Path, *, pandoc: str | None = N
     if result.returncode or not output.is_file():
         raise ValueError(f"Pandoc failed ({result.returncode}): {result.stderr[:2000]}")
     _format_docx(output)
-    _reading_layout(output)
+    layout(output)
     if digest_file(markdown) != original_sha:
         raise ValueError("The manuscript changed during conversion")
     return {"engine": "Pandoc default Word styles, no publisher template", "pandoc_version": pandoc_version(binary),

@@ -1,5 +1,7 @@
 # Repository URL to one draft bundle
 
+For education venues, read [JKACE](kace.md) or [IEEE TLT](ieee-tlt.md) first. Use the exact venue ID and the dedicated English Markdown skeleton, check and export in `scripts/think_tank.py`. For an explicit JKACE request disclose costs, provide evidence, an outline and language assistance, and reserve scholarly arguments, interpretation and conclusions for the author. With tool-only evidence restrict claims to observable feedback behavior. Keep human author review, official template comparison and portal actions pending. Never invoke `portal --open` or record a receipt during autonomous drafting.
+
 Use this procedure for a **new repository-to-draft request**, not every continuation or file-preparation task. Follow the evidence, preservation and human-review boundaries in [SKILL.md](../SKILL.md). The agent reads, selects and writes; the commands below operate on those materials.
 
 Order: capture → kind of article and design, challenged by a fresh context with its own literature search → authorized evidence → draft → independent review → one revision, with at most one round of new evidence → blind claim verification → export and pages → bundle.

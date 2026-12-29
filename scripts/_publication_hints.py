@@ -7,6 +7,11 @@ assembles a manuscript from these examples to keep them accurate.
 """
 
 FIX_HINTS = {
+    "front_matter": {"how_to_fix": "Start with the venue's English skeleton.", "example": "# <Article title>"},
+    "anonymous_review": {"how_to_fix": "Keep identities in the portal profile only.", "example": "# <Anonymous paper title>"},
+    "english_review": {"how_to_fix": "Use the Korean HWP form for Korean papers.", "example": "## Abstract"},
+    "tlt_source": {"how_to_fix": "Check the TLT journal template.", "example": r"\documentclass[journal]{IEEEtran}"},
+    "citations": {"how_to_fix": "Match all citations to numbered references in order.", "example": "[1] <Reference>"},
     "abstract": {
         "how_to_fix": "Write one prose paragraph under a '## Abstract' heading, within the venue's word limit and without reference citations.",
         "example": "## Abstract\n\n<One paragraph stating the problem, the supported contribution and the main evidence.>",

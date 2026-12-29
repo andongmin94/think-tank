@@ -76,6 +76,10 @@ Read [JOSS guidance](joss.md) first: it holds the `paper.md` YAML and section ru
 
 **Scope.** No DOCX or PDF is produced. Report completed source checks separately from unperformed rendering and visual inspection. Bundle roles: [JOSS bundle](researcher-convenience.md#assemble-an-explicit-submission-file-bundle). `finalize_submission.py` applies to native Word reports and rejects JOSS; never create a synthetic Word/PDF report for a source package.
 
+## Computing education
+
+Use `scripts/think_tank.py new paper.md --venue kace` or `--venue ieee-tlt`. Replace `new` with `check` and `export` as the manuscript develops. [JKACE](kace.md) has a measured English review layout and a separate `kace-form FILE.hwp` download. [TLT](ieee-tlt.md) has IEEEtran review output. Check the current official forms manually. Run `portal BUNDLE` with no action flag for local inspection. Opening a portal or recording an actual author-reported receipt requires an explicit author action.
+
 ## Host-prepared CS manuscripts
 
 - Editable DOCX: [EMSE Research Articles](emse.md), [SPE](spe.md), [SCP OSP](scico-osp.md), [JSS](jsys.md), [IST](ist.md).
