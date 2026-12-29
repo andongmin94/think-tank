@@ -100,13 +100,55 @@ jobs:
         run: python .github/scripts/annotate_junit.py pytest-report.xml
       - name: Package the portable skill
         if: matrix.os == 'windows-latest' && matrix.python == '3.15.3'
-        run: git archive --format=zip --prefix=think-tank/ --output=think-tank.zip HEAD SKILL.md LICENSE requirements.txt requirements-llm.txt scripts references assets examples/ddp_classification.json examples/ddp_module.json examples/ddp_cnn.py examples/ddp_lm.json examples/ddp_sft.jsonl
+        run: git archive --format=zip --prefix=think-tank/ --output=think-tank.zip HEAD SKILL.md README.md LICENSE requirements.txt requirements-llm.txt scripts references assets dev/basis_queue_example.py dev/queue.Dockerfile dev/queue.Dockerfile.dockerignore examples/ddp_classification.json examples/ddp_module.json examples/ddp_cnn.py examples/ddp_lm.json examples/ddp_sft.jsonl
       - name: Upload the installable skill archive
         if: matrix.os == 'windows-latest' && matrix.python == '3.15.3'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: think-tank-skill
           path: think-tank.zip
+          if-no-files-found: error
+
+
+  queue:
+    name: Local basis queue (Linux amd64, offline Docker)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: '3.15.3'
+      - name: Build and replay both solvers with no network or writable container filesystem
+        shell: bash
+        run: |
+          set -euo pipefail
+          image="think-tank-queue:$GITHUB_SHA"
+          docker build -f dev/queue.Dockerfile -t "$image" .
+          for n in 2 3; do
+            batch="$RUNNER_TEMP/batch-$n"
+            python -B dev/basis_queue_example.py "$batch" --bodies "$n"
+            run=(docker run --rm --network none --read-only --user "$(id -u):$(id -g)" -v "$batch:/work" "$image")
+            if [[ "$n" == 3 ]]; then run+=(--fast); fi
+            "${run[@]}" run /work --bodies "$n" --budget-seconds 60
+            "${run[@]}" verify /work --bodies "$n" > "$RUNNER_TEMP/verified.json"
+            python -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["verified"] and d["retried"] == d["count"] == 2 and d["record_sha256"] in d["markdown"]' "$RUNNER_TEMP/verified.json"
+          done
+          docker save "$image" | gzip -1 > "$RUNNER_TEMP/think-tank-queue.tar.gz"
+          docker image rm "$image"
+          docker load --input "$RUNNER_TEMP/think-tank-queue.tar.gz"
+          docker run --rm --network none --read-only "$image" --help
+      - name: Keep the tested image with the CI build (source only, no user models or studies)
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: think-tank-queue-linux-amd64
+          path: ${{ runner.temp }}/think-tank-queue.tar.gz
+          retention-days: 7
+          compression-level: 0
           if-no-files-found: error
 
   ddp:
