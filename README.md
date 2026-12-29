@@ -1333,6 +1333,23 @@ python scripts/basis_selection.py verify "../헬륨 연구" --bodies 3
 
 [개발용 비교 실험](dev/benchmark/README.md#choosing-the-next-basis-range)은 같은 문제에서 단순 종료, 최대 기저, 기존 검산, 고정 규칙과 선택적으로 Codex를 비교합니다.
 
+#### 실측 계산 시간으로 학습한 폭 선택
+
+같은 계산기를 계속 사용하는 연구실이라면 보유한 검산 자료로 시작 폭을 고르는 회귀 모형을 학습할 수 있습니다. 모형은 계산 순서만 고릅니다. 허용치나 수렴 판정은 바꿀 수 없습니다. 학습한 모형이 없는 경우 위의 고정 규칙을 사용하세요.
+
+```sh
+python scripts/basis_policy.py fit training.jsonl --bodies 3 --model widths.json --weight 0.25 --leaf 10
+python scripts/basis_policy.py solve input.json --bodies 3 --model widths.json
+python scripts/basis_policy.py run PROJECT --bodies 3 --model widths.json
+python scripts/basis_policy.py verify PROJECT --bodies 3
+```
+
+- `fit`만 scikit-learn이 필요합니다. 학습용 JSONL의 각 줄은 한 문제입니다. `case`는 기존 비교 기록의 계산 조건, `pilot`은 첫 두 계산의 물리량 값, `arms`는 같은 입력에서 실행한 `keep`, `shorter`, `longer`, `balanced`, `wide` 다섯 후보입니다. 후보마다 예비 계산을 포함한 시간 `ns`와 독립 기준해로 채점한 `score`의 정답 수 `correct`, 오판 수 `false`, 경계 수 `uncertain`을 기록하세요. 수렴했다고 자동으로 정답을 주면 안 됩니다. 학습·모형 선택·평가에 서로 다른 입력을 쓰세요.
+- 체수별 ExtraTrees가 정답 비율에서 오판·경계 건당 2와 시간 비용을 뺀 상대 점수를 예측합니다. 시간 비용은 `weight × log₂(1 + 후보 시간 / 다섯 시간의 중앙값)`입니다. `--weight 0`으로 훈련하면 비용의 영향을 따로 비교할 수 있습니다. 모형 JSON은 실행 코드가 없는 숫자 트리이며 8 MiB 이하만 읽습니다.
+- `solve`는 수렴 기록 또는 `input` 객체만 담은 JSON에서 학습 선택 한 가지를 계산해 표준 출력으로 보냅니다. 계산 단위와 계수는 직접 확인하세요. `run`은 저장된 연구에서 기존 검산·물리 규칙·학습 평균 1위 단일 전략·학습 선택을 모두 계산합니다. 기존 비교 파일이 있으면 중단합니다. 모형은 비교 기록에 포함되므로 공유 범위를 확인하세요. `verify`는 별도 모형 파일 없이 다시 계산합니다. 3체 가속 연구는 `basis_policy.py` 바로 뒤에 `--fast`를 붙이세요.
+- 기저 상한과 준위, 무한 질량 위치, 퍼텐셜 항의 유무가 학습에 없으면 선택을 거절합니다. 이 확인만으로 다른 물리계나 단위계에서 성능을 보장할 수 없습니다. 표시 시간은 각 계산 경로의 값입니다. 학습, 파일 읽기, 프로그램 시작, 연구자의 수작업은 포함하지 않습니다.
+- 기본 경로는 로컬입니다. **별도 동의 후** `run`에 `--probe-codex`를 붙이면 점수 차가 0.05 미만이고 예비 계산의 변화가 허용치를 넘는 경우에만 로그인된 Codex로 1회 비교합니다. 수치 조건·예비 계산·후보만 전송하며 허용치 대비 가장 크게 변한 물리량 하나만 예측시킵니다. 이전의 추가 검산과 구분해 해석하세요.
+
 ### 미해결 물리량 추가 검산
 
 이미 저장된 2체 또는 3체 결과에서 다음 검산이 필요한 경우에 사용합니다. 기본 실행은 외부 요청 없이 원래 계산을 재현합니다. 이미 모든 값이 수렴했으면 바로 멈춥니다. 미해결 항목이 있으면 허용치에 비해 가장 큰 변화를 찾고, 시작 폭을 바꿔 같은 기저 수 한도와 허용치로 최대 두 번 더 검산합니다.
