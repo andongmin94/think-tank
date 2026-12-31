@@ -50,6 +50,23 @@ def test_batch_and_replay_are_local_and_preserve_inputs(bodies, tmp_path, monkey
         queue.execute(tmp_path, bodies, verify=True)
 
 
+@pytest.mark.parametrize("order", budget.ORDERS)
+def test_cli_replays_the_explicit_batch_order(tmp_path, order, capsys):
+    create(tmp_path, 2)
+    target = [str(tmp_path), "--bodies", "2"]
+    assert queue.main(["run", *target, "--order", order, "--budget-seconds", "5"]) == 0
+    saved = json.loads(capsys.readouterr().out)
+    raw = (tmp_path / queue.REPORT).read_bytes()
+    batch = json.loads(raw)["result"]
+    assert batch["mode"] == order
+    assert batch["attempted"] == budget.order(batch["rows"], order)[:saved["retried"]]
+    assert queue.main(["verify", *target]) == 0
+    checked = json.loads(capsys.readouterr().out)
+    assert checked["verified"] and checked["file_sha256"] == saved["file_sha256"]
+    assert f"추가 검산 순서 `{order}`" in checked["markdown"]
+    assert (tmp_path / queue.REPORT).read_bytes() == raw
+
+
 def test_threshold_zero_time_overrun_and_order(tmp_path):
     model = create(tmp_path, 2)
     _, cases, _ = queue.inputs(tmp_path, 2)
